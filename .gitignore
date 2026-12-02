@@ -1,0 +1,7 @@
+node_modules/
+dist/
+app/*.js
+test/out/
+app/*.wasm
+app/*.ttf
+app/*.map

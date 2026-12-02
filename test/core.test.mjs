@@ -1,0 +1,160 @@
+// Geometry core tests. Run: npm test
+import opencascade from "replicad-opencascadejs";
+import * as R from "replicad";
+import fs from "fs";
+import assert from "node:assert/strict";
+import { createBuilder } from "../src/core/build.js";
+
+const OC = await opencascade({ wasmBinary: fs.readFileSync("node_modules/replicad-opencascadejs/dist/replicad_single.wasm") });
+R.setOC(OC);
+const fb = fs.readFileSync("assets/DejaVuSans-Bold.ttf");
+await R.loadFont(fb.buffer.slice(fb.byteOffset, fb.byteOffset + fb.byteLength), "default");
+const B = createBuilder(R, { oc: OC });
+
+let failures = 0;
+async function test(name, fn) {
+  const t = Date.now();
+  try { await fn(); console.log(`  ok  ${name} (${Date.now() - t} ms)`); }
+  catch (e) { failures++; console.log(`FAIL  ${name}\n      ${e && e.stack || e}`); }
+}
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const vol = (body) => R.measureVolume(body);
+
+const fullDoc = () => ({ features: [
+  { id: "s1", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [
+    { id: "a", kind: "rect", cx: 0, cy: 0, w: 60, h: 40, r: 4 },
+    { id: "b", kind: "circle", cx: -22, cy: -12, d: 4, op: "cut", pattern: { type: "linear", nx: 2, ny: 2, dx: 44, dy: 24 } },
+  ]},
+  { id: "e1", type: "extrude", sketch: "s1", distance: 15, op: "join" },
+  { id: "s2", type: "sketch", plane: { type: "face", ref: { p: [0, 0, 15], n: [0, 0, 1] } }, shapes: [
+    { id: "t", kind: "text", cx: 0, cy: 0, text: "DESTINY", size: 7 },
+    { id: "h", kind: "polygon", cx: 0, cy: 10, d: 6, sides: 6 },
+  ]},
+  { id: "e2", type: "extrude", sketch: "s2", distance: 1.5, direction: "reverse", op: "cut" },
+  { id: "f1", type: "fillet", radius: 1, edges: [{ p: [0, -20, 0] }, { p: [0, 20, 0] }] },
+  { id: "sh", type: "shell", thickness: 2, faces: [{ p: [0, 0, 0], n: [0, 0, -1] }] },
+  { id: "s3", type: "sketch", plane: { type: "std", name: "XZ", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 40, cy: 5, w: 6, h: 10 }]},
+  { id: "rv", type: "revolve", sketch: "s3", axis: "y", angle: 360, op: "join" },
+  { id: "p1", type: "primitive", shape: "cylinder", dia: 8, h: 20, position: [0, 30, 0], op: "join" },
+  { id: "m1", type: "mirror", plane: "XZ" },
+  { id: "bad", type: "fillet", radius: 50, target: "all" },
+  { id: "s4", type: "sketch", plane: { type: "std", name: "YZ", offset: 0 }, shapes: [{ id: "sl", kind: "slot", cx: 0, cy: 7, len: 20, w: 5 }, { id: "pl", kind: "poly", points: [[20, 0], [30, 0], [25, 8]] }]},
+  { id: "e4", type: "extrude", sketch: "s4", extent: "all", op: "cut" },
+]});
+
+console.log("geometry core");
+
+let full;
+await test("full document rebuilds; only expected features fail", () => {
+  B.clearCache();
+  full = B.rebuild(fullDoc());
+  const failed = Object.entries(full.results).filter(([, r]) => !r.ok).map(([k]) => k).sort();
+  // 'bad' is a deliberately impossible fillet. 'sh' fails genuinely: shelling 2 mm inward
+  // through a 1 mm fillet collapses the offset surface (verified against the raw kernel).
+  assert.deepEqual(failed, ["bad", "sh"]);
+  assert.match(full.results.sh.error, /Shell failed/);
+  assert.match(full.results.bad.error, /Fillet failed/);
+});
+
+await test("text sketch shapes produce outline lines (issue 1)", () => {
+  const s2 = full.sketches.s2.shapes;
+  assert.ok(s2.find((s) => s.id === "t").lines.length > 100, "text outline empty");
+  assert.ok(s2.find((s) => s.id === "h").lines.length > 0);
+  for (const sk of Object.values(full.sketches)) for (const sh of sk.shapes) assert.ok(sh.lines.length > 0, `no outline for ${sh.id}`);
+});
+
+await test("shell works on box, on bodies with through-holes, and after a pocket (issue 2)", () => {
+  const box = { features: [{ id: "b", type: "primitive", shape: "box", w: 20, d: 20, h: 10 },
+    { id: "sh", type: "shell", thickness: 2, faces: [{ p: [0, 0, 10], n: [0, 0, 1] }] }] };
+  const r = B.rebuild(box, { cache: false });
+  assert.equal(r.results.sh.ok, true, r.results.sh.error);
+  assert.ok(Math.abs(vol(r.body) - (20 * 20 * 10 - 16 * 16 * 8)) < 1);
+  // This combination used to fail because normalAt(centre) threw on full hole cylinders.
+  const d = fullDoc();
+  d.features = [d.features[0], d.features[1], { ...d.features[2], shapes: [d.features[2].shapes[1]] }, d.features[3], d.features[5]];
+  const r2 = B.rebuild(d, { cache: false });
+  assert.equal(r2.results.sh.ok, true, r2.results.sh.error);
+});
+
+await test("mesh has fully mapped faces/edges and sane bounds", () => {
+  const m = B.meshBody(full.body);
+  assert.ok(m.triangles.length > 0);
+  assert.equal(m.faceGroups.filter((g) => g.face < 0).length, 0);
+  assert.equal(m.edgeGroups.filter((g) => g.edge < 0).length, 0);
+  assert.ok(m.faceInfo.every((f) => f.n === null || Math.abs(Math.hypot(...f.n) - 1) < 1e-6), "normals not unit length");
+  assert.ok(Math.abs(m.bounds[1][2] - 20) < 1e-3);
+  assert.ok(m.volume > 1000);
+});
+
+await test("exports STL / 3MF / STEP", async () => {
+  fs.mkdirSync("test/out", { recursive: true });
+  const stl = Buffer.from(B.exportSTL(full.body));
+  assert.equal(stl.length, 84 + stl.readUInt32LE(80) * 50);
+  fs.writeFileSync("test/out/part.stl", stl);
+  const mf = Buffer.from(B.export3MF(full.body));
+  assert.equal(mf.readUInt32LE(0), 0x04034b50);
+  fs.writeFileSync("test/out/part.3mf", mf);
+  const step = Buffer.from(await B.exportSTEP(full.body));
+  assert.match(step.subarray(0, 20).toString(), /ISO-10303-21/);
+  fs.writeFileSync("test/out/part.step", step);
+});
+
+await test("face sketch follows a parametric change", () => {
+  const d = fullDoc(); d.features[1].distance = 25;
+  const r = B.rebuild(d);
+  assert.equal(r.sketches.s2.frame.o[2], 25);
+  assert.equal(r.results.e2.ok, true);
+});
+
+await test("rollback stops the history", () => {
+  const d = fullDoc(); d.rollback = 2;
+  const r = B.rebuild(d);
+  assert.deepEqual(r.body.boundingBox.bounds, [[-30, -20, 0], [30, 20, 15]]);
+  assert.equal(r.results.f1.rolledBack, true);
+});
+
+await test("cache: editing a late feature reuses earlier ones and matches a clean rebuild (issue 3)", () => {
+  B.clearCache();
+  const d = fullDoc();
+  const t0 = Date.now(); B.rebuild(d); const cold = Date.now() - t0;
+  d.features[11].shapes[0].w = 4; // edit the last sketch
+  const t1 = Date.now(); const warm = B.rebuild(d); const hot = Date.now() - t1;
+  assert.ok(warm.reused >= 11, `reused only ${warm.reused}`);
+  const clean = B.rebuild(d, { cache: false });
+  assert.deepEqual(warm.results, clean.results);
+  assert.ok(Math.abs(vol(warm.body) - vol(clean.body)) < 1e-6);
+  console.log(`      cold ${cold} ms → after late edit ${hot} ms`);
+  assert.ok(hot < cold / 3, "cache did not speed up rebuild");
+});
+
+await test("cache: cached bodies survive move (transform ops must not consume them)", () => {
+  B.clearCache();
+  const d = { features: [{ id: "b", type: "primitive", shape: "box", w: 10, d: 10, h: 10 },
+    { id: "mv", type: "move", dx: 5, rz: 30 }] };
+  const a = B.rebuild(d);
+  d.features[1].dx = 7;
+  const b = B.rebuild(d); // reuses the box, then moves it again
+  assert.equal(b.results.mv.ok, true);
+  assert.ok(Math.abs(vol(b.body) - 1000) < 1e-3);
+  assert.ok(Math.abs(vol(a.body) - 1000) < 1e-3, "earlier body was deleted");
+});
+
+await test("cache: inserting a feature in the middle invalidates the tail", () => {
+  B.clearCache();
+  const d = { features: [{ id: "b", type: "primitive", shape: "box", w: 10, d: 10, h: 10 },
+    { id: "c", type: "primitive", shape: "cylinder", dia: 4, h: 20, op: "cut" }] };
+  B.rebuild(d);
+  d.features.splice(1, 0, { id: "m", type: "move", dz: 100 });
+  const r = B.rebuild(d);
+  assert.equal(r.reused, 1);
+  assert.ok(Math.abs(vol(r.body) - 1000) < 1e-3, "cut should miss the moved box");
+});
+
+await test("kernel errors become friendly messages (issue 4)", () => {
+  const r = B.rebuild({ features: [{ id: "b", type: "primitive", shape: "box", w: 10, d: 10, h: 10 }, { id: "f", type: "fillet", radius: 20, target: "all" }] }, { cache: false });
+  assert.equal(r.results.f.ok, false);
+  assert.doesNotMatch(r.results.f.error, /WebAssembly|\[object/);
+});
+
+if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
+console.log("\nall tests passed");
