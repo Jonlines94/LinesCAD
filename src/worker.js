@@ -25,9 +25,10 @@ const ready = init().then(
   (e) => { self.postMessage({ type: 'fatal', error: String(e && e.message || e) }); throw e; },
 );
 
-function rebuildMsg(msg) {
+async function rebuildMsg(msg) {
   const t0 = performance.now();
-  const { body, results, sketches, key, reused } = B.rebuild(msg.doc);
+  await B.prepare(msg.doc);
+  const { body, results, sketches, key, reused, params, paramErrors } = B.rebuild(msg.doc);
   const tRebuild = performance.now() - t0;
   const transfer = [];
   const sk = {};
@@ -54,10 +55,11 @@ function rebuildMsg(msg) {
     }
   }
   if (msg.mesh !== false) meshKey = bodyKey;
-  self.postMessage({ type: 'rebuilt', id: msg.id, results, sketches: sk, mesh, meshSame, empty: msg.mesh !== false && !body, key, reused, ms: Math.round(performance.now() - t0), rebuildMs: Math.round(tRebuild) }, transfer);
+  self.postMessage({ type: 'rebuilt', id: msg.id, results, params, paramErrors, sketches: sk, mesh, meshSame, empty: msg.mesh !== false && !body, key, reused, ms: Math.round(performance.now() - t0), rebuildMs: Math.round(tRebuild) }, transfer);
 }
 
 async function exportMsg(msg) {
+  await B.prepare(msg.doc);
   const { body } = B.rebuild(msg.doc);
   if (!body) throw new Error('There is no body to export');
   let data;
@@ -72,7 +74,7 @@ self.onmessage = async (ev) => {
   const msg = ev.data;
   try {
     await ready;
-    if (msg.type === 'rebuild') rebuildMsg(msg);
+    if (msg.type === 'rebuild') await rebuildMsg(msg);
     else if (msg.type === 'export') await exportMsg(msg);
   } catch (e) {
     self.postMessage({ type: 'error', id: msg.id, error: String(e && e.message || e) });

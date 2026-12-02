@@ -13,8 +13,21 @@ const V = {
 };
 export { V };
 
+import { evaluate, resolveParams } from './expr.js';
+export { evaluate, resolveParams };
+
 const arr = (v) => (Array.isArray(v) ? v : [v.x, v.y, v.z]);
-const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+// Current user-parameter values (set at the start of each rebuild).
+let SCOPE = {};
+// Numeric field value: a number, or an expression string that may use parameters.
+// Invalid expressions throw, so the feature that uses them is flagged with the reason.
+const num = (v, d = 0) => {
+  if (v == null || v === '') return d;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : d;
+  if (typeof v === 'string') return evaluate(v, SCOPE);
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
 
 // Standard construction planes: origin, xDir, normal (yDir = normal × xDir)
 export const STD_PLANES = {
@@ -80,10 +93,10 @@ export function createBuilder(R, { oc } = {}) {
       return d.translate(num(s.cx), num(s.cy));
     }
     if (k === 'poly') {
-      const pts = (s.points || []).filter((p) => p && Number.isFinite(+p[0]) && Number.isFinite(+p[1]));
+      const pts = (s.points || []).filter(Boolean).map((p) => [num(p[0]), num(p[1])]);
       if (pts.length < 3) throw new Error('A polyline needs at least 3 points');
-      let pen = R.draw([+pts[0][0], +pts[0][1]]);
-      for (let i = 1; i < pts.length; i++) pen = pen.lineTo([+pts[i][0], +pts[i][1]]);
+      let pen = R.draw(pts[0]);
+      for (let i = 1; i < pts.length; i++) pen = pen.lineTo(pts[i]);
       return pen.close();
     }
     if (k === 'text') {
@@ -227,6 +240,27 @@ export function createBuilder(R, { oc } = {}) {
   let cache = [];
   function clearCache() { cache = []; }
 
+  // Imported STEP/STL bodies, keyed by blob id. Importing is async, so it happens in
+  // prepare() before the (synchronous) rebuild.
+  const imports = new Map();
+  async function prepare(doc) {
+    const blobs = doc.blobs || {};
+    for (const f of doc.features || []) {
+      if (f.type !== 'import' || !f.blob || imports.has(f.blob)) continue;
+      const b = blobs[f.blob];
+      if (!b) { imports.set(f.blob, { error: 'Imported data is missing from the file' }); continue; }
+      try {
+        const bytes = typeof b.data === 'string' ? base64ToBytes(b.data) : b.data;
+        const blob = new Blob([bytes]);
+        let shape = b.format === 'stl' ? stlToSolid(bytes) : await R.importSTEP(blob);
+        if (!shape) throw new Error('No shape found in file');
+        imports.set(f.blob, { shape });
+      } catch (e) {
+        imports.set(f.blob, { error: 'Could not import ' + (b.name || 'file') + ': ' + wrap(e) });
+      }
+    }
+  }
+
   function applyFeature(f, st) {
     const warn = [];
     let body = st.body;
@@ -293,7 +327,7 @@ export function createBuilder(R, { oc } = {}) {
       if (Math.abs(R.measureVolume(shelled) - v0) <= Math.max(1e-6, Math.abs(v0) * 1e-9)) throw new Error(HINTS.shell);
       body = shelled;
     } else if (f.type === 'primitive') {
-      const p = f.position || [0, 0, 0];
+      const p = (f.position || [0, 0, 0]).map((x) => num(x));
       let solid;
       if (f.shape === 'box') {
         const w = num(f.w, 20), dp = num(f.d, 20), h = num(f.h, 20);
@@ -318,7 +352,47 @@ export function createBuilder(R, { oc } = {}) {
       if (num(f.rz)) b = b.rotate(num(f.rz), [0, 0, 0], [0, 0, 1]);
       if (num(f.rx)) b = b.rotate(num(f.rx), [0, 0, 0], [1, 0, 0]);
       if (num(f.ry)) b = b.rotate(num(f.ry), [0, 0, 0], [0, 1, 0]);
+      const sc = num(f.scale, 100);
+      if (sc <= 0) throw new Error('Scale must be greater than zero');
+      if (Math.abs(sc - 100) > 1e-9) b = b.scale(sc / 100, [0, 0, 0]);
       body = b.translate([num(f.dx), num(f.dy), num(f.dz)]);
+    } else if (f.type === 'loft') {
+      const ids = (f.sketches || []).filter(Boolean);
+      if (ids.length < 2) throw new Error('Choose at least two sketches to loft between');
+      const profiles = ids.map((id) => {
+        const sc = st.sketchCache[id];
+        if (!sc || !sc.drawing) throw new Error('A chosen sketch has no valid profile');
+        let sk = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame));
+        if (sk.sketches) {
+          if (sk.sketches.length > 1) warn.push('Only the first region of each sketch is lofted');
+          sk = sk.sketches[0];
+        }
+        if (!sk.wire) { warn.push('Holes in loft profiles are ignored'); sk = sk.outerSketch; }
+        return sk;
+      });
+      const solid = profiles[0].loftWith(profiles.slice(1), { ruled: !!f.ruled });
+      body = combine(body, solid, f.op || 'join');
+    } else if (f.type === 'pattern') {
+      if (!body) throw new Error('No body to pattern');
+      const n = Math.round(num(f.count, 3));
+      if (n < 2) throw new Error('Count must be at least 2');
+      if (n > 200) throw new Error('Count is limited to 200');
+      const ax = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[f.axis] || [1, 0, 0];
+      let out = body;
+      if (f.kind === 'circular') {
+        const total = num(f.angle, 360);
+        const step = Math.abs(Math.abs(total) - 360) < 1e-9 ? total / n : total / (n - 1);
+        for (let i = 1; i < n; i++) out = out.fuse(body.clone().rotate(step * i, [0, 0, 0], ax));
+      } else {
+        const d = num(f.spacing, 20);
+        for (let i = 1; i < n; i++) out = out.fuse(body.clone().translate(V.mul(ax, d * i)));
+      }
+      body = out;
+    } else if (f.type === 'import') {
+      const imp = imports.get(f.blob);
+      if (!imp) throw new Error('Imported data is missing');
+      if (imp.error) throw new Error(imp.error);
+      body = combine(body, imp.shape.clone(), f.op || 'join');
     } else {
       throw new Error('Unknown feature type ' + f.type);
     }
@@ -333,7 +407,9 @@ export function createBuilder(R, { oc } = {}) {
     const stop = doc.rollback == null ? feats.length : Math.max(0, Math.min(feats.length, doc.rollback));
     const st = { body: null, sketchCache: {}, sketches: {} };
     const results = {};
-    let key = 'root';
+    const { scope, errors: paramErrors } = resolveParams(doc.params);
+    SCOPE = scope;
+    let key = hashStr('root|' + JSON.stringify(scope));
     let reused = 0;
     let valid = useCache; // cache entries still match while true
 
@@ -364,7 +440,7 @@ export function createBuilder(R, { oc } = {}) {
       }
     }
     for (let i = stop; i < feats.length; i++) results[feats[i].id] = { ok: true, rolledBack: true };
-    return { body: st.body, results, sketches: st.sketches, key, reused };
+    return { body: st.body, results, sketches: st.sketches, key, reused, params: scope, paramErrors };
   }
 
   // Outline lines for each sketch shape, in world coords, for display/picking.
@@ -390,6 +466,25 @@ export function createBuilder(R, { oc } = {}) {
     return out;
   }
 
+  // STL → B-rep solid: one planar face per triangle, sewn into a shell, made solid, then
+  // coplanar triangles merged so the result can be filleted/cut like any other body.
+  function stlToSolid(bytes) {
+    const tris = parseSTL(bytes);
+    const n = tris.length / 9;
+    if (!n) throw new Error('The STL file has no triangles');
+    if (n > 60000) throw new Error(`The mesh has ${n.toLocaleString()} triangles; the limit for conversion to a solid is 60,000`);
+    const faces = [];
+    for (let t = 0; t < n; t++) {
+      const a = [tris[t * 9], tris[t * 9 + 1], tris[t * 9 + 2]], b = [tris[t * 9 + 3], tris[t * 9 + 4], tris[t * 9 + 5]], c = [tris[t * 9 + 6], tris[t * 9 + 7], tris[t * 9 + 8]];
+      if (V.len(V.cross(V.sub(b, a), V.sub(c, a))) < 1e-12) continue; // degenerate
+      faces.push(R.makePolygon([a, b, c]));
+    }
+    let solid;
+    try { solid = R.makeSolid(faces); } catch { throw new Error('The STL mesh is not closed (watertight), so it cannot become a solid'); }
+    try { const s2 = solid.simplify(); if (s2) solid = s2; } catch { /* keep triangles */ }
+    return solid;
+  }
+
   // ---------- meshing for display ----------
   function meshBody(body) {
     const s = Math.max(diag(body), 1);
@@ -399,8 +494,22 @@ export function createBuilder(R, { oc } = {}) {
     const faces = body.faces, edges = body.edges;
     const fIdx = new Map(faces.map((f, i) => [f.hashCode, i]));
     const eIdx = new Map(edges.map((x, i) => [x.hashCode, i]));
-    const faceInfo = faces.map((f) => ({ c: arr(f.center), n: faceNormal(f), planar: f.geomType === 'PLANE', type: f.geomType }));
-    const edgeInfo = edges.map((x) => ({ m: arr(x.pointAt(0.5)) }));
+    const safe = (fn, d = null) => { try { return fn(); } catch { return d; } };
+    const faceInfo = faces.map((f) => ({ c: arr(f.center), n: faceNormal(f), planar: f.geomType === 'PLANE', type: f.geomType, area: safe(() => R.measureArea(f), 0) }));
+    const edgeInfo = edges.map((x) => {
+      const a = safe(() => arr(x.startPoint)), b = safe(() => arr(x.endPoint)), m = arr(x.pointAt(0.5));
+      const info = { m, a, b, len: safe(() => R.measureLength(x), 0), type: x.geomType };
+      if (x.geomType === 'CIRCLE') {
+        // radius from three points on the arc
+        const p = safe(() => arr(x.pointAt(0.25))), q = safe(() => arr(x.pointAt(0.75)));
+        if (p && q) {
+          const A = V.dist(p, m), B = V.dist(m, q), C = V.dist(p, q);
+          const s2 = (A + B + C) / 2, area = Math.sqrt(Math.max(0, s2 * (s2 - A) * (s2 - B) * (s2 - C)));
+          if (area > 1e-9) info.r = (A * B * C) / (4 * area);
+        }
+      }
+      return info;
+    });
     const bb = body.boundingBox.bounds;
     let volume = 0;
     try { volume = R.measureVolume(body); } catch { /* */ }
@@ -467,7 +576,7 @@ export function createBuilder(R, { oc } = {}) {
     return await body.blobSTEP().arrayBuffer();
   }
 
-  return { rebuild, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal };
+  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal };
 }
 
 // ---------- minimal ZIP (store, no compression) ----------
@@ -499,4 +608,34 @@ export function zipStore(files) {
   const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
   let o = 0; for (const p of all) { out.set(p, o); o += p.length; }
   return out.buffer;
+}
+
+function base64ToBytes(b64) {
+  if (typeof atob === 'function') {
+    const bin = atob(b64); const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  return new Uint8Array(Buffer.from(b64, 'base64'));
+}
+
+// Binary or ASCII STL → flat array of triangle vertex coordinates (9 per triangle).
+export function parseSTL(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (u8.length >= 84) {
+    const n = dv.getUint32(80, true);
+    if (84 + n * 50 === u8.length) {
+      const out = new Float64Array(n * 9);
+      for (let t = 0; t < n; t++) for (let k = 0; k < 9; k++) out[t * 9 + k] = dv.getFloat32(84 + t * 50 + 12 + k * 4, true);
+      return out;
+    }
+  }
+  const text = new TextDecoder().decode(u8);
+  const nums = [];
+  const re = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g;
+  let m;
+  while ((m = re.exec(text))) nums.push(+m[1], +m[2], +m[3]);
+  if (!nums.length) throw new Error('Not a valid STL file');
+  return Float64Array.from(nums.slice(0, nums.length - (nums.length % 9)));
 }

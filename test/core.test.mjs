@@ -170,5 +170,87 @@ await test("kernel errors become friendly messages (issue 4)", () => {
   assert.doesNotMatch(r.results.f.error, /WebAssembly|\[object/);
 });
 
+// ---------------------------------------------------------------- v0.2
+import { evaluate, resolveParams } from "../src/core/expr.js";
+
+await test("expressions: maths, units, functions, parameters", () => {
+  assert.equal(evaluate("2+3*4"), 14);
+  assert.equal(evaluate("(2+3)*4"), 20);
+  assert.equal(evaluate("-2^2"), -4);
+  assert.equal(evaluate("1in"), 25.4);
+  assert.equal(evaluate("2 cm + 5mm"), 25);
+  assert.ok(Math.abs(evaluate("sin(30)") - 0.5) < 1e-12);
+  assert.equal(evaluate("max(3, w/2)", { w: 10 }), 5);
+  assert.throws(() => evaluate("foo + 1"), /Unknown parameter "foo"/);
+  assert.throws(() => evaluate("2 +"), /Incomplete/);
+  const { scope, errors } = resolveParams([{ name: "w", expr: "60" }, { name: "wall", expr: "w/30" }, { name: "bad", expr: "nope*2" }, { name: "sin", expr: "1" }]);
+  assert.deepEqual(scope, { w: 60, wall: 2 });
+  assert.match(errors.bad, /Unknown parameter/);
+  assert.match(errors.sin, /reserved/);
+});
+
+await test("parameters drive features; changing one rebuilds; bad names flag the feature", () => {
+  B.clearCache();
+  const d = { params: [{ name: "w", expr: "40" }, { name: "h", expr: "w/4" }], features: [
+    { id: "k", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 0, cy: 0, w: "w", h: "w/2" }] },
+    { id: "e", type: "extrude", sketch: "k", distance: "h" }] };
+  let r = B.rebuild(d);
+  assert.ok(Math.abs(vol(r.body) - 40 * 20 * 10) < 1e-6);
+  d.params[0].expr = "60";
+  r = B.rebuild(d);
+  assert.equal(r.reused, 0, "parameter change must invalidate the cache");
+  assert.ok(Math.abs(vol(r.body) - 60 * 30 * 15) < 1e-6);
+  d.features[1].distance = "depth*2";
+  r = B.rebuild(d);
+  assert.equal(r.results.e.ok, false);
+  assert.match(r.results.e.error, /Unknown parameter "depth"/);
+});
+
+await test("loft between a square and an offset circle", () => {
+  const r = B.rebuild({ features: [
+    { id: "a", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "s", kind: "rect", cx: 0, cy: 0, w: 20, h: 20 }] },
+    { id: "b", type: "sketch", plane: { type: "std", name: "XY", offset: 30 }, shapes: [{ id: "c", kind: "circle", cx: 0, cy: 0, d: 10 }] },
+    { id: "l", type: "loft", sketches: ["a", "b"], op: "join" }] }, { cache: false });
+  assert.equal(r.results.l.ok, true, r.results.l.error);
+  const v = vol(r.body);
+  assert.ok(v > Math.PI * 25 * 30 && v < 400 * 30, `loft volume ${v}`);
+  assert.ok(Math.abs(r.body.boundingBox.bounds[1][2] - 30) < 1e-6);
+});
+
+await test("body pattern (linear, circular) and scale", () => {
+  const base = { id: "b", type: "primitive", shape: "box", w: 10, d: 10, h: 10, position: [20, 0, 0] };
+  let r = B.rebuild({ features: [base, { id: "p", type: "pattern", kind: "linear", axis: "x", count: 3, spacing: 15 }] }, { cache: false });
+  assert.equal(r.results.p.ok, true, r.results.p.error);
+  assert.ok(Math.abs(vol(r.body) - 3000) < 1e-6);
+  r = B.rebuild({ features: [base, { id: "p", type: "pattern", kind: "circular", axis: "z", count: 4, angle: 360 }] }, { cache: false });
+  assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6);
+  r = B.rebuild({ features: [base, { id: "m", type: "move", scale: 200 }] }, { cache: false });
+  assert.ok(Math.abs(vol(r.body) - 8000) < 1e-6);
+});
+
+await test("import STEP and STL (round trip through our own exports)", async () => {
+  const src = B.rebuild({ features: [{ id: "b", type: "primitive", shape: "cylinder", dia: 10, h: 10 }] }, { cache: false }).body;
+  const step = new Uint8Array(await B.exportSTEP(src));
+  const stl = new Uint8Array(B.exportSTL(src));
+  const doc = { blobs: { s1: { format: "step", name: "a.step", data: Buffer.from(step).toString("base64") }, s2: { format: "stl", name: "b.stl", data: Buffer.from(stl).toString("base64") } },
+    features: [{ id: "i1", type: "import", blob: "s1" }, { id: "mv", type: "move", dx: 30 }, { id: "i2", type: "import", blob: "s2" }] };
+  await B.prepare(doc);
+  const r = B.rebuild(doc, { cache: false });
+  assert.equal(r.results.i1.ok, true, r.results.i1.error);
+  assert.equal(r.results.i2.ok, true, r.results.i2.error);
+  const v = vol(r.body), cyl = Math.PI * 25 * 10;
+  assert.ok(Math.abs(v - 2 * cyl) / (2 * cyl) < 0.02, `volume ${v}`);
+});
+
+await test("mesh carries measurement info (edge length/radius, face area)", () => {
+  const r = B.rebuild({ features: [{ id: "b", type: "primitive", shape: "cylinder", dia: 10, h: 20 }] }, { cache: false });
+  const m = B.meshBody(r.body);
+  const circ = m.edgeInfo.find((e) => e.type === "CIRCLE");
+  assert.ok(circ && Math.abs(circ.r - 5) < 1e-3, JSON.stringify(circ));
+  assert.ok(Math.abs(circ.len - Math.PI * 10) < 1e-3);
+  const top = m.faceInfo.find((f) => f.planar && f.n && f.n[2] > 0.9);
+  assert.ok(Math.abs(top.area - Math.PI * 25) < 1e-3);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");
