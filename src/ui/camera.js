@@ -5,12 +5,15 @@ import * as THREE from 'three';
 
 const DEG = Math.PI / 180;
 const FAR = 20000;
+const FOV = 30;
 
 export class CameraController {
   constructor(dom, onChange) {
     this.dom = dom;
     this.onChange = onChange;
-    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -FAR, FAR);
+    this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -FAR, FAR);
+    this.persp = new THREE.PerspectiveCamera(FOV, 1, 0.1, FAR);
+    this.perspective = false;
     this.target = new THREE.Vector3(0, 0, 0);
     this.az = -60 * DEG;
     this.el = 30 * DEG;
@@ -38,9 +41,12 @@ export class CameraController {
     this.update();
   }
 
+  get camera() { return this.perspective ? this.persp : this.ortho; }
+  setPerspective(on) { this.perspective = !!on; this.update(); }
+
   update() {
-    const c = this.camera;
     const { back, up } = CameraController.basis(this.az, this.el);
+    const c = this.ortho;
     c.position.copy(this.target).addScaledVector(back, FAR / 4);
     c.up.copy(up);
     c.lookAt(this.target);
@@ -49,6 +55,16 @@ export class CameraController {
     c.near = 0; c.far = FAR / 2;
     c.updateProjectionMatrix();
     c.updateMatrixWorld();
+    // perspective: same visible height at the target's depth
+    const p = this.persp;
+    const dist = this.halfH / Math.tan((FOV * Math.PI) / 360);
+    p.position.copy(this.target).addScaledVector(back, dist);
+    p.up.copy(up);
+    p.lookAt(this.target);
+    p.aspect = this.aspect;
+    p.near = Math.max(dist / 500, 0.01); p.far = dist * 200 + 2000;
+    p.updateProjectionMatrix();
+    p.updateMatrixWorld();
     this.onChange && this.onChange();
   }
 

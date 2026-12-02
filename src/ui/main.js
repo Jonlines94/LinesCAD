@@ -1,10 +1,12 @@
 // LinesCAD renderer: application state, commands, ribbon, history tree, dialogs, sketch mode.
 import { Viewport } from './viewport.js';
-import { SketchEditor, TOOLS, newId } from './sketch.js';
+import { SketchEditor, TOOLS, newId, setSketchScope, N } from './sketch.js';
 import { renderForm, el } from './forms.js';
 import { icon } from './icons.js';
 import { fmt } from './expr.js';
 import { STD_PLANES, frameFromNormal, V } from '../core/build.js';
+import { resolveParams } from '../core/expr.js';
+import { installExtras } from './extras.js';
 
 /* global __APP_VERSION__ */
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
@@ -28,6 +30,10 @@ const host = window.lcad || {
   async exportFile({ suggestedName, data }) { download(new Blob([data]), suggestedName); return suggestedName; },
   initialFile: async () => null, setDirty() {}, setTitle(t) { document.title = t; }, closeNow() {}, toggleDevTools() {},
   onRequestSaveAndClose() {}, onOpenPath() {},
+  // browser fallback: recent files are not available; autosave goes to localStorage
+  async recent() { return []; }, async recentRemove() {},
+  async autosave(data) { try { if (data == null) localStorage.removeItem('lcad.autosave'); else localStorage.setItem('lcad.autosave', JSON.stringify({ ...data, time: Date.now() })); } catch { /* storage unavailable */ } },
+  async recovery() { try { return JSON.parse(localStorage.getItem('lcad.autosave') || 'null'); } catch { return null; } },
 };
 function download(blob, name) {
   const a = el('a', { href: URL.createObjectURL(blob), download: name || 'file' });
@@ -60,8 +66,8 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move' };
-const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move' };
+const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import' };
+const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import' };
 const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect']];
 const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces' };
 
@@ -100,7 +106,23 @@ function featureFields(f) {
     case 'mirror': return [{ k: 'plane', label: 'Mirror plane', type: 'seg', options: [['YZ', 'YZ'], ['XZ', 'XZ'], ['XY', 'XY']], help: 'The body is mirrored and joined to itself.' }];
     case 'move': return [
       { k: 'dx', label: 'Move X', type: 'num', unit: 'mm' }, { k: 'dy', label: 'Move Y', type: 'num', unit: 'mm' }, { k: 'dz', label: 'Move Z', type: 'num', unit: 'mm' },
-      { k: 'rx', label: 'Rotate X', type: 'num', unit: '°' }, { k: 'ry', label: 'Rotate Y', type: 'num', unit: '°' }, { k: 'rz', label: 'Rotate Z', type: 'num', unit: '°', help: 'Rotations are about the origin, applied Z, X, Y, then the move.' },
+      { k: 'rx', label: 'Rotate X', type: 'num', unit: '°' }, { k: 'ry', label: 'Rotate Y', type: 'num', unit: '°' }, { k: 'rz', label: 'Rotate Z', type: 'num', unit: '°' },
+      { k: 'scale', label: 'Scale', type: 'num', unit: '%', min: 0.001, help: 'About the origin. Order: rotate Z, X, Y, scale, then move.' },
+    ];
+    case 'loft': return [
+      { k: 'sketches', label: 'Profiles (in history order)', type: 'sketches', help: 'Tick two or more sketches on different planes, e.g. offset XY planes. The first closed region of each is used.' },
+      { k: 'ruled', label: 'Straight sections (ruled)', type: 'check' },
+      { k: 'op', label: 'Operation', type: 'seg', options: OPS },
+    ];
+    case 'pattern': return [
+      { k: 'kind', label: 'Type', type: 'seg', options: [['linear', 'Linear'], ['circular', 'Circular']] },
+      { k: 'axis', label: 'Axis', type: 'seg', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], help: 'Linear: direction of travel. Circular: rotation axis through the origin.' },
+      { k: 'count', label: 'Count', type: 'num', int: true, min: 2, max: 200 },
+      { k: 'spacing', label: 'Spacing', type: 'num', unit: 'mm', show: (o) => o.kind !== 'circular' },
+      { k: 'angle', label: 'Total angle', type: 'num', unit: '°', show: (o) => o.kind === 'circular' },
+    ];
+    case 'import': return [
+      { k: 'op', label: 'Operation', type: 'seg', options: OPS, help: 'The imported solid is combined with the body. Use Move to place it.' },
     ];
   }
   return [];
@@ -141,7 +163,8 @@ const KIND_NAMES = { rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', sl
 // ---------------------------------------------------------------- app
 class App {
   constructor() {
-    this.doc = { features: [], rollback: null };
+    this.doc = { features: [], rollback: null, params: [], blobs: {}, appearance: {} };
+    this.settings = loadSettings();
     this.hist = [JSON.stringify(this.doc)];
     this.hIdx = 0;
     this.savedJSON = this.hist[0];
@@ -157,6 +180,8 @@ class App {
     this.lastStats = null;
 
     this.vp = new Viewport($('#viewport'));
+    this.vp.onHome = () => this.homeView();
+    this.applySettings();
     this.editor = new SketchEditor(this);
     this.kernel = new Kernel();
     this._busy = false; this._want = false;
@@ -164,9 +189,11 @@ class App {
 
     this.renderRibbon();
     this.renderViewButtons();
+    this.renderDisplayBar();
     this.renderTree();
     this.bindViewport();
     this.bindKeys();
+    this.bindTreeDrag();
     this.updateTitle();
 
     host.onRequestSaveAndClose(async () => { if (await this.save()) host.closeNow(); });
@@ -175,7 +202,8 @@ class App {
     this.kernel.ready.then(async () => {
       $('#loading').remove();
       const f = await host.initialFile();
-      if (f) await this.open(f); else this.requestRebuild();
+      if (f) await this.open(f);
+      else { this.requestRebuild(); await this.startup(); }
     }, (e) => {
       $('#loading').innerHTML = '';
       $('#loading').append(el('div', { class: 'fatal' }, el('b', { text: 'The geometry kernel failed to start.' }), el('div', { text: e.message })));
@@ -205,7 +233,14 @@ class App {
     this.hIdx = this.hist.length - 1;
     this.afterChange();
   }
-  afterChange() { this.updateTitle(); this.renderTree(); this.requestRebuild(); }
+  afterChange() { this.updateTitle(); this.renderTree(); this.requestRebuild(); this.scheduleAutosave(); }
+
+  // resolved user parameters (name → value); shared by forms, sketch editor and labels
+  get scope() {
+    const j = JSON.stringify(this.doc.params || []);
+    if (j !== this._scopeKey) { this._scopeKey = j; this._scope = resolveParams(this.doc.params); setSketchScope(this._scope.scope); }
+    return this._scope.scope;
+  }
 
   undo() {
     if (this.session) return this.sessionUndo();
@@ -258,7 +293,8 @@ class App {
     this.session = null;
     this.mode = 'model';
     this.vp.setGhost(false);
-    this.vp.showGrid(true);
+    this.vp.showGrid(!this._gridOff);
+    this.vp.setLabels([]);
     this.vp.setSketchFrame(null);
     this.vp.setPreview(null);
     this.vp.setCursor(null);
@@ -272,6 +308,7 @@ class App {
 
   // ============================================================ rebuild
   requestRebuild() {
+    void this.scope; // keep the sketch editor's parameter scope current
     this._want = true;
     if (!this._busy) this._runRebuild();
   }
@@ -325,9 +362,19 @@ class App {
       $('#st-size').textContent = `${fmt(sz[0])} × ${fmt(sz[1])} × ${fmt(sz[2])} mm`;
       $('#st-vol').textContent = `${fmt(md.volume / 1000, 2)} cm³`;
       $('#st-mass').textContent = `≈ ${fmt((md.volume / 1000) * PLA_DENSITY, 1)} g PLA (solid)`;
+      const bed = this.settings.bed;
+      const fits = sz[0] <= bed.w + 1e-6 && sz[1] <= bed.d + 1e-6 && sz[2] <= bed.h + 1e-6;
+      const fitsRot = sz[1] <= bed.w + 1e-6 && sz[0] <= bed.d + 1e-6 && sz[2] <= bed.h + 1e-6;
+      const sb = $('#st-bed');
+      sb.textContent = fits ? '✓ Fits bed' : fitsRot ? '↻ Fits bed if rotated 90°' : '✖ Larger than bed';
+      sb.className = fits ? 'ok' : fitsRot ? 'warn' : 'err';
+      sb.title = `Print bed ${bed.w} × ${bed.d} × ${bed.h} mm (Settings)`;
     } else {
-      $('#st-size').textContent = 'No body'; $('#st-vol').textContent = ''; $('#st-mass').textContent = '';
+      $('#st-size').textContent = 'No body'; $('#st-vol').textContent = ''; $('#st-mass').textContent = ''; $('#st-bed').textContent = '';
     }
+    this.vp.setBodyColor(parseInt((this.doc.appearance?.color || '#b8c4d0').slice(1), 16));
+    if (this.measure) this.refreshMeasure();
+    if (this.sectionState) this.renderInspect();
     $('#st-time').textContent = `rebuild ${r.ms} ms${r.reused ? ` · ${r.reused} cached` : ''}`;
     const errs = Object.entries(r.results).filter(([, x]) => !x.ok);
     $('#st-msg').textContent = errs.length ? `⚠ ${errs.length} feature${errs.length > 1 ? 's' : ''} failed` : '';
@@ -336,7 +383,8 @@ class App {
     this.renderSketchLines();
     this.updateHighlight();
     if (this.session?.kind === 'dialog') this.renderDialogStatus();
-    if (this.session?.kind === 'sketch') this.renderSketchStatus();
+    if (this.session?.kind === 'sketch') { this.renderSketchStatus(); this.renderSketchDims(); }
+    if (r.paramErrors && Object.keys(r.paramErrors).length) $('#st-msg').textContent = `⚠ Parameter error: ${Object.entries(r.paramErrors).map(([k, v]) => `${k}: ${v}`).join('; ')}`, $('#st-msg').className = 'err';
   }
 
   // ============================================================ viewport interaction
@@ -345,15 +393,18 @@ class App {
     let hoverRaf = 0, lastMove = null;
     d.addEventListener('pointermove', (e) => {
       lastMove = e;
-      if (this.mode === 'sketch') { this.editor.onMove(e); return; }
+      if (this.mode === 'sketch') { if (!this.editor.onDragMove(e)) this.editor.onMove(e); return; }
       if (hoverRaf) return;
       hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; this.onHover(lastMove); });
     });
+    d.addEventListener('pointerdown', (e) => { if (this.mode === 'sketch') this.editor.onDown(e); });
+    d.addEventListener('pointerup', (e) => { if (this.mode === 'sketch') this.editor.onUp(e); });
     d.addEventListener('pointerleave', () => { this.hover = { face: -1, edge: -1 }; this.updateHighlight(); this.vp.setCursor(null); });
     d.addEventListener('click', (e) => {
       if (e.button !== 0 || this.vp.cam.dragging) return;
       d.focus();
       if (this.mode === 'sketch') this.editor.onClick(e);
+      else if (this.mode === 'measure') this.onMeasurePick(e);
       else this.onPick(e);
     });
     d.addEventListener('dblclick', (e) => {
@@ -368,6 +419,7 @@ class App {
 
   pickFilter() {
     if (this.mode === 'plane') return { edges: false, planarOnly: true };
+    if (this.mode === 'measure') return { vertices: true };
     if (this.mode === 'dialog') {
       const t = PICKER_TYPES[this.editFeature()?.type];
       if (!t) return null;
@@ -381,6 +433,7 @@ class App {
     const f = this.pickFilter();
     const p = f ? this.vp.pick(e, f) : null;
     const h = { face: p?.kind === 'face' ? p.index : -1, edge: p?.kind === 'edge' ? p.index : -1 };
+    if (this.mode === 'measure') this.vp.setCursorPoint(p?.kind === 'vertex' ? p.point : null);
     if (h.face !== this.hover.face || h.edge !== this.hover.edge) { this.hover = h; this.updateHighlight(); }
   }
 
@@ -462,6 +515,7 @@ class App {
         if (key === 'edges') edges = idx; else faces = idx;
       }
     } else if (this.mode === 'sketch') { faces = []; edges = []; }
+    else if (this.mode === 'measure') { faces = (this.measure?.picks || []).filter((p) => p.kind === 'face').map((p) => p.index); edges = (this.measure?.picks || []).filter((p) => p.kind === 'edge').map((p) => p.index); }
     this.vp.setHighlight({ faces, edges, hoverFace: this.mode === 'sketch' ? -1 : this.hover.face, hoverEdge: this.mode === 'sketch' ? -1 : this.hover.edge });
   }
 
@@ -476,7 +530,7 @@ class App {
         items.push({ id: sh.id, lines: sh.lines, cut: shape?.op === 'cut', selected: sh.id === this.editor.selected, onTop: true });
       }
     } else {
-      const used = new Set(this.doc.features.filter((f) => f.type === 'extrude' || f.type === 'revolve').map((f) => f.sketch));
+      const used = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, ...(f.sketches || [])]).filter(Boolean));
       const editing = this.mode === 'dialog' ? this.editFeature()?.sketch : null;
       for (const f of this.doc.features) {
         if (f.type !== 'sketch' || f.suppressed) continue;
@@ -514,16 +568,27 @@ class App {
       return;
     }
     const busy = this.mode !== 'model';
+    const small = (name, title, fn) => { const b = el('button', { class: 'qb', title, html: icon(name, 17) }); b.addEventListener('click', fn); return b; };
+    const qa = el('div', { class: 'rg qa' }, el('div', { class: 'qa-grid' },
+      small('new', 'New (Ctrl+N)', () => this.newDoc()), small('open', 'Open (Ctrl+O)', () => this.open()), small('save', 'Save (Ctrl+S) · Shift-click: Save As', (e) => this.save(e.shiftKey)),
+      small('undo', 'Undo (Ctrl+Z)', () => this.undo()), small('redo', 'Redo (Ctrl+Y)', () => this.redo()), small('search', 'Command search (Ctrl+K)', () => this.palette())),
+    el('div', { class: 'rg-title', text: 'File' }));
+    const meas = this.mode === 'measure';
+    const nb = busy && !meas;
     r.append(
-      group('File', btn('new', 'New', () => this.newDoc(), { title: 'New (Ctrl+N)' }), btn('open', 'Open', () => this.open(), { title: 'Open (Ctrl+O)' }), btn('save', 'Save', (e) => this.save(e.shiftKey), { title: 'Save (Ctrl+S) · Shift-click: Save As (Ctrl+Shift+S)' }),
-        btn('undo', 'Undo', () => this.undo(), { title: 'Undo (Ctrl+Z)' }), btn('redo', 'Redo', () => this.redo(), { title: 'Redo (Ctrl+Y)' })),
-      group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }), btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy })),
+      qa,
+      group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }),
+        btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches' }),
+        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: 'Fillet (F)' }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
-        btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy }), btn('move', 'Move', () => this.startFeature('move'), { disabled: busy })),
-      group('Primitives', btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy })),
-      group('Export', btn('export', 'STL', () => this.exportAs('stl'), { title: 'Export binary STL' }), btn('export', '3MF', () => this.exportAs('3mf'), { title: 'Export 3MF (best for slicers)' }), btn('export', 'STEP', () => this.exportAs('step'), { title: 'Export STEP (for other CAD)' })),
+        btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body' }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy }), btn('move', 'Move/Scale', () => this.startFeature('move'), { disabled: busy })),
+      group('Insert', btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a STEP or STL file' })),
+      group('Inspect', btn('measure', 'Measure', () => (meas ? this.endMeasure() : this.startMeasure()), { disabled: nb, on: meas, title: 'Measure distances, lengths, areas (M)' }),
+        btn('section', 'Section', () => this.toggleSection(), { disabled: nb, on: !!this.sectionState, title: 'Section view' }), btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Highlight overhangs that need support' })),
+      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Appearance', () => this.appearanceDialog(), { disabled: busy })),
+      group('Export', btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: 'Export STL, 3MF, STEP or an image' })),
       el('div', { class: 'grow' }),
-      group('Help', btn('info', 'About', () => this.about())),
+      group('Help', btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))),
     );
   }
 
@@ -557,8 +622,8 @@ class App {
       const editing = this.session && this.session.id === f.id;
       const li = el('li', {
         class: ['feat', f.suppressed && 'suppressed', i >= rb && 'rolled', editing && 'editing', this.treeSel === f.id && 'sel', r.ok === false && 'error'].filter(Boolean).join(' '),
-        title: r.error || r.warning || '',
-        draggable: false,
+        title: r.error || r.warning || 'Double-click to edit · drag to reorder · right-click for more',
+        'data-id': f.id,
       });
       const ic = f.type === 'primitive' ? f.shape : TYPE_ICONS[f.type];
       li.append(el('span', { class: 'ic', html: icon(ic, 16) }), el('span', { class: 'nm', text: f.name || TYPE_NAMES[f.type] }));
@@ -650,11 +715,11 @@ class App {
     return this.doc.features.slice(0, i).filter((f) => f.type === 'sketch' && !f.suppressed).map((f) => ({ id: f.id, name: f.name }));
   }
 
-  startFeature(type, extra = {}) {
+  startFeature(type, extra = {}, origJSON) {
     if (this.mode !== 'model') return;
     const md = this.vp.meshData;
     const hasBody = !!md;
-    const orig = this.hist[this.hIdx];
+    const orig = origJSON ?? this.hist[this.hIdx];
     let f = { id: newId('f'), type, name: this.nextName(type, extra.shape), ...extra };
     if (type === 'extrude' || type === 'revolve') {
       const sk = this.availableSketches();
@@ -679,7 +744,20 @@ class App {
       f.plane = 'YZ';
     } else if (type === 'move') {
       if (!hasBody) { this.toast('Create a body first'); return; }
-      Object.assign(f, { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 });
+      Object.assign(f, { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0, scale: 100 });
+    } else if (type === 'pattern') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      const b = md.bounds;
+      Object.assign(f, { kind: 'linear', axis: 'x', count: 3, spacing: Math.ceil((b[1][0] - b[0][0]) * 1.2) || 20, angle: 360 });
+    } else if (type === 'loft') {
+      const sk = this.availableSketches();
+      if (sk.length < 2) { this.toast('Loft needs two or more sketches — e.g. sketches on XY planes at different offsets'); return; }
+      const used = new Set(this.doc.features.flatMap((x) => [x.sketch, ...(x.sketches || [])]));
+      const free = sk.filter((x) => !used.has(x.id));
+      f.sketches = (free.length >= 2 ? free : sk).slice(-2).map((x) => x.id);
+      Object.assign(f, { ruled: false, op: 'join' });
+    } else if (type === 'import') {
+      f.op = 'join';
     }
     this.insertFeature(f);
     this.openDialog(f.id, true, orig);
@@ -712,6 +790,7 @@ class App {
     const key = PICKER_TYPES[f.type];
     const count = key ? (f[key] || []).length : 0;
     const ctx = {
+      scope: this.scope,
       sketches: this.availableSketches(f.id),
       pickers: key ? {
         [key]: {
@@ -793,7 +872,7 @@ class App {
     const pl = f.plane || { type: 'std', name: 'XY', offset: 0 };
     if (pl.type === 'face') return frameFromNormal(pl.ref.n, pl.ref.p);
     const sp = STD_PLANES[pl.name] || STD_PLANES.XY;
-    return { o: V.mul(sp.n, Number(pl.offset) || 0), x: sp.x, n: sp.n, y: V.cross(sp.n, sp.x) };
+    return { o: V.mul(sp.n, N(pl.offset, 0)), x: sp.x, n: sp.n, y: V.cross(sp.n, sp.x) };
   }
 
   enterSketch(id, isNew, orig) {
@@ -861,6 +940,7 @@ class App {
   sketchSelectionChanged(focus) {
     this.renderSketchPanel();
     this.renderSketchLines();
+    this.renderSketchDims();
     if (focus) setTimeout(() => { const i = $('#panel .shape-form input[type=text]'); if (i) { i.focus(); i.select(); } }, 0);
   }
 
@@ -888,10 +968,10 @@ class App {
         this.vp.setSketchFrame(this.frame);
         if (!live) this.lookAtSketch();
         this.sessionChanged(live);
-      });
+      }, { scope: this.scope });
     } else plane.append(el('div', { class: 'note', text: 'On a face of the body — follows the face when earlier features change.' }));
     const grid = el('div', { class: 'section' });
-    renderForm(grid, ed, [{ k: 'gridStep', label: 'Grid snap', type: 'num', unit: 'mm', min: 0.01 }], () => { this.vp.gridStep = ed.gridStep; this.vp._gridState = ''; this.vp.requestRender(); this.renderRibbon(); });
+    renderForm(grid, ed, [{ k: 'gridStep', label: 'Grid snap', type: 'num', unit: 'mm', min: 0.01 }], () => { this.vp.gridStep = ed.gridStep; this.vp._gridState = ''; this.vp.requestRender(); this.renderRibbon(); }, { numbersOnly: true });
     p.append(el('h4', { text: 'Plane' }), plane, grid);
 
     // shapes list
@@ -921,7 +1001,7 @@ class App {
         if (s.pattern.type in PATTERN_DEFAULTS) for (const [k, v] of Object.entries(PATTERN_DEFAULTS[s.pattern.type])) if (s.pattern[k] == null) s.pattern[k] = v;
         this.sessionChanged(live);
         if (!live) this.renderSketchPanel();
-      });
+      }, { scope: this.scope });
       p.append(form);
       const del = el('button', { class: 'danger', text: 'Delete shape' }); del.addEventListener('click', () => ed.deleteSelected());
       p.append(el('div', { class: 'btnrow' }, del));
@@ -1020,7 +1100,7 @@ class App {
   }
 
   // ============================================================ files
-  get docName() { return this.filePath ? this.filePath.split(/[\\/]/).pop().replace(/\.lcad$/i, '') : 'Untitled'; }
+  get docName() { return this.filePath ? this.filePath.split(/[\\/]/).pop().replace(/\.lcad$/i, '') : this._exampleName || 'Untitled'; }
   updateTitle() {
     const d = this.dirty;
     host.setTitle(`${d ? '• ' : ''}${this.docName} — LinesCAD`);
@@ -1036,10 +1116,12 @@ class App {
   }
 
   loadDoc(doc, path) {
-    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null };
+    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {} };
     this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
-    this.filePath = path; this.treeSel = null; this.results = {}; this.sketchData = {};
+    this.filePath = path; this._exampleName = null; this.treeSel = null; this.results = {}; this.sketchData = {};
     this.clearSel(); this._fitNext = true;
+    this.hideWelcome();
+    if (this.measure) this.endMeasure();
     this.afterChange();
   }
 
@@ -1047,6 +1129,7 @@ class App {
     if (this.session) this.endSession(false);
     if (!(await this.confirmDiscard())) return;
     this.loadDoc({ features: [] }, null);
+    host.autosave(null);
     this.vp.cam.animateTo({ az: -60 * Math.PI / 180, el: 30 * Math.PI / 180, target: [0, 0, 0], halfH: 60 }, false);
   }
 
@@ -1061,7 +1144,10 @@ class App {
       if (!Array.isArray(doc.features)) throw new Error('Not a LinesCAD design');
       this.loadDoc(doc, r.path);
       this.toast(`Opened ${this.docName}`);
-    } catch (e) { this.toast('Could not open: ' + e.message, 'error'); }
+    } catch (e) {
+      this.toast('Could not open: ' + (e.code === 'ENOENT' || /ENOENT|no such file/i.test(e.message) ? 'the file was moved or deleted' : e.message), 'error');
+      if (path) { host.recentRemove(path); this.renderWelcome?.(); }
+    }
   }
 
   async save(saveAs = false) {
@@ -1071,6 +1157,7 @@ class App {
       const p = await host.save({ path: saveAs ? null : this.filePath, text, saveAs, suggestedName: this.docName + '.lcad' });
       if (!p) return null;
       this.filePath = p; this.savedJSON = JSON.stringify(this.doc); this.updateTitle();
+      host.autosave(null);
       this.toast(`Saved ${this.docName}`);
       return p;
     } catch (e) { this.toast('Save failed: ' + e.message, 'error'); return null; }
@@ -1123,6 +1210,7 @@ class App {
       if (ctrl && k === 's') { e.preventDefault(); this.save(e.shiftKey); return; }
       if (ctrl && k === 'o') { e.preventDefault(); this.open(); return; }
       if (ctrl && k === 'n') { e.preventDefault(); this.newDoc(); return; }
+      if (ctrl && k === 'k') { e.preventDefault(); this.palette(); return; }
       if (e.key === 'F12') { host.toggleDevTools(); return; }
       if (e.key === 'F6') { this.mode === 'sketch' ? this.fitSketch() : this.vp.cam.fit(this.vp.meshData?.bounds); return; }
       if (typing) {
@@ -1131,7 +1219,9 @@ class App {
       }
       if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (ctrl && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if (ctrl && k === 'd' && this.mode === 'sketch') { e.preventDefault(); this.editor.duplicate(); return; }
       if (ctrl) return;
+      if (e.key === '?') { this.shortcuts(); return; }
       if (this.mode === 'sketch') {
         if (this.editor.onKey(e)) { e.preventDefault(); return; }
         if (e.key === 'Escape') { if (!this.editor.cancel()) this.finishSketch(); return; }
@@ -1147,12 +1237,24 @@ class App {
         return;
       }
       if (this.mode === 'plane') { if (e.key === 'Escape') this.endSession(false); return; }
+      if (this.mode === 'measure') { if (e.key === 'Escape' || k === 'm') this.endMeasure(); return; }
+      if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
       if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
       if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }
-      const map = { s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet') };
+      const map = { s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => this.paramsDialog() };
       if (map[k]) { e.preventDefault(); map[k](); }
     });
   }
+}
+
+installExtras(App, { host, Kernel, EXAMPLES: null, VERSION, TYPE_NAMES, clone, featureFields });
+
+// ---------------------------------------------------------------- settings (per user, this PC)
+const DEFAULT_SETTINGS = { bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', autosave: true, recentShown: true };
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('lcad.settings') || '{}') || {}; } catch { /* private mode etc. */ }
+  return { ...DEFAULT_SETTINGS, ...s, bed: { ...DEFAULT_SETTINGS.bed, ...(s.bed || {}) } };
 }
 
 // renderer.js is loaded at the end of <body>, so the DOM is ready

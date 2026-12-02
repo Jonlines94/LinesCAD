@@ -3,7 +3,7 @@
 // exact outlines (text, patterns, booleans) come back from the geometry worker.
 
 export const TOOLS = {
-  select: { label: 'Select', hint: 'Click a shape to edit it · Delete removes it · drag with middle/right button to pan' },
+  select: { label: 'Select', hint: 'Click a shape to edit it · drag to move · Ctrl+D duplicates · arrows nudge · Delete removes · middle/right drag pans' },
   poly: { label: 'Polyline', hint: 'Click points · click the first point, double-click or press Enter to close · Esc cancels' },
   rect2: { label: '2-point rect', hint: 'Click the first corner, then the opposite corner' },
   rectc: { label: 'Centre rect', hint: 'Click the centre, then a corner' },
@@ -13,6 +13,14 @@ export const TOOLS = {
   text: { label: 'Text', hint: 'Click where the text should be centred' },
 };
 
+import { evaluate } from '../core/expr.js';
+
+// Shape values may be parameter expressions; the app keeps this scope current.
+let SCOPE = {};
+export const setSketchScope = (scope) => { SCOPE = scope || {}; };
+export const N = (v, d = 0) => { if (typeof v === 'number') return v; try { return evaluate(v, SCOPE); } catch { return d; } };
+const isExpr = (v) => typeof v === 'string';
+
 let idSeq = 0;
 export const newId = (p = 's') => p + Date.now().toString(36).slice(-4) + (idSeq++).toString(36) + Math.random().toString(36).slice(2, 5);
 
@@ -21,8 +29,8 @@ const rot = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) +
 
 // Approximate outline of a shape in local coords (used for rubber-band previews).
 export function shapeOutline(s) {
-  const c = [+s.cx || 0, +s.cy || 0];
-  const a = (+s.angle || 0) * D2R;
+  const c = [N(s.cx) || 0, N(s.cy) || 0];
+  const a = (N(s.angle) || 0) * D2R;
   const tr = (pts) => pts.map((p) => { const q = rot(p, a); return [q[0] + c[0], q[1] + c[1]]; });
   const circ = (r, n = 64, cx = 0, cy = 0, a0 = 0, a1 = Math.PI * 2) => {
     const out = [];
@@ -30,19 +38,19 @@ export function shapeOutline(s) {
     return out;
   };
   switch (s.kind) {
-    case 'rect': { const w = +s.w / 2, h = +s.h / 2; return tr([[-w, -h], [w, -h], [w, h], [-w, h]]); }
-    case 'circle': return tr(circ(+s.d / 2)).slice(0, -1);
+    case 'rect': { const w = N(s.w) / 2, h = N(s.h) / 2; return tr([[-w, -h], [w, -h], [w, h], [-w, h]]); }
+    case 'circle': return tr(circ(N(s.d) / 2)).slice(0, -1);
     case 'polygon': {
-      const n = Math.max(3, Math.round(+s.sides || 6)), r = +s.d / 2, out = [];
+      const n = Math.max(3, Math.round(N(s.sides, 6) || 6)), r = N(s.d) / 2, out = [];
       for (let i = 0; i < n; i++) { const t = (2 * Math.PI * i) / n; out.push([r * Math.cos(t), r * Math.sin(t)]); }
       return tr(out);
     }
     case 'slot': {
-      const L = +s.len, w = +s.w, r = w / 2, h = Math.max(0, (L - w) / 2);
+      const L = N(s.len), w = N(s.w), r = w / 2, h = Math.max(0, (L - w) / 2);
       return tr([...circ(r, 24, h, 0, -Math.PI / 2, Math.PI / 2), ...circ(r, 24, -h, 0, Math.PI / 2, 1.5 * Math.PI)]);
     }
-    case 'poly': return (s.points || []).map((p) => [+p[0], +p[1]]);
-    case 'text': { const w = (String(s.text || '').length || 1) * (+s.size || 10) * 0.35, h = (+s.size || 10) * 0.37; return tr([[-w, -h], [w, -h], [w, h], [-w, h]]); }
+    case 'poly': return (s.points || []).map((p) => [N(p[0]), N(p[1])]);
+    case 'text': { const w = (String(s.text || '').length || 1) * (N(s.size) || 10) * 0.35, h = (N(s.size) || 10) * 0.37; return tr([[-w, -h], [w, -h], [w, h], [-w, h]]); }
   }
   return [];
 }
@@ -81,7 +89,7 @@ export class SketchEditor {
     consider([0, 0]);
     for (const s of this.feature.shapes || []) {
       if (s.kind === 'poly') (s.points || []).forEach(consider);
-      else consider([+s.cx || 0, +s.cy || 0]);
+      else consider([N(s.cx), N(s.cy)]);
     }
     this.pts.forEach(consider);
     if (best) return best;
@@ -163,7 +171,7 @@ export class SketchEditor {
   onClick(ev) {
     const raw = this.vp.planePoint(ev);
     if (!raw) return;
-    if (this.tool === 'select') { this.select(this.hitTest(raw)); return; }
+    if (this.tool === 'select') { if (this._justDragged) return; this.select(this.hitTest(raw)); return; }
     const uv = this.snap(raw, ev);
     const t = this.tool;
     if (t === 'poly') {
@@ -190,6 +198,66 @@ export class SketchEditor {
 
   onDblClick() { if (this.tool === 'poly') this.closePoly(); }
 
+  // ---- drag to move (select tool)
+  onDown(ev) {
+    if (this.tool !== 'select' || ev.button !== 0) return;
+    const raw = this.vp.planePoint(ev); if (!raw) return;
+    const id = this.hitTest(raw);
+    if (!id) return;
+    const s = this.feature.shapes.find((x) => x.id === id);
+    this._drag = { id, start: raw, orig: JSON.parse(JSON.stringify(s)), moved: false, x: ev.clientX, y: ev.clientY };
+  }
+  onDragMove(ev) {
+    const g = this._drag; if (!g) return false;
+    if (!g.moved && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < 4) return true;
+    const s = this.feature.shapes.find((x) => x.id === g.id); if (!s) { this._drag = null; return false; }
+    if (!g.moved) {
+      if (this._locked(g.orig)) { this._drag = null; this.app.toast('This shape’s position is set by a parameter expression — edit it in the panel', 'warn'); return false; }
+      g.moved = true;
+      if (this.selected !== g.id) this.select(g.id);
+    }
+    const raw = this.vp.planePoint(ev); if (!raw) return true;
+    let d = [raw[0] - g.start[0], raw[1] - g.start[1]];
+    if (this.snapOn && !ev.altKey) { const st = this.gridStep || 1; d = d.map((x) => Math.round(x / st) * st); }
+    this._applyOffset(s, g.orig, d);
+    this.vp.setPreview([{ pts: shapeOutline(s), closed: true }]);
+    this.app.setCoords(raw, `move ${d[0].toFixed(2)}, ${d[1].toFixed(2)} mm`);
+    this.app.sessionChanged(true);
+    return true;
+  }
+  onUp() {
+    const g = this._drag; this._drag = null;
+    if (!g || !g.moved) return false;
+    this._justDragged = true; setTimeout(() => (this._justDragged = false), 0);
+    this.vp.setPreview(null);
+    this.app.sketchChanged();
+    return true;
+  }
+  _locked(s) { return s.kind === 'poly' ? (s.points || []).some((p) => isExpr(p[0]) || isExpr(p[1])) : isExpr(s.cx) || isExpr(s.cy); }
+  _applyOffset(s, orig, d) {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    if (s.kind === 'poly') s.points = orig.points.map((p) => [r(N(p[0]) + d[0]), r(N(p[1]) + d[1])]);
+    else { s.cx = r(N(orig.cx) + d[0]); s.cy = r(N(orig.cy) + d[1]); }
+  }
+  nudge(dx, dy) {
+    const s = this.feature.shapes.find((x) => x.id === this.selected); if (!s) return false;
+    if (this._locked(s)) { this.app.toast('Position is set by a parameter expression', 'warn'); return true; }
+    this._applyOffset(s, JSON.parse(JSON.stringify(s)), [dx, dy]);
+    this.app.sketchChanged();
+    return true;
+  }
+  duplicate() {
+    const s = this.feature.shapes.find((x) => x.id === this.selected);
+    if (!s) { this.app.toast('Select a shape to duplicate'); return; }
+    const c = JSON.parse(JSON.stringify(s));
+    c.id = newId();
+    const off = Math.max(5, (this.gridStep || 1) * 5);
+    if (!this._locked(c)) this._applyOffset(c, JSON.parse(JSON.stringify(c)), [off, -off]);
+    this.feature.shapes.push(c);
+    this.app.sketchChanged({ select: c.id });
+    this.app.toast('Duplicated — drag or use the arrow keys to place it');
+  }
+
   closePoly() {
     const pts = this.pts.filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
     if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
@@ -209,6 +277,11 @@ export class SketchEditor {
     if (e.key === 'Enter' && this.tool === 'poly' && this.pts.length >= 3) { this.closePoly(); return true; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected && this.tool === 'select') { this.deleteSelected(); return true; }
     if (e.key === 'Backspace' && this.tool === 'poly' && this.pts.length) { this.pts.pop(); this._preview(); return true; }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+    if (arrows[e.key] && this.selected && this.tool === 'select') {
+      const st = (this.gridStep || 1) * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1);
+      return this.nudge(arrows[e.key][0] * st, arrows[e.key][1] * st);
+    }
     return false;
   }
 

@@ -252,5 +252,17 @@ await test("mesh carries measurement info (edge length/radius, face area)", () =
   assert.ok(Math.abs(top.area - Math.PI * 25) < 1e-3);
 });
 
+await test("built-in example designs build without errors", async () => {
+  const { EXAMPLES } = await import("../src/ui/examples.js");
+  for (const ex of EXAMPLES) {
+    await B.prepare(ex.doc);
+    const r = B.rebuild(ex.doc, { cache: false });
+    const bad = Object.entries(r.results).filter(([, x]) => !x.ok || x.warning);
+    assert.equal(bad.length, 0, `${ex.id}: ${JSON.stringify(bad)}`);
+    assert.deepEqual(r.paramErrors, {}, ex.id);
+    assert.ok(r.body && vol(r.body) > 1000, ex.id);
+  }
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

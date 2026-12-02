@@ -1,7 +1,12 @@
 // Declarative property forms for feature dialogs and sketch-shape properties.
 // Field: {k, label, type, unit, min, max, int, options, show(obj), help}
-// Types: num, text, select, seg, check, sketch, picker, xyz, points
-import { evalExpr, fmt } from './expr.js';
+// Types: num, text, select, seg, check, sketch, sketches, picker, xyz, points, color
+// Number fields accept expressions with user parameters (ctx.scope); a plain number is stored
+// as a number, anything else (e.g. `width/2 + 3`) is stored as the expression text.
+import { fmt } from './expr.js';
+import { evaluate, isPlainNumber } from '../core/expr.js';
+
+const evalIn = (src, scope) => { try { return evaluate(src, scope); } catch { return NaN; } };
 
 export function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -37,29 +42,37 @@ export function renderForm(container, obj, fields, onChange, ctx = {}) {
     const cur = getPath(obj, f.k);
     let input;
     if (f.type === 'num') {
-      input = el('input', { type: 'text', inputmode: 'decimal', spellcheck: 'false', value: fmt(cur ?? f.def ?? 0, 3) });
+      const scope = ctx.scope || {};
+      const shown = typeof cur === 'string' ? cur : fmt(cur ?? f.def ?? 0, 3);
+      input = el('input', { type: 'text', inputmode: 'decimal', spellcheck: 'false', value: shown });
+      const val = el('span', { class: 'exprval' });
+      const showVal = (v) => { const isExpr = !isPlainNumber(input.value) && Number.isFinite(v); val.textContent = isExpr ? '= ' + fmt(v, 3) : ''; val.hidden = !isExpr; };
       const apply = (commit) => {
-        let v = evalExpr(input.value);
+        let v = evalIn(input.value, scope);
         const bad = !Number.isFinite(v) || (f.min != null && v < f.min) || (f.max != null && v > f.max);
         input.classList.toggle('bad', bad);
+        input.title = bad ? (Number.isFinite(v) ? `Must be ${f.min != null ? '≥ ' + f.min : ''}${f.min != null && f.max != null ? ' and ' : ''}${f.max != null ? '≤ ' + f.max : ''}` : 'Not a valid number or expression') : '';
+        showVal(v);
         if (bad) return;
         if (f.int) v = Math.round(v);
-        if (getPath(obj, f.k) !== v) { setPath(obj, f.k, v); changed(!commit); }
-        if (commit) input.value = fmt(v, 3);
+        const store = isPlainNumber(input.value) || f.int || ctx.numbersOnly ? v : input.value.trim();
+        if (getPath(obj, f.k) !== store) { setPath(obj, f.k, store); changed(!commit); }
+        if (commit && typeof store === 'number') input.value = fmt(v, 3);
       };
+      showVal(evalIn(input.value, scope));
       input.addEventListener('input', () => apply(false));
       input.addEventListener('change', () => apply(true));
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && isPlainNumber(input.value)) {
           e.preventDefault();
           const step = (f.step || 1) * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
-          const v = evalExpr(input.value);
+          const v = evalIn(input.value, scope);
           if (Number.isFinite(v)) { input.value = fmt(v + step, 3); apply(true); }
         }
         if (e.key === 'Enter') { apply(true); input.select(); }
       });
       input.addEventListener('focus', () => setTimeout(() => input.select(), 0));
-      const wrap = el('div', { class: 'num' }, input, f.unit ? el('span', { class: 'unit', text: f.unit }) : null);
+      const wrap = el('div', { class: 'num' }, input, val, f.unit ? el('span', { class: 'unit', text: f.unit }) : null);
       row.append(wrap);
     } else if (f.type === 'text') {
       input = el('input', { type: 'text', value: cur ?? '' });
@@ -84,6 +97,31 @@ export function renderForm(container, obj, fields, onChange, ctx = {}) {
         input.append(b);
       }
       row.append(input);
+    } else if (f.type === 'sketches') {
+      // ordered multi-select of sketches (loft profiles)
+      const chosen = Array.isArray(cur) ? cur : [];
+      input = el('div', { class: 'checklist' });
+      const all = ctx.sketches || [];
+      if (!all.length) input.append(el('div', { class: 'help', text: 'No sketches yet' }));
+      for (const sk of all) {
+        const cb = el('input', { type: 'checkbox', checked: chosen.includes(sk.id) });
+        cb.addEventListener('change', () => {
+          const list = (getPath(obj, f.k) || []).filter((x) => x !== sk.id);
+          if (cb.checked) list.push(sk.id);
+          // keep history order: profiles are lofted bottom-to-top in the order they were made
+          const order = all.map((x) => x.id);
+          list.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+          setPath(obj, f.k, list);
+          changed(false);
+        });
+        input.append(el('label', { class: 'chk' }, cb, ' ' + sk.name));
+      }
+      row.append(input);
+    } else if (f.type === 'color') {
+      input = el('input', { type: 'color', value: cur || '#b8c4d0' });
+      input.addEventListener('input', () => { setPath(obj, f.k, input.value); changed(true); });
+      input.addEventListener('change', () => { setPath(obj, f.k, input.value); changed(false); });
+      row.append(input);
     } else if (f.type === 'check') {
       input = el('input', { type: 'checkbox', checked: !!cur });
       input.addEventListener('change', () => { setPath(obj, f.k, input.checked); changed(false); });
@@ -97,12 +135,12 @@ export function renderForm(container, obj, fields, onChange, ctx = {}) {
       clr.addEventListener('click', () => p.onClear && p.onClear());
       row.append(el('div', { class: 'picker-wrap' }, btn, clr));
     } else if (f.type === 'xyz') {
-      const v = Array.isArray(cur) ? cur : [0, 0, 0];
+      const v = (Array.isArray(cur) ? cur : [0, 0, 0]).map((x) => evalIn(x, ctx.scope || {}));
       const wrap = el('div', { class: 'xyz' });
       ['X', 'Y', 'Z'].forEach((ax, i) => {
         const inp = el('input', { type: 'text', value: fmt(v[i], 3), title: ax });
         inp.addEventListener('change', () => {
-          const n = evalExpr(inp.value);
+          const n = evalIn(inp.value, ctx.scope || {});
           inp.classList.toggle('bad', !Number.isFinite(n));
           if (!Number.isFinite(n)) return;
           const a = [...(getPath(obj, f.k) || [0, 0, 0])]; a[i] = n; setPath(obj, f.k, a);
@@ -115,7 +153,7 @@ export function renderForm(container, obj, fields, onChange, ctx = {}) {
       input = el('textarea', { rows: 4, spellcheck: 'false' });
       input.value = (cur || []).map((p) => `${fmt(p[0], 3)}, ${fmt(p[1], 3)}`).join('\n');
       input.addEventListener('change', () => {
-        const pts = input.value.split(/\n|;/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(/[\s,]+/).map(evalExpr));
+        const pts = input.value.split(/\n|;/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(/[\s,]+/).map((x) => evalIn(x, ctx.scope || {})));
         const ok = pts.length >= 3 && pts.every((p) => p.length === 2 && p.every(Number.isFinite));
         input.classList.toggle('bad', !ok);
         if (ok) { setPath(obj, f.k, pts); changed(false); }

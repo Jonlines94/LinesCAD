@@ -1,50 +1,67 @@
-// Three.js viewport: body mesh + edges, grid/axes, face/edge picking and highlight,
-// sketch-plane overlay (grid, committed outlines, rubber-band preview, selection).
+// Three.js viewport: body (studio-lit), edges, grid/axes, print bed, face/edge/vertex picking
+// with highlight, section view, overhang analysis, sketch-plane overlay, measurement markers,
+// screen-space labels (dimensions/measurements) and a ViewCube.
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CameraController } from './camera.js';
 
 const COL = {
-  body: 0xb8c4d0, edge: 0x1b232c, hover: 0xffb020, sel: 0x2f8cff, selFace: 0x4f9dff,
+  body: 0xb8c4d0, edge: 0x141a21, hover: 0xffb020, sel: 0x2f8cff, selFace: 0x4f9dff,
   sketch: 0x2f8cff, sketchCut: 0xff6b3d, sketchSel: 0xffb020, preview: 0x37d67a, grid: 0x3a4250, gridMajor: 0x4d5868,
-  ghost: 0x8fa3b8,
+  ghost: 0x8fa3b8, cap: 0xe8833a, overhang: 0xf0524f, bed: 0x2f8cff, measure: 0xffd24a,
 };
 
 export class Viewport {
   constructor(container) {
     this.container = container;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(window.devicePixelRatio || 1);
-    this.renderer.setClearColor(0x2a2f36);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.localClippingEnabled = true;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     container.prepend(this.renderer.domElement);
     this.dom = this.renderer.domElement;
     this.dom.tabIndex = 0;
 
     this.scene = new THREE.Scene();
+    this.scene.background = gradientTexture('#3a414b', '#1c2026');
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
     this.cam = new CameraController(this.dom, () => this.requestRender());
-    this.camera = this.cam.camera;
 
-    // lights follow the camera
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
-    this.key = new THREE.DirectionalLight(0xffffff, 1.6);
-    this.camera.add(this.key);
-    this.key.position.set(0.4, 0.8, 1);
-    this.scene.add(this.camera);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4450, 0.6));
+    this.key = new THREE.DirectionalLight(0xffffff, 1.2);
+    this.scene.add(this.key, this.key.target);
 
     this.world = new THREE.Group(); this.scene.add(this.world);
     this._buildGrid();
-
+    this.bedGroup = new THREE.Group(); this.world.add(this.bedGroup);
     this.bodyGroup = new THREE.Group(); this.world.add(this.bodyGroup);
     this.hlGroup = new THREE.Group(); this.world.add(this.hlGroup);
     this.sketchGroup = new THREE.Group(); this.world.add(this.sketchGroup);
     this.overlayGroup = new THREE.Group(); this.world.add(this.overlayGroup);
+    this.measureGroup = new THREE.Group(); this.world.add(this.measureGroup);
 
     this.mesh = null; this.edges = null; this.meshData = null;
+    this.style = 'shaded-edges';
+    this.bodyColor = COL.body;
     this.ghost = false;
+    this.section = null; // THREE.Plane
+    this.overhang = null; // {angle}
     this.ray = new THREE.Raycaster();
+
+    this.labelLayer = document.createElement('div');
+    this.labelLayer.className = 'labels';
+    container.append(this.labelLayer);
+    this.labels = [];
+    this.viewCube = new ViewCube(container, this);
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
   }
+
+  get camera() { return this.cam.camera; }
 
   resize() {
     const w = this.container.clientWidth, h = this.container.clientHeight;
@@ -55,13 +72,27 @@ export class Viewport {
     this.requestRender();
   }
 
+  setPerspective(on) { this.cam.setPerspective(on); this.requestRender(); }
+
   requestRender() {
     if (this._raf) return;
     this._raf = requestAnimationFrame(() => {
       this._raf = 0;
-      this._scaleOverlays();
-      this.renderer.render(this.scene, this.camera);
+      this.render();
     });
+  }
+
+  render() {
+    const c = this.camera;
+    // key light sits above-left of the camera, aimed at the target
+    const { right, up, back } = CameraController.basis(this.cam.az, this.cam.el);
+    this.key.position.copy(this.cam.target).addScaledVector(back, 1000).addScaledVector(up, 600).addScaledVector(right, -400);
+    this.key.target.position.copy(this.cam.target);
+    this.key.target.updateMatrixWorld();
+    this._scaleOverlays();
+    this.renderer.render(this.scene, c);
+    this._placeLabels();
+    this.viewCube.update();
   }
 
   _buildGrid() {
@@ -72,8 +103,8 @@ export class Viewport {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
     };
-    g.add(mk(200, 10, COL.grid, 0.55));
-    g.add(mk(200, 50, COL.gridMajor, 0.8));
+    g.add(mk(300, 10, COL.grid, 0.5));
+    g.add(mk(300, 50, COL.gridMajor, 0.75));
     const axis = (to, color) => {
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...to)]);
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, depthTest: false }));
@@ -81,16 +112,30 @@ export class Viewport {
       return l;
     };
     g.add(axis([60, 0, 0], 0xe5484d), axis([0, 60, 0], 0x3fb950), axis([0, 0, 60], 0x3d8bfd));
-    g.renderOrder = -1;
     this.grid = g;
     this.world.add(g);
+  }
+
+  // ---------- print bed ----------
+  setBed(bed) {
+    for (const c of [...this.bedGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.bedGroup.remove(c); }
+    this.bed = bed;
+    if (bed && bed.w > 0 && bed.d > 0) {
+      const w = bed.w / 2, d = bed.d / 2;
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(bed.w, bed.d), new THREE.MeshBasicMaterial({ color: COL.bed, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide }));
+      plate.position.z = -0.02;
+      const og = new THREE.BufferGeometry().setFromPoints([[-w, -d], [w, -d], [w, d], [-w, d], [-w, -d]].map(([x, y]) => new THREE.Vector3(x, y, 0)));
+      const outline = new THREE.Line(og, new THREE.LineBasicMaterial({ color: COL.bed, transparent: true, opacity: 0.7 }));
+      this.bedGroup.add(plate, outline);
+    }
+    this.requestRender();
   }
 
   // ---------- body ----------
   setMesh(m) {
     this.meshData = m;
-    for (const c of [...this.bodyGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.bodyGroup.remove(c); }
-    this.mesh = this.edges = null;
+    for (const c of [...this.bodyGroup.children]) { c.geometry.dispose(); (Array.isArray(c.material) ? c.material : [c.material]).forEach((x) => x.dispose()); this.bodyGroup.remove(c); }
+    this.mesh = this.edges = this.cap = null;
     this._triFace = null;
     this._segEdge = null;
     if (m) {
@@ -99,10 +144,11 @@ export class Viewport {
       geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
       geo.computeBoundingSphere(); geo.computeBoundingBox();
-      const mat = new THREE.MeshStandardMaterial({ color: COL.body, metalness: 0.05, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide });
+      const mat = new THREE.MeshStandardMaterial({ color: this.bodyColor, metalness: 0.05, roughness: 0.42, envMapIntensity: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.FrontSide });
       this.mesh = new THREE.Mesh(geo, mat);
-      this.bodyGroup.add(this.mesh);
-      // triangle → face index
+      // back faces drawn in a flat colour: inside a section cut this reads as the cut face
+      this.cap = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: COL.cap, side: THREE.BackSide }));
+      this.bodyGroup.add(this.mesh, this.cap);
       const triFace = new Int32Array(m.triangles.length / 3).fill(-1);
       for (const g of m.faceGroups) for (let t = g.start / 3; t < (g.start + g.count) / 3; t++) triFace[t] = g.face;
       this._triFace = triFace;
@@ -111,55 +157,118 @@ export class Viewport {
       eg.setAttribute('position', new THREE.BufferAttribute(m.lines, 3));
       this.edges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: COL.edge }));
       this.bodyGroup.add(this.edges);
-      // meshEdges gives polylines per edge as consecutive points; build segment→edge map
       const nPts = m.lines.length / 3;
       const segEdge = new Int32Array(nPts).fill(-1);
       for (const g of m.edgeGroups) for (let p = g.start; p < g.start + g.count; p++) segEdge[p] = g.edge;
       this._segEdge = segEdge;
-      this._edgePolylines(m);
+      this._edgeSegs = new Map();
+      for (const g of m.edgeGroups) this._edgeSegs.set(g.edge, m.lines.subarray(g.start * 3, (g.start + g.count) * 3));
+      // unique vertices (edge end points) for snapping
+      const vs = new Map();
+      for (const e of m.edgeInfo) for (const p of [e.a, e.b]) if (p) vs.set(p.map((x) => x.toFixed(4)).join(), p);
+      this._verts = [...vs.values()];
     }
-    this.setGhost(this.ghost);
+    this._applyMaterials();
     this.requestRender();
   }
 
-  // meshEdges returns, per edge group, a run of points [start, start+count). The array is a
-  // list of line *segments* (pairs). Keep per-edge segment arrays for highlighting.
-  _edgePolylines(m) {
-    this._edgeSegs = new Map();
-    for (const g of m.edgeGroups) {
-      this._edgeSegs.set(g.edge, m.lines.subarray(g.start * 3, (g.start + g.count) * 3));
+  setStyle(style) { this.style = style; this._applyMaterials(); }
+  setGhost(on) { this.ghost = on; this._applyMaterials(); }
+  setBodyColor(hex) { this.bodyColor = hex; this._applyMaterials(); }
+  setSection(sec) {
+    // sec: {axis:'x'|'y'|'z', offset, flip} or null
+    if (!sec) this.section = null;
+    else {
+      const n = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[sec.axis] || [1, 0, 0];
+      const v = new THREE.Vector3(...n).multiplyScalar(sec.flip ? 1 : -1);
+      this.section = new THREE.Plane(v, sec.flip ? -sec.offset : sec.offset);
     }
+    this._applyMaterials();
   }
+  setOverhang(o) { this.overhang = o; this._applyMaterials(); }
 
-  setGhost(on) {
-    this.ghost = on;
+  _applyMaterials() {
+    const clip = this.section ? [this.section] : [];
     if (this.mesh) {
-      this.mesh.material.transparent = on;
-      this.mesh.material.opacity = on ? 0.25 : 1;
-      this.mesh.material.depthWrite = !on;
-      this.mesh.material.color.setHex(on ? COL.ghost : COL.body);
-      this.mesh.material.needsUpdate = true;
+      const m = this.mesh.material;
+      const ghost = this.ghost || this.style === 'xray';
+      m.visible = this.style !== 'wireframe';
+      m.transparent = ghost;
+      m.opacity = ghost ? 0.22 : 1;
+      m.depthWrite = !ghost;
+      m.color.setHex(ghost ? COL.ghost : this.bodyColor);
+      m.clippingPlanes = clip;
+      // overhang analysis: colour downward-facing surfaces steeper than the limit
+      const geo = this.mesh.geometry;
+      if (this.overhang && !ghost) {
+        const nrm = geo.getAttribute('normal'), pos = geo.getAttribute('position');
+        const limit = -Math.cos((this.overhang.angle * Math.PI) / 180);
+        const minZ = this.meshData.bounds[0][2] + 0.05;
+        const cols = new Float32Array(nrm.count * 3);
+        const base = new THREE.Color(this.bodyColor), bad = new THREE.Color(COL.overhang), warn = new THREE.Color(0xf2b84b);
+        for (let i = 0; i < nrm.count; i++) {
+          const nz = nrm.getZ(i), z = pos.getZ(i);
+          const c = z > minZ && nz < limit ? bad : z > minZ && nz < limit * 0.75 ? warn : base;
+          cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+        m.vertexColors = true; m.color.setHex(0xffffff);
+      } else if (m.vertexColors) { m.vertexColors = false; geo.deleteAttribute('color'); }
+      m.needsUpdate = true;
+      this.cap.visible = !!this.section && this.style !== 'wireframe' && !ghost;
+      this.cap.material.clippingPlanes = clip;
     }
-    if (this.edges) { this.edges.material.opacity = on ? 0.35 : 1; this.edges.material.transparent = on; }
+    if (this.edges) {
+      const em = this.edges.material;
+      em.visible = this.style !== 'shaded';
+      const ghost = this.ghost || this.style === 'xray';
+      em.transparent = ghost; em.opacity = ghost ? 0.45 : 1;
+      em.color.setHex(this.style === 'wireframe' ? 0xc9d3de : COL.edge);
+      em.clippingPlanes = clip;
+      em.needsUpdate = true;
+    }
+    for (const c of this.hlGroup.children) if (c.material) { c.material.clippingPlanes = clip; c.material.needsUpdate = true; }
     this.requestRender();
   }
 
-  showGrid(on) { this.grid.visible = on; this.requestRender(); }
+  showGrid(on) { this.grid.visible = on; this.bedGroup.visible = on; this.requestRender(); }
 
   // ---------- picking ----------
-  // Returns {kind:'face'|'edge', index, point} or null. Edges win when the cursor is within
-  // a few pixels of a visible edge.
-  pick(ev, { faces = true, edges = true, planarOnly = false } = {}) {
+  _clipped(p) { return this.section && this.section.distanceToPoint(p) < -1e-6; }
+
+  // Returns {kind:'face'|'edge'|'vertex', index, point} or null. Vertices win within 10 px
+  // (when asked), then edges within 6 px, then faces.
+  pick(ev, { faces = true, edges = true, vertices = false, planarOnly = false } = {}) {
     if (!this.mesh) return null;
     this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
-    const fh = this.ray.intersectObject(this.mesh, false)[0];
+    const fh = this.ray.intersectObject(this.mesh, false).find((h) => !this._clipped(h.point));
+    if (vertices && this._verts) {
+      const r = this.dom.getBoundingClientRect();
+      const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+      let best = null, bd = 10;
+      const camPos = this.camera.position;
+      for (const v of this._verts) {
+        const p = new THREE.Vector3(...v);
+        if (this._clipped(p)) continue;
+        const [sx, sy] = this.toScreen(v);
+        const d = Math.hypot(sx - mx, sy - my);
+        if (d >= bd) continue;
+        // occlusion: the vertex must not be behind the first face hit
+        if (fh && p.distanceTo(camPos) > fh.point.distanceTo(camPos) + this.cam.unitsPerPixel * 6 + 0.05 && !this.cam.perspective) {
+          const along = p.clone().sub(this.ray.ray.origin).dot(this.ray.ray.direction);
+          if (along > fh.distance + this.cam.unitsPerPixel * 6 + 0.05) continue;
+        }
+        bd = d; best = v;
+      }
+      if (best) return { kind: 'vertex', index: -1, point: best };
+    }
     if (edges && this.edges) {
       this.ray.params.Line.threshold = this.cam.unitsPerPixel * 6;
       const hits = this.ray.intersectObject(this.edges, false);
-      // visible = not behind the first face hit (allow a small tolerance)
       const tol = this.cam.unitsPerPixel * 4 + 0.05;
       let best = null;
       for (const h of hits) {
+        if (this._clipped(h.point)) continue;
         if (fh && h.distance > fh.distance + tol) continue;
         const e = this._segEdge[h.index];
         if (e < 0) continue;
@@ -177,9 +286,10 @@ export class Viewport {
 
   // ---------- highlight ----------
   setHighlight({ faces = [], edges = [], hoverFace = -1, hoverEdge = -1 } = {}) {
-    for (const c of [...this.hlGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.hlGroup.remove(c); }
+    for (const c of [...this.hlGroup.children]) { if (c.geometry !== this.mesh?.geometry) c.geometry.dispose(); c.material.dispose(); this.hlGroup.remove(c); }
     const m = this.meshData;
-    if (!m) { this.requestRender(); return; }
+    if (!m || !this.mesh) { this.requestRender(); return; }
+    const clip = this.section ? [this.section] : [];
     const faceMesh = (list, color, opacity) => {
       if (!list.length) return;
       const set = new Set(list);
@@ -189,7 +299,7 @@ export class Viewport {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', this.mesh.geometry.getAttribute('position'));
       geo.setIndex(idx);
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, side: THREE.DoubleSide, clippingPlanes: clip });
       this.hlGroup.add(new THREE.Mesh(geo, mat));
     };
     const edgeLines = (list, color) => {
@@ -199,26 +309,22 @@ export class Viewport {
       const arr = new Float32Array(n); let o = 0;
       for (const p of parts) { arr.set(p, o); o += p.length; }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-      const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, linewidth: 2 }));
+      const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, clippingPlanes: clip }));
       l.renderOrder = 5;
+      l.userData.fat = true;
       this.hlGroup.add(l);
-      // fat-line effect: a few offset copies are cheap and read well on any GPU
-      this._fatten(l);
     };
-    faceMesh(faces, COL.selFace, 0.55);
-    if (hoverFace >= 0 && !faces.includes(hoverFace)) faceMesh([hoverFace], COL.hover, 0.35);
+    faceMesh(faces, COL.selFace, 0.5);
+    if (hoverFace >= 0 && !faces.includes(hoverFace)) faceMesh([hoverFace], COL.hover, 0.32);
     edgeLines(edges, COL.sel);
     if (hoverEdge >= 0 && !edges.includes(hoverEdge)) edgeLines([hoverEdge], COL.hover);
     this.requestRender();
   }
 
-  _fatten(line) {
-    line.userData.fat = true;
-  }
-
   _scaleOverlays() {
-    // keep fat highlight lines ~2px wide regardless of zoom by drawing offset copies
+    // keep highlight lines ~2px wide regardless of zoom by drawing offset copies
     const upp = this.cam.unitsPerPixel;
+    const { right, up } = CameraController.basis(this.cam.az, this.cam.el);
     for (const l of this.hlGroup.children) {
       if (!l.userData.fat) continue;
       if (!l.userData.copies) {
@@ -229,23 +335,85 @@ export class Viewport {
           l.add(c); l.userData.copies.push(c);
         }
       }
-      const { right, up } = CameraController.basis(this.cam.az, this.cam.el);
       for (const c of l.userData.copies) {
         const [dx, dy] = c.userData.off;
         c.position.copy(right).multiplyScalar(dx * upp).addScaledVector(up, dy * upp);
       }
     }
     if (this._sketchGrid && this._sketchGrid.visible) this._updateSketchGrid();
+    if (this._points) this._points.material.size = 9;
+  }
+
+  // ---------- measurement overlay ----------
+  // items: {points:[[x,y,z]], lines:[[a,b]]}
+  setMeasure(items) {
+    for (const c of [...this.measureGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.measureGroup.remove(c); }
+    this._points = null;
+    if (items) {
+      if (items.points?.length) {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(items.points.flat(), 3));
+        this._points = new THREE.Points(g, new THREE.PointsMaterial({ color: COL.measure, size: 9, sizeAttenuation: false, depthTest: false, transparent: true }));
+        this._points.renderOrder = 9;
+        this.measureGroup.add(this._points);
+      }
+      if (items.lines?.length) {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(items.lines.flat(2), 3));
+        const l = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: COL.measure, dashSize: 1, gapSize: 0.6, depthTest: false, transparent: true, scale: 1 }));
+        l.computeLineDistances(); l.renderOrder = 9;
+        this.measureGroup.add(l);
+      }
+    }
+    this.requestRender();
+  }
+
+  // a single highlighted point (vertex snap feedback while measuring)
+  setCursorPoint(p) {
+    if (!this._cpt) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+      this._cpt = new THREE.Points(g, new THREE.PointsMaterial({ color: COL.measure, size: 11, sizeAttenuation: false, depthTest: false, transparent: true }));
+      this._cpt.renderOrder = 10;
+      this.overlayGroup.add(this._cpt);
+    }
+    this._cpt.visible = !!p;
+    if (p) { const a = this._cpt.geometry.getAttribute('position'); a.array.set(p); a.needsUpdate = true; this._cpt.geometry.computeBoundingSphere(); }
+    this.requestRender();
+  }
+
+  // ---------- screen-space labels ----------
+  // labels: [{p:[x,y,z], text, cls, title, onClick}]
+  setLabels(labels) {
+    this.labels = labels || [];
+    this.labelLayer.innerHTML = '';
+    for (const L of this.labels) {
+      const d = document.createElement(L.onClick ? 'button' : 'div');
+      d.className = 'vlabel ' + (L.cls || '');
+      d.textContent = L.text;
+      if (L.title) d.title = L.title;
+      if (L.onClick) d.addEventListener('click', (e) => { e.stopPropagation(); L.onClick(e, d); });
+      L.el = d;
+      this.labelLayer.append(d);
+    }
+    this._placeLabels();
+  }
+  _placeLabels() {
+    for (const L of this.labels) {
+      if (!L.el) continue;
+      const v = new THREE.Vector3(...L.p).project(this.camera);
+      const hidden = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
+      L.el.style.display = hidden ? 'none' : '';
+      const x = (v.x + 1) / 2 * this.container.clientWidth, y = (1 - v.y) / 2 * this.container.clientHeight;
+      L.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
+    }
   }
 
   // ---------- sketch overlay ----------
-  // frame: {o,x,y,n} arrays. Local (u,v) ↔ world.
   setSketchFrame(frame) {
     this.frame = frame;
     if (this._sketchGrid) { this.overlayGroup.remove(this._sketchGrid); this._sketchGrid.geometry.dispose(); this._sketchGrid = null; }
+    if (this._sketchAxes) { this.overlayGroup.remove(this._sketchAxes); this._sketchAxes.geometry.dispose(); this._sketchAxes = null; }
     if (!frame) { this.requestRender(); return; }
     const geo = new THREE.BufferGeometry();
-    this._sketchGrid = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x55657a, transparent: true, opacity: 0.45, depthTest: false }));
+    this._sketchGrid = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x5a6a80, transparent: true, opacity: 0.4, depthTest: false }));
     this._sketchGrid.renderOrder = 1;
     this.overlayGroup.add(this._sketchGrid);
     this._gridState = '';
@@ -253,12 +421,11 @@ export class Viewport {
     this.requestRender();
   }
 
-  // Sketch grid sized to the view; spacing adapts to the zoom level.
   _updateSketchGrid() {
     const f = this.frame; if (!f) return;
     const upp = this.cam.unitsPerPixel;
     let step = this.gridStep || 1;
-    while (step / upp < 8) step *= 5; // keep lines ≥ 8 px apart
+    while (step / upp < 8) step *= 5;
     const t = this.cam.target;
     const o = new THREE.Vector3(...f.o), X = new THREE.Vector3(...f.x), Y = new THREE.Vector3(...f.y);
     const rel = t.clone().sub(o);
@@ -274,17 +441,14 @@ export class Viewport {
     const push = (a, b) => pts.push(a.x, a.y, a.z, b.x, b.y, b.z);
     for (let u = u0; u <= u1 + 1e-9; u += step) push(P(u, v0), P(u, v1));
     for (let v = v0; v <= v1 + 1e-9; v += step) push(P(u0, v), P(u1, v));
-    // sketch origin axes
-    this._sketchAxes && this.overlayGroup.remove(this._sketchAxes);
+    if (this._sketchAxes) { this.overlayGroup.remove(this._sketchAxes); this._sketchAxes.geometry.dispose(); }
     const ag = new THREE.BufferGeometry();
-    const a = P(0, 0);
     ag.setAttribute('position', new THREE.Float32BufferAttribute([...P(u0, 0).toArray(), ...P(u1, 0).toArray(), ...P(0, v0).toArray(), ...P(0, v1).toArray()], 3));
-    const cx = new THREE.Color(0xe5484d), cy = new THREE.Color(0x3fb950); // THREE.Color converts sRGB → linear
+    const cx = new THREE.Color(0xe5484d), cy = new THREE.Color(0x3fb950);
     ag.setAttribute('color', new THREE.Float32BufferAttribute([...cx.toArray(), ...cx.toArray(), ...cy.toArray(), ...cy.toArray()], 3));
-    this._sketchAxes = new THREE.LineSegments(ag, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: 0.8 }));
-    this._sketchAxes.renderOrder = 2;
+    this._sketchAxes = new THREE.LineSegments(ag, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false }));
+    this._sketchAxes.renderOrder = 3;
     this.overlayGroup.add(this._sketchAxes);
-    void a;
     this._sketchGrid.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     this._sketchGrid.geometry.computeBoundingSphere();
   }
@@ -294,23 +458,17 @@ export class Viewport {
     return [f.o[0] + u * f.x[0] + v * f.y[0], f.o[1] + u * f.x[1] + v * f.y[1], f.o[2] + u * f.x[2] + v * f.y[2]];
   }
 
-  // pointer → local (u,v) on the sketch plane, or null
   planePoint(ev) {
     const f = this.frame; if (!f) return null;
     this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
     const n = new THREE.Vector3(...f.n), o = new THREE.Vector3(...f.o);
     const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, o);
     const hit = new THREE.Vector3();
-    if (!this.ray.ray.intersectPlane(pl, hit)) {
-      // ray parallel to plane (edge-on view): fall back to closest point
-      pl.projectPoint(this.ray.ray.origin, hit);
-    }
+    if (!this.ray.ray.intersectPlane(pl, hit)) pl.projectPoint(this.ray.ray.origin, hit);
     const rel = hit.sub(o);
     return [rel.dot(new THREE.Vector3(...f.x)), rel.dot(new THREE.Vector3(...f.y))];
   }
 
-  // committed sketch outlines from the worker (world coords, segment pairs)
-  // items: [{id, lines: Float32Array, cut, selected, dim}]
   setSketchLines(items) {
     for (const c of [...this.sketchGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.sketchGroup.remove(c); }
     for (const it of items) {
@@ -324,17 +482,13 @@ export class Viewport {
     this.requestRender();
   }
 
-  // rubber-band preview: list of 2D polylines in local coords [[u,v],...] (closed flag per item)
   setPreview(polys) {
     if (this._preview) { this.overlayGroup.remove(this._preview); this._preview.geometry.dispose(); this._preview.material.dispose(); this._preview = null; }
     if (polys && polys.length) {
       const pts = [];
       for (const { pts: p, closed } of polys) {
         const n = p.length;
-        for (let i = 0; i < n - (closed ? 0 : 1); i++) {
-          const a = this.toWorld(...p[i]), b = this.toWorld(...p[(i + 1) % n]);
-          pts.push(...a, ...b);
-        }
+        for (let i = 0; i < n - (closed ? 0 : 1); i++) pts.push(...this.toWorld(...p[i]), ...this.toWorld(...p[(i + 1) % n]));
       }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       this._preview = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: COL.preview, depthTest: false, transparent: true }));
@@ -344,7 +498,6 @@ export class Viewport {
     this.requestRender();
   }
 
-  // snap cursor marker (local coords)
   setCursor(uv) {
     if (!this._cursor) {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
@@ -352,8 +505,8 @@ export class Viewport {
       this._cursor.renderOrder = 7;
       this.overlayGroup.add(this._cursor);
     }
-    this._cursor.visible = !!uv;
-    if (uv) {
+    this._cursor.visible = !!uv && !!this.frame;
+    if (uv && this.frame) {
       const s = this.cam.unitsPerPixel * 6;
       const p = [...this.toWorld(uv[0] - s, uv[1]), ...this.toWorld(uv[0] + s, uv[1]), ...this.toWorld(uv[0], uv[1] - s), ...this.toWorld(uv[0], uv[1] + s)];
       const a = this._cursor.geometry.getAttribute('position');
@@ -363,7 +516,6 @@ export class Viewport {
     this.requestRender();
   }
 
-  // true when every corner of the box projects inside the view (with a small margin)
   inView(bounds, margin = 0.97) {
     if (!bounds) return true;
     for (let i = 0; i < 8; i++) {
@@ -373,11 +525,105 @@ export class Viewport {
     return true;
   }
 
-  // project a world point to CSS pixel coords inside the viewport
   toScreen(p) {
     const v = new THREE.Vector3(...p).project(this.camera);
     return [(v.x + 1) / 2 * this.container.clientWidth, (1 - v.y) / 2 * this.container.clientHeight];
   }
 
-  screenshot() { this.renderer.render(this.scene, this.camera); return this.dom.toDataURL('image/png'); }
+  // PNG of the current view (optionally larger), without the sketch cursor
+  screenshot(scale = 1) {
+    const r = this.renderer;
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    const pr = r.getPixelRatio();
+    r.setPixelRatio(pr * scale);
+    r.setSize(w, h, false);
+    this.renderer.render(this.scene, this.camera);
+    const url = this.dom.toDataURL('image/png');
+    r.setPixelRatio(pr);
+    r.setSize(w, h, false);
+    this.render();
+    return url;
+  }
+}
+
+function gradientTexture(top, bottom) {
+  const c = document.createElement('canvas');
+  c.width = 2; c.height = 256;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, top); gr.addColorStop(1, bottom);
+  g.fillStyle = gr; g.fillRect(0, 0, 2, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// ---------------------------------------------------------------- ViewCube
+// A CSS 3D cube that mirrors the camera orientation. Click a face to look at it, a corner for
+// an iso view; the house button returns home.
+const CUBE_FACES = [
+  ['TOP', [0, 0, 1], [1, 0, 0], [0, 1, 0]],
+  ['BOTTOM', [0, 0, -1], [1, 0, 0], [0, -1, 0]],
+  ['FRONT', [0, -1, 0], [1, 0, 0], [0, 0, 1]],
+  ['BACK', [0, 1, 0], [-1, 0, 0], [0, 0, 1]],
+  ['RIGHT', [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  ['LEFT', [-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+];
+class ViewCube {
+  constructor(container, vp) {
+    this.vp = vp;
+    this.size = 76;
+    const root = document.createElement('div');
+    root.className = 'viewcube';
+    const stage = document.createElement('div');
+    stage.className = 'vc-stage';
+    root.append(stage);
+    this.faces = CUBE_FACES.map(([name, n, u, v]) => {
+      const el = document.createElement('button');
+      el.className = 'vc-face';
+      el.textContent = name;
+      el.title = `${name[0] + name.slice(1).toLowerCase()} view`;
+      el.addEventListener('click', () => vp.cam.viewFrom(n, Math.abs(n[2]) > 0.9 ? (n[2] > 0 ? [0, 1, 0] : [0, -1, 0]) : null));
+      stage.append(el);
+      return { el, n, u, v };
+    });
+    // corners → iso views
+    this.corners = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const el = document.createElement('button');
+      el.className = 'vc-corner';
+      el.title = 'Iso view';
+      const n = [sx, sy, sz];
+      el.addEventListener('click', () => {
+        const az = Math.atan2(sy, sx), elv = Math.atan(sz / Math.SQRT2);
+        vp.cam.animateTo({ az, el: elv });
+      });
+      stage.append(el);
+      this.corners.push({ el, n });
+    }
+    const home = document.createElement('button');
+    home.className = 'vc-home';
+    home.title = 'Home view';
+    home.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9H3z"/></svg>';
+    home.addEventListener('click', () => vp.onHome && vp.onHome());
+    root.append(home);
+    container.append(root);
+    this.root = root;
+  }
+  update() {
+    const { right, up, back } = CameraController.basis(this.vp.cam.az, this.vp.cam.el);
+    const S = (w) => [w[0] * right.x + w[1] * right.y + w[2] * right.z, -(w[0] * up.x + w[1] * up.y + w[2] * up.z), w[0] * back.x + w[1] * back.y + w[2] * back.z];
+    const h = this.size / 2;
+    for (const f of this.faces) {
+      const a = S(f.u), b = S(f.v.map((x) => -x)), c = S(f.n), t = S(f.n).map((x) => x * h);
+      f.el.style.transform = `matrix3d(${a[0]},${a[1]},${a[2]},0,${b[0]},${b[1]},${b[2]},0,${c[0]},${c[1]},${c[2]},0,${t[0]},${t[1]},${t[2]},1)`;
+      // dim faces that look away
+      f.el.classList.toggle('away', c[2] < 0.05);
+    }
+    for (const k of this.corners) {
+      const t = S(k.n).map((x) => x * h);
+      k.el.style.transform = `translate3d(${t[0]}px, ${t[1]}px, ${t[2] + 1}px)`;
+      k.el.style.display = S(k.n)[2] > 0.2 ? '' : 'none';
+    }
+  }
 }

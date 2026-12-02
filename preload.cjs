@@ -12,5 +12,9 @@ contextBridge.exposeInMainWorld('lcad', {
   closeNow: () => ipcRenderer.send('lcad:close-now'),
   toggleDevTools: () => ipcRenderer.send('lcad:toggle-devtools'),
   onRequestSaveAndClose: (fn) => ipcRenderer.on('lcad:request-save-and-close', () => fn()),
+  recent: () => ipcRenderer.invoke('lcad:recent'),
+  recentRemove: (p) => ipcRenderer.invoke('lcad:recent-remove', p),
+  autosave: (data) => ipcRenderer.invoke('lcad:autosave', data),
+  recovery: () => ipcRenderer.invoke('lcad:recovery'),
   onOpenPath: (fn) => ipcRenderer.on('lcad:open-path', (_e, p) => fn(p)),
 });

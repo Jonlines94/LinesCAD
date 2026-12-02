@@ -82,6 +82,32 @@ function createWindow() {
 
 const lcadFilters = [{ name: 'LinesCAD project', extensions: ['lcad'] }];
 
+// ---- recent files + autosave live in the per-user data folder
+const userFile = (n) => path.join(app.getPath('userData'), n);
+async function readJSON(n, def) { try { return JSON.parse(await fs.readFile(userFile(n), 'utf8')); } catch { return def; } }
+async function writeJSON(n, v) { await fs.mkdir(app.getPath('userData'), { recursive: true }); await fs.writeFile(userFile(n), JSON.stringify(v), 'utf8'); }
+async function addRecent(p) {
+  const list = (await readJSON('recent.json', [])).filter((r) => r.path !== p);
+  list.unshift({ path: p, time: Date.now() });
+  await writeJSON('recent.json', list.slice(0, 12));
+}
+ipcMain.handle('lcad:recent', async () => {
+  const out = [];
+  for (const r of await readJSON('recent.json', [])) {
+    try { const st = await fs.stat(r.path); out.push({ ...r, name: path.basename(r.path, '.lcad'), dir: path.dirname(r.path), mtime: st.mtimeMs }); } catch { /* moved or deleted */ }
+  }
+  return out;
+});
+ipcMain.handle('lcad:recent-remove', async (_e, p) => { await writeJSON('recent.json', (await readJSON('recent.json', [])).filter((r) => r.path !== p)); });
+ipcMain.handle('lcad:autosave', async (_e, data) => {
+  if (data == null) { await fs.rm(userFile('autosave.json'), { force: true }); return; }
+  const tmp = userFile('autosave.json.tmp');
+  await fs.mkdir(app.getPath('userData'), { recursive: true });
+  await fs.writeFile(tmp, JSON.stringify({ ...data, time: Date.now() }), 'utf8');
+  await fs.rename(tmp, userFile('autosave.json'));
+});
+ipcMain.handle('lcad:recovery', async () => readJSON('autosave.json', null));
+
 ipcMain.handle('lcad:open', async (_e, filePath) => {
   let p = filePath;
   if (!p) {
@@ -90,6 +116,7 @@ ipcMain.handle('lcad:open', async (_e, filePath) => {
     p = r.filePaths[0];
   }
   const text = await fs.readFile(p, 'utf8');
+  addRecent(p).catch(() => {});
   return { path: p, text };
 });
 
@@ -104,11 +131,12 @@ ipcMain.handle('lcad:save', async (_e, { path: p, text, saveAs, suggestedName })
   const tmp = target + '.tmp';
   await fs.writeFile(tmp, text, 'utf8');
   await fs.rename(tmp, target); // atomic-ish: never leave a half-written project
+  addRecent(target).catch(() => {});
   return target;
 });
 
 ipcMain.handle('lcad:export', async (_e, { suggestedName, ext, data }) => {
-  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)' };
+  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)', png: 'PNG image' };
   const r = await dialog.showSaveDialog(win, { title: 'Export', defaultPath: suggestedName, filters: [{ name: names[ext] || ext, extensions: [ext] }] });
   if (r.canceled || !r.filePath) return null;
   await fs.writeFile(r.filePath, Buffer.from(data));
