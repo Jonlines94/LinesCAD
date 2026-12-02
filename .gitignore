@@ -6,3 +6,4 @@ app/*.wasm
 app/*.ttf
 app/*.map
 app/licenses/
+release/
