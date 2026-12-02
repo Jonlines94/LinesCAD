@@ -5,3 +5,4 @@ test/out/
 app/*.wasm
 app/*.ttf
 app/*.map
+app/licenses/

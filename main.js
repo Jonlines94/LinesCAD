@@ -1,0 +1,145 @@
+// LinesCAD — Electron main process.
+import { app, BrowserWindow, protocol, ipcMain, dialog, Menu, shell } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.join(__dirname, 'app');
+
+// Privileged scheme so the renderer and its module worker can fetch() the wasm and font
+// with a proper origin (file:// would block module workers and fetch).
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
+
+// Software WebGL fallback (SwiftShader) for machines without a usable GPU — VMs, Remote
+// Desktop, blocklisted drivers. Chromium only uses it when hardware WebGL is unavailable.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.json': 'application/json',
+  '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.map': 'application/json',
+};
+
+function registerAppProtocol() {
+  protocol.handle('app', async (req) => {
+    const url = new URL(req.url);
+    let rel = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+    const file = path.normalize(path.join(APP_DIR, rel));
+    if (!file.startsWith(APP_DIR + path.sep)) return new Response('Forbidden', { status: 403 });
+    try {
+      // fs is asar-aware, so this works both unpacked and inside the packaged app.asar
+      const data = await fs.readFile(file);
+      return new Response(data, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' } });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+let win = null;
+let dirty = false;
+let forceClose = false;
+let pendingOpenPath = null; // project path passed on the command line / via file association
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400, height: 900, minWidth: 900, minHeight: 600,
+    title: 'LinesCAD',
+    backgroundColor: '#1e2126',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.once('ready-to-show', () => { win.maximize(); win.show(); });
+  win.loadURL('app://lcad/index.html');
+
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') { win.webContents.toggleDevTools(); e.preventDefault(); }
+  });
+  // Never navigate away from the app; open external links in the browser.
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); shell.openExternal(url); } });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+
+  win.on('close', (e) => {
+    if (!dirty || forceClose) return;
+    e.preventDefault();
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning', buttons: ['Save', "Don't Save", 'Cancel'], defaultId: 0, cancelId: 2,
+      title: 'LinesCAD', message: 'Save changes to this design before closing?',
+    });
+    if (choice === 1) { forceClose = true; win.close(); }
+    else if (choice === 0) win.webContents.send('lcad:request-save-and-close');
+  });
+  win.on('closed', () => { win = null; });
+}
+
+const lcadFilters = [{ name: 'LinesCAD project', extensions: ['lcad'] }];
+
+ipcMain.handle('lcad:open', async (_e, filePath) => {
+  let p = filePath;
+  if (!p) {
+    const r = await dialog.showOpenDialog(win, { title: 'Open design', filters: lcadFilters, properties: ['openFile'] });
+    if (r.canceled || !r.filePaths.length) return null;
+    p = r.filePaths[0];
+  }
+  const text = await fs.readFile(p, 'utf8');
+  return { path: p, text };
+});
+
+ipcMain.handle('lcad:save', async (_e, { path: p, text, saveAs, suggestedName }) => {
+  let target = p;
+  if (!target || saveAs) {
+    const r = await dialog.showSaveDialog(win, { title: 'Save design', defaultPath: suggestedName || 'Untitled.lcad', filters: lcadFilters });
+    if (r.canceled || !r.filePath) return null;
+    target = r.filePath;
+  }
+  if (!target.toLowerCase().endsWith('.lcad')) target += '.lcad';
+  const tmp = target + '.tmp';
+  await fs.writeFile(tmp, text, 'utf8');
+  await fs.rename(tmp, target); // atomic-ish: never leave a half-written project
+  return target;
+});
+
+ipcMain.handle('lcad:export', async (_e, { suggestedName, ext, data }) => {
+  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)' };
+  const r = await dialog.showSaveDialog(win, { title: 'Export', defaultPath: suggestedName, filters: [{ name: names[ext] || ext, extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return null;
+  await fs.writeFile(r.filePath, Buffer.from(data));
+  return r.filePath;
+});
+
+ipcMain.on('lcad:set-dirty', (_e, v) => { dirty = !!v; });
+ipcMain.on('lcad:set-title', (_e, t) => { if (win) win.setTitle(String(t)); });
+ipcMain.on('lcad:close-now', () => { forceClose = true; if (win) win.close(); });
+ipcMain.on('lcad:toggle-devtools', () => { if (win) win.webContents.toggleDevTools(); });
+ipcMain.handle('lcad:initial-file', () => { const p = pendingOpenPath; pendingOpenPath = null; return p; });
+
+function fileFromArgv(argv) {
+  return argv.slice(1).find((a) => a.toLowerCase().endsWith('.lcad')) || null;
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+else {
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    const f = fileFromArgv(argv);
+    if (f) win.webContents.send('lcad:open-path', f);
+  });
+  pendingOpenPath = fileFromArgv(process.argv);
+  Menu.setApplicationMenu(null);
+  app.whenReady().then(() => {
+    registerAppProtocol();
+    createWindow();
+  });
+  app.on('window-all-closed', () => app.quit());
+}

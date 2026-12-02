@@ -1,0 +1,1171 @@
+// LinesCAD renderer: application state, commands, ribbon, history tree, dialogs, sketch mode.
+import { Viewport } from './viewport.js';
+import { SketchEditor, TOOLS, newId } from './sketch.js';
+import { renderForm, el } from './forms.js';
+import { icon } from './icons.js';
+import { fmt } from './expr.js';
+import { STD_PLANES, frameFromNormal, V } from '../core/build.js';
+
+/* global __APP_VERSION__ */
+const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+const PLA_DENSITY = 1.24; // g/cm³
+const $ = (s) => document.querySelector(s);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+// ---------------------------------------------------------------- host bridge
+// window.lcad comes from preload.cjs in Electron. In a plain browser (dev/testing) fall back
+// to downloads and a file picker so the UI still works.
+const host = window.lcad || {
+  browser: true,
+  async open() {
+    return new Promise((res) => {
+      const i = el('input', { type: 'file', accept: '.lcad,application/json' });
+      i.onchange = async () => { const f = i.files[0]; res(f ? { path: f.name, text: await f.text() } : null); };
+      i.click();
+    });
+  },
+  async save({ text, suggestedName, path }) { download(new Blob([text], { type: 'application/json' }), path || suggestedName); return path || suggestedName; },
+  async exportFile({ suggestedName, data }) { download(new Blob([data]), suggestedName); return suggestedName; },
+  initialFile: async () => null, setDirty() {}, setTitle(t) { document.title = t; }, closeNow() {}, toggleDevTools() {},
+  onRequestSaveAndClose() {}, onOpenPath() {},
+};
+function download(blob, name) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name || 'file' });
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// ---------------------------------------------------------------- kernel (worker)
+class Kernel {
+  constructor(onStatus) {
+    this.seq = 0;
+    this.pending = new Map();
+    this.onStatus = onStatus;
+    this.ready = new Promise((res, rej) => { this._res = res; this._rej = rej; });
+    this.w = new Worker('worker.js', { type: 'module' });
+    this.w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'ready') { this._res(); return; }
+      if (m.type === 'fatal') { this._rej(new Error(m.error)); return; }
+      const p = this.pending.get(m.id);
+      if (!p) return;
+      this.pending.delete(m.id);
+      if (m.type === 'error') p.rej(new Error(m.error)); else p.res(m);
+    };
+    this.w.onerror = (e) => { this._rej(new Error(e.message || 'Worker failed to start')); };
+  }
+  call(msg) {
+    const id = ++this.seq;
+    return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.w.postMessage({ ...msg, id }); });
+  }
+}
+
+// ---------------------------------------------------------------- feature catalogue
+const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move' };
+const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move' };
+const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect']];
+const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces' };
+
+function featureFields(f) {
+  switch (f.type) {
+    case 'extrude': return [
+      { k: 'sketch', label: 'Profile sketch', type: 'sketch' },
+      { k: 'extent', label: 'Extent', type: 'seg', options: [['distance', 'Distance'], ['all', 'Through all']] },
+      { k: 'distance', label: 'Distance', type: 'num', unit: 'mm', show: (o) => o.extent !== 'all' },
+      { k: 'direction', label: 'Direction', type: 'select', options: [['normal', 'One side'], ['reverse', 'Reverse'], ['symmetric', 'Symmetric']], show: (o) => o.extent !== 'all' },
+      { k: 'op', label: 'Operation', type: 'seg', options: OPS },
+    ];
+    case 'revolve': return [
+      { k: 'sketch', label: 'Profile sketch', type: 'sketch' },
+      { k: 'axis', label: 'Axis', type: 'seg', options: [['y', 'Sketch Y axis'], ['x', 'Sketch X axis']] },
+      { k: 'angle', label: 'Angle', type: 'num', unit: '°', min: -360, max: 360 },
+      { k: 'op', label: 'Operation', type: 'seg', options: OPS },
+    ];
+    case 'fillet': case 'chamfer': return [
+      { k: 'target', label: 'Apply to', type: 'seg', options: [['edges', 'Selected edges'], ['all', 'All edges']] },
+      { k: 'edges', label: 'Edges', type: 'picker', show: (o) => o.target !== 'all' },
+      { k: 'radius', label: f.type === 'fillet' ? 'Radius' : 'Distance', type: 'num', unit: 'mm', min: 0.001 },
+    ];
+    case 'shell': return [
+      { k: 'faces', label: 'Faces to remove', type: 'picker' },
+      { k: 'thickness', label: 'Wall thickness', type: 'num', unit: 'mm', min: 0.001, help: 'Walls are grown inwards. Shell works best before fillets and small pockets.' },
+    ];
+    case 'primitive': {
+      const dims = f.shape === 'box'
+        ? [{ k: 'w', label: 'Width (X)', type: 'num', unit: 'mm', min: 0.001 }, { k: 'd', label: 'Depth (Y)', type: 'num', unit: 'mm', min: 0.001 }, { k: 'h', label: 'Height (Z)', type: 'num', unit: 'mm', min: 0.001 }]
+        : f.shape === 'cylinder'
+          ? [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 }]
+          : [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }];
+      return [...dims, { k: 'position', label: f.shape === 'sphere' ? 'Centre' : 'Base centre', type: 'xyz' }, { k: 'op', label: 'Operation', type: 'seg', options: OPS }];
+    }
+    case 'mirror': return [{ k: 'plane', label: 'Mirror plane', type: 'seg', options: [['YZ', 'YZ'], ['XZ', 'XZ'], ['XY', 'XY']], help: 'The body is mirrored and joined to itself.' }];
+    case 'move': return [
+      { k: 'dx', label: 'Move X', type: 'num', unit: 'mm' }, { k: 'dy', label: 'Move Y', type: 'num', unit: 'mm' }, { k: 'dz', label: 'Move Z', type: 'num', unit: 'mm' },
+      { k: 'rx', label: 'Rotate X', type: 'num', unit: '°' }, { k: 'ry', label: 'Rotate Y', type: 'num', unit: '°' }, { k: 'rz', label: 'Rotate Z', type: 'num', unit: '°', help: 'Rotations are about the origin, applied Z, X, Y, then the move.' },
+    ];
+  }
+  return [];
+}
+
+function shapeFields(s) {
+  const pos = [{ k: 'cx', label: 'Centre X', type: 'num', unit: 'mm' }, { k: 'cy', label: 'Centre Y', type: 'num', unit: 'mm' }];
+  const ang = { k: 'angle', label: 'Rotation', type: 'num', unit: '°' };
+  let f;
+  switch (s.kind) {
+    case 'rect': f = [...pos, { k: 'w', label: 'Width', type: 'num', unit: 'mm', min: 0.01 }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.01 }, { k: 'r', label: 'Corner radius', type: 'num', unit: 'mm', min: 0 }, ang]; break;
+    case 'circle': f = [...pos, { k: 'd', label: 'Diameter', type: 'num', unit: 'mm', min: 0.01 }]; break;
+    case 'polygon': f = [...pos, { k: 'd', label: 'Diameter (corners)', type: 'num', unit: 'mm', min: 0.01 }, { k: 'sides', label: 'Sides', type: 'num', int: true, min: 3, max: 200 }, ang]; break;
+    case 'slot': f = [...pos, { k: 'len', label: 'Overall length', type: 'num', unit: 'mm', min: 0.02 }, { k: 'w', label: 'Width', type: 'num', unit: 'mm', min: 0.01 }, ang]; break;
+    case 'poly': f = [{ k: 'points', label: 'Points (x, y per line)', type: 'points' }]; break;
+    case 'text': f = [{ k: 'text', label: 'Text', type: 'text' }, { k: 'size', label: 'Height', type: 'num', unit: 'mm', min: 0.5 }, ...pos, ang]; break;
+    default: f = [];
+  }
+  const lin = (o) => o.pattern && o.pattern.type === 'linear';
+  const cir = (o) => o.pattern && o.pattern.type === 'circular';
+  return [
+    { k: 'op', label: 'Type', type: 'seg', options: [['add', 'Profile'], ['cut', 'Hole']] },
+    ...f,
+    { k: 'pattern.type', label: 'Pattern', type: 'select', options: [['none', 'None'], ['linear', 'Linear (grid)'], ['circular', 'Circular']] },
+    { k: 'pattern.nx', label: 'Count X', type: 'num', int: true, min: 1, max: 400, show: lin },
+    { k: 'pattern.dx', label: 'Spacing X', type: 'num', unit: 'mm', show: lin },
+    { k: 'pattern.ny', label: 'Count Y', type: 'num', int: true, min: 1, max: 400, show: lin },
+    { k: 'pattern.dy', label: 'Spacing Y', type: 'num', unit: 'mm', show: lin },
+    { k: 'pattern.count', label: 'Count', type: 'num', int: true, min: 1, max: 400, show: cir },
+    { k: 'pattern.angle', label: 'Total angle', type: 'num', unit: '°', show: cir },
+    { k: 'pattern.ox', label: 'Centre X', type: 'num', unit: 'mm', show: cir },
+    { k: 'pattern.oy', label: 'Centre Y', type: 'num', unit: 'mm', show: cir },
+  ];
+}
+const PATTERN_DEFAULTS = { linear: { nx: 3, ny: 1, dx: 10, dy: 10 }, circular: { count: 6, angle: 360, ox: 0, oy: 0 } };
+const KIND_NAMES = { rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', slot: 'Slot', poly: 'Polyline', text: 'Text' };
+
+// ---------------------------------------------------------------- app
+class App {
+  constructor() {
+    this.doc = { features: [], rollback: null };
+    this.hist = [JSON.stringify(this.doc)];
+    this.hIdx = 0;
+    this.savedJSON = this.hist[0];
+    this.filePath = null;
+    this.results = {};
+    this.sketchData = {};
+    this.mode = 'model'; // model | plane | sketch | dialog
+    this.session = null;
+    this.sel = { faces: [], edges: [] };
+    this.hover = { face: -1, edge: -1 };
+    this.treeSel = null;
+    this.prefs = { polygonSides: 6, slotWidth: 6 };
+    this.lastStats = null;
+
+    this.vp = new Viewport($('#viewport'));
+    this.editor = new SketchEditor(this);
+    this.kernel = new Kernel();
+    this._busy = false; this._want = false;
+    this._fitNext = true;
+
+    this.renderRibbon();
+    this.renderViewButtons();
+    this.renderTree();
+    this.bindViewport();
+    this.bindKeys();
+    this.updateTitle();
+
+    host.onRequestSaveAndClose(async () => { if (await this.save()) host.closeNow(); });
+    host.onOpenPath((p) => this.open(p));
+
+    this.kernel.ready.then(async () => {
+      $('#loading').remove();
+      const f = await host.initialFile();
+      if (f) await this.open(f); else this.requestRebuild();
+    }, (e) => {
+      $('#loading').innerHTML = '';
+      $('#loading').append(el('div', { class: 'fatal' }, el('b', { text: 'The geometry kernel failed to start.' }), el('div', { text: e.message })));
+    });
+  }
+
+  // ============================================================ state helpers
+  feat(id) { return this.doc.features.find((f) => f.id === id); }
+  idx(id) { return this.doc.features.findIndex((f) => f.id === id); }
+  editFeature() { return this.session ? this.feat(this.session.id) : null; }
+  get dirty() { return JSON.stringify(this.doc) !== this.savedJSON; }
+
+  nextName(type, shape) {
+    const base = type === 'primitive' ? { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere' }[shape] : TYPE_NAMES[type];
+    let n = 1;
+    const names = new Set(this.doc.features.map((f) => f.name));
+    while (names.has(base + n)) n++;
+    return base + n;
+  }
+
+  commit() {
+    const j = JSON.stringify(this.doc);
+    if (j === this.hist[this.hIdx]) { this.afterChange(); return; }
+    this.hist = this.hist.slice(0, this.hIdx + 1);
+    this.hist.push(j);
+    if (this.hist.length > 200) this.hist.shift();
+    this.hIdx = this.hist.length - 1;
+    this.afterChange();
+  }
+  afterChange() { this.updateTitle(); this.renderTree(); this.requestRebuild(); }
+
+  undo() {
+    if (this.session) return this.sessionUndo();
+    if (this.hIdx <= 0) return this.toast('Nothing to undo');
+    this.hIdx--; this.doc = JSON.parse(this.hist[this.hIdx]); this.clearSel(); this.afterChange();
+  }
+  redo() {
+    if (this.session) return this.sessionRedo();
+    if (this.hIdx >= this.hist.length - 1) return this.toast('Nothing to redo');
+    this.hIdx++; this.doc = JSON.parse(this.hist[this.hIdx]); this.clearSel(); this.afterChange();
+  }
+
+  // ---- edit sessions: a working copy with its own undo stack; OK commits, Cancel restores
+  beginSession(kind, id, isNew, origJSON) {
+    this.session = { kind, id, isNew, orig: origJSON ?? this.hist[this.hIdx], stack: [], redo: [], last: JSON.stringify(this.doc), preview: false, picker: null };
+    this.mode = kind;
+  }
+  sessionChanged(live = false) {
+    const s = this.session; if (!s) return;
+    if (!live) {
+      const j = JSON.stringify(this.doc);
+      if (j !== s.last) { s.stack.push(s.last); s.redo = []; s.last = j; }
+    }
+    this.renderTree();
+    this.requestRebuild();
+  }
+  sessionUndo() {
+    const s = this.session;
+    const cur = JSON.stringify(this.doc);
+    if (cur !== s.last) { s.redo.push(cur); this.doc = JSON.parse(s.last); }
+    else if (s.stack.length) { s.redo.push(cur); s.last = s.stack.pop(); this.doc = JSON.parse(s.last); }
+    else return this.toast('Nothing to undo in this ' + (s.kind === 'sketch' ? 'sketch' : 'dialog'));
+    this.refreshSession();
+  }
+  sessionRedo() {
+    const s = this.session;
+    if (!s.redo.length) return this.toast('Nothing to redo');
+    s.stack.push(s.last); s.last = s.redo.pop(); this.doc = JSON.parse(s.last);
+    this.refreshSession();
+  }
+  refreshSession() {
+    if (!this.session) return;
+    if (this.session.kind === 'sketch') { this.editor.selected = this.editor.feature?.shapes?.some((x) => x.id === this.editor.selected) ? this.editor.selected : null; this.renderSketchPanel(); }
+    else if (this.session.kind === 'dialog') this.renderDialog();
+    this.renderTree(); this.requestRebuild();
+  }
+  endSession(ok) {
+    const s = this.session; if (!s) return;
+    if (!ok) this.doc = JSON.parse(s.orig);
+    this.session = null;
+    this.mode = 'model';
+    this.vp.setGhost(false);
+    this.vp.showGrid(true);
+    this.vp.setSketchFrame(null);
+    this.vp.setPreview(null);
+    this.vp.setCursor(null);
+    this.vp.cam.leftButtonNav = true;
+    this.hidePanel();
+    this.setHint('');
+    this.clearSel();
+    this.renderRibbon();
+    if (ok) this.commit(); else this.afterChange();
+  }
+
+  // ============================================================ rebuild
+  requestRebuild() {
+    this._want = true;
+    if (!this._busy) this._runRebuild();
+  }
+  async _runRebuild() {
+    this._want = false;
+    this._busy = true;
+    const busyTimer = setTimeout(() => { $('#busy').hidden = false; }, 250);
+    try {
+      await this.kernel.ready;
+      const doc = clone(this.doc);
+      const s = this.session;
+      let r, meshMsg;
+      if (s && (s.kind === 'sketch' || s.kind === 'dialog')) {
+        const i = this.idx(s.id);
+        const pick = s.kind === 'dialog' && PICKER_TYPES[this.feat(s.id)?.type] && !s.preview;
+        if (pick) {
+          // show the body *before* this feature so its faces/edges can be picked, but still
+          // compute the feature to report errors
+          meshMsg = await this.kernel.call({ type: 'rebuild', doc: { ...doc, rollback: i } });
+          r = await this.kernel.call({ type: 'rebuild', doc: { ...doc, rollback: i + 1 }, mesh: false });
+        } else {
+          r = await this.kernel.call({ type: 'rebuild', doc: { ...doc, rollback: i + 1 } });
+          meshMsg = r;
+        }
+      } else {
+        r = await this.kernel.call({ type: 'rebuild', doc });
+        meshMsg = r;
+      }
+      this.applyRebuild(r, meshMsg);
+    } catch (e) {
+      this.toast('Rebuild failed: ' + e.message, 'error');
+    } finally {
+      clearTimeout(busyTimer);
+      $('#busy').hidden = true;
+      this._busy = false;
+      if (this._want) this._runRebuild();
+    }
+  }
+
+  applyRebuild(r, m) {
+    this.results = r.results;
+    this.sketchData = r.sketches;
+    if (m.mesh) this.vp.setMesh(m.mesh);
+    else if (m.empty) this.vp.setMesh(null);
+    const md = this.vp.meshData;
+    if (this._fitNext && md && !m.empty) { this._fitNext = false; this.vp.cam.fit(md.bounds, false); }
+    else if (m.mesh && this.mode !== 'sketch' && !this.vp.inView(m.mesh.bounds)) this.vp.cam.fit(m.mesh.bounds);
+    // status bar
+    if (md && !m.empty) {
+      const b = md.bounds, sz = [0, 1, 2].map((k) => b[1][k] - b[0][k]);
+      $('#st-size').textContent = `${fmt(sz[0])} × ${fmt(sz[1])} × ${fmt(sz[2])} mm`;
+      $('#st-vol').textContent = `${fmt(md.volume / 1000, 2)} cm³`;
+      $('#st-mass').textContent = `≈ ${fmt((md.volume / 1000) * PLA_DENSITY, 1)} g PLA (solid)`;
+    } else {
+      $('#st-size').textContent = 'No body'; $('#st-vol').textContent = ''; $('#st-mass').textContent = '';
+    }
+    $('#st-time').textContent = `rebuild ${r.ms} ms${r.reused ? ` · ${r.reused} cached` : ''}`;
+    const errs = Object.entries(r.results).filter(([, x]) => !x.ok);
+    $('#st-msg').textContent = errs.length ? `⚠ ${errs.length} feature${errs.length > 1 ? 's' : ''} failed` : '';
+    $('#st-msg').className = errs.length ? 'err' : '';
+    this.renderTree();
+    this.renderSketchLines();
+    this.updateHighlight();
+    if (this.session?.kind === 'dialog') this.renderDialogStatus();
+    if (this.session?.kind === 'sketch') this.renderSketchStatus();
+  }
+
+  // ============================================================ viewport interaction
+  bindViewport() {
+    const d = this.vp.dom;
+    let hoverRaf = 0, lastMove = null;
+    d.addEventListener('pointermove', (e) => {
+      lastMove = e;
+      if (this.mode === 'sketch') { this.editor.onMove(e); return; }
+      if (hoverRaf) return;
+      hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; this.onHover(lastMove); });
+    });
+    d.addEventListener('pointerleave', () => { this.hover = { face: -1, edge: -1 }; this.updateHighlight(); this.vp.setCursor(null); });
+    d.addEventListener('click', (e) => {
+      if (e.button !== 0 || this.vp.cam.dragging) return;
+      d.focus();
+      if (this.mode === 'sketch') this.editor.onClick(e);
+      else this.onPick(e);
+    });
+    d.addEventListener('dblclick', (e) => {
+      if (this.mode === 'sketch') this.editor.onDblClick(e);
+      else if (this.mode === 'model') {
+        // double-click a face to sketch on it
+        const p = this.vp.pick(e, { edges: false, planarOnly: true });
+        if (p) { this.sel = { faces: [p.index], edges: [] }; this.startSketch(); }
+      }
+    });
+  }
+
+  pickFilter() {
+    if (this.mode === 'plane') return { edges: false, planarOnly: true };
+    if (this.mode === 'dialog') {
+      const t = PICKER_TYPES[this.editFeature()?.type];
+      if (!t) return null;
+      return t === 'edges' ? { faces: false } : { edges: false };
+    }
+    return {};
+  }
+
+  onHover(e) {
+    if (!e) return;
+    const f = this.pickFilter();
+    const p = f ? this.vp.pick(e, f) : null;
+    const h = { face: p?.kind === 'face' ? p.index : -1, edge: p?.kind === 'edge' ? p.index : -1 };
+    if (h.face !== this.hover.face || h.edge !== this.hover.edge) { this.hover = h; this.updateHighlight(); }
+  }
+
+  onPick(e) {
+    const f = this.pickFilter();
+    if (!f) return;
+    const p = this.vp.pick(e, f);
+    const md = this.vp.meshData;
+    if (this.mode === 'plane') {
+      if (p && p.kind === 'face') this.createSketchOnFace(p.index);
+      return;
+    }
+    if (this.mode === 'dialog') {
+      const s = this.session, ft = this.editFeature();
+      if (s.preview) {
+        s.preview = false; this.renderDialog(); this.requestRebuild();
+        this.toast('Preview off — showing the body before this feature so you can pick');
+        return;
+      }
+      if (!p) return;
+      const key = PICKER_TYPES[ft.type];
+      if (ft.target === 'all') { ft.target = 'edges'; }
+      const list = ft[key] || (ft[key] = []);
+      const ref = key === 'edges' ? { p: md.edgeInfo[p.index].m } : { p: md.faceInfo[p.index].c, n: md.faceInfo[p.index].n };
+      const existing = list.findIndex((r) => this.refIndex(key, r) === p.index);
+      if (existing >= 0) list.splice(existing, 1); else list.push(ref);
+      this.sessionChanged();
+      this.renderDialog();
+      return;
+    }
+    // model mode: select faces / edges (Ctrl/Shift adds)
+    const add = e.ctrlKey || e.metaKey || e.shiftKey;
+    if (!p) { if (!add) this.clearSel(); return; }
+    const k = p.kind === 'face' ? 'faces' : 'edges';
+    const other = k === 'faces' ? 'edges' : 'faces';
+    if (!add) this.sel = { faces: [], edges: [] };
+    else this.sel[other] = this.sel[other];
+    const i = this.sel[k].indexOf(p.index);
+    if (i >= 0) this.sel[k].splice(i, 1); else this.sel[k].push(p.index);
+    this.updateHighlight();
+    this.updateSelHint();
+  }
+
+  clearSel() { this.sel = { faces: [], edges: [] }; this.updateHighlight(); this.updateSelHint(); }
+  updateSelHint() {
+    if (this.mode !== 'model') return;
+    const n = this.sel.faces.length, m = this.sel.edges.length;
+    if (!n && !m) { this.setHint(''); return; }
+    const parts = [];
+    if (n) parts.push(`${n} face${n > 1 ? 's' : ''}`);
+    if (m) parts.push(`${m} edge${m > 1 ? 's' : ''}`);
+    const tips = [];
+    if (n === 1 && this.vp.meshData?.faceInfo[this.sel.faces[0]]?.planar) tips.push('Sketch to draw on this face');
+    if (m) tips.push('Fillet or Chamfer to round them');
+    if (n) tips.push('Shell to open the selected faces');
+    this.setHint(`${parts.join(', ')} selected — ${tips.join(' · ')}`);
+  }
+
+  // map a stored reference to the index of the matching face/edge in the displayed mesh
+  refIndex(key, ref) {
+    const md = this.vp.meshData; if (!md) return -1;
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    let best = -1, bd = Infinity;
+    if (key === 'edges') md.edgeInfo.forEach((e, i) => { const d = dist(e.m, ref.p); if (d < bd) { bd = d; best = i; } });
+    else md.faceInfo.forEach((f, i) => {
+      if (ref.n && f.n && V.dot(f.n, ref.n) < 0.999) return;
+      const d = dist(f.c, ref.p); if (d < bd) { bd = d; best = i; }
+    });
+    return bd < 0.5 ? best : -1;
+  }
+
+  updateHighlight() {
+    let faces = this.sel.faces, edges = this.sel.edges;
+    if (this.mode === 'dialog') {
+      const ft = this.editFeature(), key = PICKER_TYPES[ft?.type];
+      faces = []; edges = [];
+      if (key && !this.session.preview && ft.target !== 'all') {
+        const idx = (ft[key] || []).map((r) => this.refIndex(key, r)).filter((i) => i >= 0);
+        if (key === 'edges') edges = idx; else faces = idx;
+      }
+    } else if (this.mode === 'sketch') { faces = []; edges = []; }
+    this.vp.setHighlight({ faces, edges, hoverFace: this.mode === 'sketch' ? -1 : this.hover.face, hoverEdge: this.mode === 'sketch' ? -1 : this.hover.edge });
+  }
+
+  // sketch outlines: in sketch mode the edited sketch; otherwise sketches not yet consumed
+  renderSketchLines() {
+    const items = [];
+    if (this.mode === 'sketch') {
+      const sd = this.sketchData[this.session.id];
+      const f = this.editFeature();
+      if (sd && f) for (const sh of sd.shapes) {
+        const shape = f.shapes.find((x) => x.id === sh.id);
+        items.push({ id: sh.id, lines: sh.lines, cut: shape?.op === 'cut', selected: sh.id === this.editor.selected, onTop: true });
+      }
+    } else {
+      const used = new Set(this.doc.features.filter((f) => f.type === 'extrude' || f.type === 'revolve').map((f) => f.sketch));
+      const editing = this.mode === 'dialog' ? this.editFeature()?.sketch : null;
+      for (const f of this.doc.features) {
+        if (f.type !== 'sketch' || f.suppressed) continue;
+        if (used.has(f.id) && f.id !== editing && !f.show) continue;
+        const sd = this.sketchData[f.id]; if (!sd) continue;
+        for (const sh of sd.shapes) items.push({ id: sh.id, lines: sh.lines, cut: f.shapes.find((x) => x.id === sh.id)?.op === 'cut', dim: f.id !== editing && !!editing, onTop: f.id === editing });
+      }
+    }
+    this.vp.setSketchLines(items);
+  }
+
+  // ============================================================ ribbon
+  renderRibbon() {
+    const r = $('#ribbon');
+    r.innerHTML = '';
+    const btn = (name, label, fn, opts = {}) => {
+      const b = el('button', { class: 'rb' + (opts.on ? ' on' : '') + (opts.accent ? ' accent' : ''), title: opts.title || label, disabled: opts.disabled }, el('span', { class: 'ic', html: icon(opts.icon || name) }), el('span', { class: 'lb', text: label }));
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const group = (title, ...btns) => el('div', { class: 'rg' }, el('div', { class: 'rg-btns' }, ...btns), el('div', { class: 'rg-title', text: title }));
+    const brand = el('div', { class: 'brand' }, el('div', { class: 'logo', text: 'L' }), el('div', {}, el('b', { text: 'LinesCAD' }), el('small', { text: 'Lines Dev Ltd' })));
+    r.append(brand);
+
+    if (this.mode === 'sketch') {
+      const e = this.editor;
+      const tool = (t, key) => btn(t, TOOLS[t].label, () => e.setTool(t), { on: e.tool === t, title: `${TOOLS[t].label}${key ? ` (${key})` : ''}` });
+      r.append(
+        group('Draw', tool('select', 'Esc'), tool('poly', 'L'), tool('rect2', 'R'), tool('rectc'), tool('circle', 'C'), tool('polygon', 'P'), tool('slot'), tool('text', 'T')),
+        group('Mode', btn('hole', 'Hole (cut)', () => this.toggleHole(), { on: e.hole, title: 'New shapes cut holes (H). With a shape selected, toggles that shape.' }),
+          btn('grid', e.snapOn ? `Snap ${fmt(e.gridStep, 3)} mm` : 'Snap off', () => { e.snapOn = !e.snapOn; this.renderRibbon(); }, { on: e.snapOn, title: 'Grid snap (hold Alt to draw freely)' })),
+        el('div', { class: 'grow' }),
+        group('Sketch', btn('finish', 'Finish Sketch', () => this.finishSketch(), { accent: true, title: 'Finish sketch (Enter)' }), btn('cancel', 'Cancel', () => this.endSession(false))),
+      );
+      return;
+    }
+    const busy = this.mode !== 'model';
+    r.append(
+      group('File', btn('new', 'New', () => this.newDoc(), { title: 'New (Ctrl+N)' }), btn('open', 'Open', () => this.open(), { title: 'Open (Ctrl+O)' }), btn('save', 'Save', (e) => this.save(e.shiftKey), { title: 'Save (Ctrl+S) · Shift-click: Save As (Ctrl+Shift+S)' }),
+        btn('undo', 'Undo', () => this.undo(), { title: 'Undo (Ctrl+Z)' }), btn('redo', 'Redo', () => this.redo(), { title: 'Redo (Ctrl+Y)' })),
+      group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }), btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy })),
+      group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: 'Fillet (F)' }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
+        btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy }), btn('move', 'Move', () => this.startFeature('move'), { disabled: busy })),
+      group('Primitives', btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy })),
+      group('Export', btn('export', 'STL', () => this.exportAs('stl'), { title: 'Export binary STL' }), btn('export', '3MF', () => this.exportAs('3mf'), { title: 'Export 3MF (best for slicers)' }), btn('export', 'STEP', () => this.exportAs('step'), { title: 'Export STEP (for other CAD)' })),
+      el('div', { class: 'grow' }),
+      group('Help', btn('info', 'About', () => this.about())),
+    );
+  }
+
+  renderViewButtons() {
+    const v = $('#viewbtns');
+    const cam = this.vp.cam;
+    const b = (name, label, fn) => { const x = el('button', { title: label, html: icon(name, 18) }); x.addEventListener('click', fn); return x; };
+    const fit = () => { if (this.mode === 'sketch') this.fitSketch(); else cam.fit(this.vp.meshData?.bounds); };
+    v.append(
+      b('top', 'Top', () => cam.viewFrom([0, 0, 1], [0, 1, 0])),
+      b('front', 'Front', () => cam.viewFrom([0, -1, 0])),
+      b('right', 'Right', () => cam.viewFrom([1, 0, 0])),
+      b('iso', 'Iso (home)', () => { if (this.mode === 'sketch') { cam.animateTo({ az: -60 * Math.PI / 180, el: 30 * Math.PI / 180 }); setTimeout(fit, 300); } else this.homeView(); }),
+      b('fit', 'Fit all (F6)', fit),
+    );
+    if (this.mode === 'sketch') v.append(b('sketch', 'Look at sketch', () => this.lookAtSketch()));
+  }
+
+  // ============================================================ tree
+  renderTree() {
+    const t = $('#tree');
+    t.innerHTML = '';
+    const feats = this.doc.features;
+    const rb = this.doc.rollback == null ? feats.length : this.doc.rollback;
+    if (!feats.length) {
+      t.append(el('li', { class: 'empty' }, el('div', { text: 'No features yet.' }), el('div', { text: 'Start with Sketch → pick a plane, or add a Box.' })));
+    }
+    feats.forEach((f, i) => {
+      if (i === rb && this.doc.rollback != null) t.append(this.rollbackMarker());
+      const r = this.results[f.id] || {};
+      const editing = this.session && this.session.id === f.id;
+      const li = el('li', {
+        class: ['feat', f.suppressed && 'suppressed', i >= rb && 'rolled', editing && 'editing', this.treeSel === f.id && 'sel', r.ok === false && 'error'].filter(Boolean).join(' '),
+        title: r.error || r.warning || '',
+        draggable: false,
+      });
+      const ic = f.type === 'primitive' ? f.shape : TYPE_ICONS[f.type];
+      li.append(el('span', { class: 'ic', html: icon(ic, 16) }), el('span', { class: 'nm', text: f.name || TYPE_NAMES[f.type] }));
+      if (r.ok === false) li.append(el('span', { class: 'badge err', text: '✖' }));
+      else if (r.warning) li.append(el('span', { class: 'badge warn', text: '⚠' }));
+      if (f.suppressed) li.append(el('span', { class: 'badge', text: 'off' }));
+      if (r.ok === false || r.warning) li.append(el('div', { class: 'msg ' + (r.ok === false ? 'err' : 'warn'), text: r.error || r.warning }));
+      li.addEventListener('click', () => { this.treeSel = f.id; this.renderTree(); });
+      li.addEventListener('dblclick', () => this.editExisting(f.id));
+      li.addEventListener('contextmenu', (e) => { e.preventDefault(); this.treeSel = f.id; this.renderTree(); this.treeMenu(e, f, i); });
+      t.append(li);
+    });
+    if (this.doc.rollback == null && feats.length) t.append(this.rollbackMarker(true));
+  }
+
+  rollbackMarker(atEnd = false) {
+    const m = el('li', { class: 'rollback' + (atEnd ? ' end' : ''), title: atEnd ? 'End of history' : 'History is rolled back here — features below are not applied' });
+    m.append(el('span', { text: atEnd ? 'End' : 'Rolled back here' }));
+    if (!atEnd) {
+      const b = el('button', { class: 'mini', text: 'Roll to end' });
+      b.addEventListener('click', (e) => { e.stopPropagation(); this.setRollback(null); });
+      m.append(b);
+    }
+    return m;
+  }
+
+  treeMenu(e, f, i) {
+    const busy = this.mode !== 'model';
+    const items = [
+      ['Edit', () => this.editExisting(f.id), busy],
+      [f.suppressed ? 'Unsuppress' : 'Suppress', () => { f.suppressed = !f.suppressed; this.commit(); }, busy],
+      ['Roll back to here', () => this.setRollback(i + 1), busy],
+      ['Roll back before this', () => this.setRollback(i), busy],
+      ...(f.type === 'sketch' ? [[f.show ? 'Hide sketch' : 'Always show sketch', () => { f.show = !f.show; this.commit(); }, busy]] : []),
+      ['Rename…', () => this.rename(f), busy],
+      ['Delete', () => this.deleteFeature(f.id), busy],
+    ];
+    this.contextMenu(e.clientX, e.clientY, items);
+  }
+
+  contextMenu(x, y, items) {
+    document.querySelector('.ctx')?.remove();
+    const m = el('div', { class: 'ctx', style: { left: x + 'px', top: y + 'px' } });
+    for (const [label, fn, disabled] of items) {
+      const b = el('button', { text: label, disabled });
+      b.addEventListener('click', () => { m.remove(); fn(); });
+      m.append(b);
+    }
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    if (r.bottom > innerHeight) m.style.top = (innerHeight - r.height - 4) + 'px';
+    if (r.right > innerWidth) m.style.left = (innerWidth - r.width - 4) + 'px';
+    setTimeout(() => document.addEventListener('pointerdown', (ev) => { if (!m.contains(ev.target)) m.remove(); }, { once: true }), 0);
+  }
+
+  setRollback(v) {
+    if (v != null && v >= this.doc.features.length) v = null;
+    this.doc.rollback = v;
+    this.commit();
+  }
+
+  async rename(f) {
+    const name = await this.prompt('Rename feature', f.name || '');
+    if (name && name.trim()) { f.name = name.trim(); this.commit(); }
+  }
+
+  deleteFeature(id) {
+    const i = this.idx(id); if (i < 0) return;
+    const f = this.doc.features[i];
+    const users = f.type === 'sketch' ? this.doc.features.filter((x) => x.sketch === id) : [];
+    this.doc.features.splice(i, 1);
+    if (this.doc.rollback != null && i < this.doc.rollback) this.doc.rollback--;
+    if (this.doc.rollback != null && this.doc.rollback >= this.doc.features.length) this.doc.rollback = null;
+    if (this.treeSel === id) this.treeSel = null;
+    this.commit();
+    if (users.length) this.toast(`${users.map((u) => u.name).join(', ')} used this sketch and will now report an error`, 'warn');
+  }
+
+  // ============================================================ features
+  insertFeature(f) {
+    const at = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+    this.doc.features.splice(at, 0, f);
+    if (this.doc.rollback != null) this.doc.rollback++;
+    return f;
+  }
+
+  availableSketches(beforeId) {
+    const i = beforeId ? this.idx(beforeId) : this.doc.features.length;
+    return this.doc.features.slice(0, i).filter((f) => f.type === 'sketch' && !f.suppressed).map((f) => ({ id: f.id, name: f.name }));
+  }
+
+  startFeature(type, extra = {}) {
+    if (this.mode !== 'model') return;
+    const md = this.vp.meshData;
+    const hasBody = !!md;
+    const orig = this.hist[this.hIdx];
+    let f = { id: newId('f'), type, name: this.nextName(type, extra.shape), ...extra };
+    if (type === 'extrude' || type === 'revolve') {
+      const sk = this.availableSketches();
+      if (!sk.length) { this.toast('Draw a sketch first (Sketch button), then extrude it'); return; }
+      const used = new Set(this.doc.features.map((x) => x.sketch));
+      f.sketch = extra.sketch || (sk.slice().reverse().find((s) => !used.has(s.id)) || sk[sk.length - 1]).id;
+      if (type === 'extrude') Object.assign(f, { distance: 10, direction: 'normal', extent: 'distance', op: 'join' });
+      else Object.assign(f, { axis: 'y', angle: 360, op: 'join' });
+    } else if (type === 'fillet' || type === 'chamfer') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      f.radius = 1;
+      f.edges = this.sel.edges.map((i) => ({ p: md.edgeInfo[i].m }));
+      f.target = 'edges';
+    } else if (type === 'shell') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      f.thickness = 2;
+      f.faces = this.sel.faces.map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
+    } else if (type === 'primitive') {
+      Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, position: [0, 0, 0], op: 'join' });
+    } else if (type === 'mirror') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      f.plane = 'YZ';
+    } else if (type === 'move') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      Object.assign(f, { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 });
+    }
+    this.insertFeature(f);
+    this.openDialog(f.id, true, orig);
+  }
+
+  editExisting(id) {
+    if (this.mode !== 'model') return;
+    const f = this.feat(id); if (!f) return;
+    // editing a rolled-back feature: show the model up to it
+    if (f.type === 'sketch') this.enterSketch(id, false);
+    else this.openDialog(id, false);
+  }
+
+  openDialog(id, isNew, orig) {
+    this.beginSession('dialog', id, isNew, orig);
+    const f = this.feat(id);
+    this.session.preview = !PICKER_TYPES[f.type] || ((f[PICKER_TYPES[f.type]] || []).length > 0 && !isNew);
+    this.clearSel();
+    this.renderRibbon();
+    this.renderDialog();
+    this.sessionChanged(true);
+    const key = PICKER_TYPES[f.type];
+    if (key) this.setHint(`Click ${key} in the view to add or remove them${key === 'faces' ? ' (the opened faces)' : ''}`);
+  }
+
+  renderDialog() {
+    const f = this.editFeature(); if (!f) return;
+    const p = this.showPanel(`${this.session.isNew ? 'New ' : 'Edit '}${f.type === 'primitive' ? { box: 'box', cylinder: 'cylinder', sphere: 'sphere' }[f.shape] : TYPE_NAMES[f.type].toLowerCase()}`, f.name);
+    const body = el('div', { class: 'form' });
+    const key = PICKER_TYPES[f.type];
+    const count = key ? (f[key] || []).length : 0;
+    const ctx = {
+      sketches: this.availableSketches(f.id),
+      pickers: key ? {
+        [key]: {
+          label: count ? `${count} ${key.slice(0, -1)}${count > 1 ? 's' : ''} selected` : `Click ${key} in the view`,
+          active: !this.session.preview,
+          onActivate: () => { if (this.session.preview) { this.session.preview = false; this.renderDialog(); this.requestRebuild(); } },
+          onClear: () => { f[key] = []; this.sessionChanged(); this.renderDialog(); },
+        },
+      } : {},
+    };
+    renderForm(body, f, featureFields(f), (live) => { this.sessionChanged(live); if (!live && key) this.updateHighlight(); }, ctx);
+    p.append(body);
+    p.append(el('div', { id: 'dlg-status', class: 'status' }));
+    const foot = el('div', { class: 'foot' });
+    if (key) {
+      const cb = el('input', { type: 'checkbox', checked: this.session.preview });
+      cb.addEventListener('change', () => { this.session.preview = cb.checked; this.renderDialog(); this.requestRebuild(); });
+      foot.append(el('label', { class: 'pv' }, cb, ' Preview result'));
+    }
+    const ok = el('button', { class: 'primary', text: 'OK' }); ok.addEventListener('click', () => this.endSession(true));
+    const cancel = el('button', { text: 'Cancel' }); cancel.addEventListener('click', () => this.endSession(false));
+    foot.append(el('div', { class: 'grow' }), cancel, ok);
+    p.append(foot);
+    this.renderDialogStatus();
+    // focus the first dimension for quick typing
+    setTimeout(() => { const i = p.querySelector('.form input[type=text]'); if (i && this.session?.isNew) i.focus(); }, 0);
+  }
+
+  renderDialogStatus() {
+    const s = $('#dlg-status'); if (!s) return;
+    const r = this.results[this.session.id];
+    s.className = 'status' + (r ? (r.ok === false ? ' err' : r.warning ? ' warn' : ' ok') : '');
+    s.textContent = !r ? '' : r.ok === false ? r.error : r.warning ? r.warning : this.session.preview ? 'Preview' : 'OK — tick “Preview result” to see it';
+  }
+
+  // ============================================================ sketch
+  startSketch() {
+    if (this.mode !== 'model') return;
+    const md = this.vp.meshData;
+    if (this.sel.faces.length === 1 && md?.faceInfo[this.sel.faces[0]]?.planar) { this.createSketchOnFace(this.sel.faces[0]); return; }
+    this.beginSession('plane', null, true);
+    this.mode = 'plane';
+    this.renderRibbon();
+    const p = this.showPanel('New sketch', 'Choose a plane');
+    p.append(el('p', { class: 'note', text: 'Pick a construction plane, or click a flat face of the body.' }));
+    const planes = el('div', { class: 'planes' });
+    for (const [name, label] of [['XY', 'XY — Top'], ['XZ', 'XZ — Front'], ['YZ', 'YZ — Right']]) {
+      const b = el('button', { text: label }); b.addEventListener('click', () => this.createSketchOnPlane(name, Number(off.value) || 0));
+      planes.append(b);
+    }
+    const off = el('input', { type: 'number', value: '0', step: '1' });
+    p.append(planes, el('div', { class: 'row' }, el('label', { text: 'Offset' }), el('div', { class: 'num' }, off, el('span', { class: 'unit', text: 'mm' }))));
+    const foot = el('div', { class: 'foot' }, el('div', { class: 'grow' }));
+    const c = el('button', { text: 'Cancel' }); c.addEventListener('click', () => this.endSession(false));
+    foot.append(c); p.append(foot);
+    this.setHint('Choose a plane in the panel, or click a flat face');
+  }
+
+  createSketchOnPlane(name, offset) {
+    const orig = this.session?.orig ?? this.hist[this.hIdx];
+    this.session = null; this.mode = 'model';
+    const f = { id: newId('k'), type: 'sketch', name: this.nextName('sketch'), plane: { type: 'std', name, offset }, shapes: [] };
+    this.insertFeature(f);
+    this.enterSketch(f.id, true, orig);
+  }
+
+  createSketchOnFace(faceIdx) {
+    const orig = this.session?.orig ?? this.hist[this.hIdx];
+    this.session = null; this.mode = 'model';
+    const fi = this.vp.meshData.faceInfo[faceIdx];
+    const f = { id: newId('k'), type: 'sketch', name: this.nextName('sketch'), plane: { type: 'face', ref: { p: fi.c, n: fi.n } }, shapes: [] };
+    this.insertFeature(f);
+    this.enterSketch(f.id, true, orig);
+  }
+
+  sketchFrame(f) {
+    const sd = this.sketchData[f.id];
+    if (sd?.frame) return sd.frame;
+    const pl = f.plane || { type: 'std', name: 'XY', offset: 0 };
+    if (pl.type === 'face') return frameFromNormal(pl.ref.n, pl.ref.p);
+    const sp = STD_PLANES[pl.name] || STD_PLANES.XY;
+    return { o: V.mul(sp.n, Number(pl.offset) || 0), x: sp.x, n: sp.n, y: V.cross(sp.n, sp.x) };
+  }
+
+  enterSketch(id, isNew, orig) {
+    this.beginSession('sketch', id, isNew, orig);
+    const f = this.feat(id);
+    this.clearSel();
+    this.editor.selected = null;
+    this.editor.pts = [];
+    this.frame = this.sketchFrame(f);
+    this.vp.gridStep = this.editor.gridStep;
+    this.vp.setSketchFrame(this.frame);
+    this.vp.showGrid(false);
+    this.vp.setGhost(true);
+    this.vp.cam.leftButtonNav = false;
+    this.lookAtSketch();
+    this.editor.setTool(f.shapes.length ? 'select' : 'rect2');
+    this.renderRibbon();
+    this.renderViewButtons0();
+    this.renderSketchPanel();
+    this.sessionChanged(true);
+  }
+
+  renderViewButtons0() { $('#viewbtns').innerHTML = ''; this.renderViewButtons(); }
+
+  lookAtSketch() {
+    const fr = this.frame; if (!fr) return;
+    this.vp.cam.viewFrom(fr.n, fr.y);
+    setTimeout(() => this.fitSketch(), 290);
+  }
+
+  fitSketch() {
+    const f = this.editFeature(); const fr = this.frame;
+    if (!f || !fr) return;
+    // fit shapes (or the body / a default 100 mm square) in local coordinates
+    let pts = [];
+    const sd = this.sketchData[f.id];
+    if (sd) for (const s of sd.shapes) for (let i = 0; i < s.lines.length; i += 3) pts.push([s.lines[i], s.lines[i + 1], s.lines[i + 2]]);
+    if (!pts.length && this.vp.meshData) { const b = this.vp.meshData.bounds; pts = [b[0], b[1]]; }
+    if (!pts.length) pts = [this.vp.toWorld(-50, -50), this.vp.toWorld(50, 50)];
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const p of pts) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+    this.vp.cam.fit([lo, hi]);
+  }
+
+  // shape outlines in local sketch coordinates as flat segment arrays [u0,v0,u1,v1,...]
+  sketchLocalLines() {
+    const sd = this.sketchData[this.session?.id]; const fr = this.frame;
+    if (!sd || !fr) return [];
+    return sd.shapes.map((s) => {
+      const L = s.lines, out = new Float32Array((L.length / 3) * 2);
+      for (let i = 0, j = 0; i < L.length; i += 3, j += 2) {
+        const d = [L[i] - fr.o[0], L[i + 1] - fr.o[1], L[i + 2] - fr.o[2]];
+        out[j] = V.dot(d, fr.x); out[j + 1] = V.dot(d, fr.y);
+      }
+      return { id: s.id, segs: out };
+    });
+  }
+
+  sketchChanged({ select } = {}) {
+    if (select) this.editor.selected = select;
+    this.sessionChanged();
+    this.renderSketchPanel();
+  }
+
+  sketchSelectionChanged(focus) {
+    this.renderSketchPanel();
+    this.renderSketchLines();
+    if (focus) setTimeout(() => { const i = $('#panel .shape-form input[type=text]'); if (i) { i.focus(); i.select(); } }, 0);
+  }
+
+  toggleHole() {
+    const f = this.editFeature();
+    const s = f?.shapes.find((x) => x.id === this.editor.selected);
+    if (s) { s.op = s.op === 'cut' ? 'add' : 'cut'; this.sketchChanged(); }
+    else { this.editor.hole = !this.editor.hole; this.toast(this.editor.hole ? 'New shapes will cut holes' : 'New shapes add profile'); }
+    this.renderRibbon();
+  }
+
+  renderSketchPanel() {
+    const f = this.editFeature(); if (!f) return;
+    const p = this.showPanel(this.session.isNew ? 'New sketch' : 'Edit sketch', f.name);
+    const ed = this.editor;
+    // plane
+    const plane = el('div', { class: 'section' });
+    if (f.plane?.type === 'std') {
+      const fields = [
+        { k: 'name', label: 'Plane', type: 'seg', options: [['XY', 'XY'], ['XZ', 'XZ'], ['YZ', 'YZ']] },
+        { k: 'offset', label: 'Offset', type: 'num', unit: 'mm' },
+      ];
+      renderForm(plane, f.plane, fields, (live) => {
+        this.frame = this.sketchFrame({ ...f, id: '__none__' });
+        this.vp.setSketchFrame(this.frame);
+        if (!live) this.lookAtSketch();
+        this.sessionChanged(live);
+      });
+    } else plane.append(el('div', { class: 'note', text: 'On a face of the body — follows the face when earlier features change.' }));
+    const grid = el('div', { class: 'section' });
+    renderForm(grid, ed, [{ k: 'gridStep', label: 'Grid snap', type: 'num', unit: 'mm', min: 0.01 }], () => { this.vp.gridStep = ed.gridStep; this.vp._gridState = ''; this.vp.requestRender(); this.renderRibbon(); });
+    p.append(el('h4', { text: 'Plane' }), plane, grid);
+
+    // shapes list
+    p.append(el('h4', { text: `Shapes (${f.shapes.length})` }));
+    const list = el('ul', { class: 'shapes' });
+    const sd = this.sketchData[f.id];
+    for (const s of f.shapes) {
+      const err = sd?.shapes.find((x) => x.id === s.id)?.error;
+      const li = el('li', { class: (s.id === ed.selected ? 'sel ' : '') + (s.op === 'cut' ? 'cut' : ''), title: err || '' },
+        el('span', { class: 'dot' }), el('span', { text: `${KIND_NAMES[s.kind] || s.kind}${s.kind === 'text' ? ` “${s.text}”` : ''}` }),
+        s.op === 'cut' ? el('span', { class: 'tag', text: 'hole' }) : null,
+        s.pattern && s.pattern.type && s.pattern.type !== 'none' ? el('span', { class: 'tag', text: s.pattern.type }) : null,
+        err ? el('span', { class: 'badge err', text: '✖' }) : null);
+      li.addEventListener('click', () => { ed.setTool('select'); ed.select(s.id); });
+      list.append(li);
+    }
+    if (!f.shapes.length) list.append(el('li', { class: 'empty', text: 'Pick a drawing tool in the ribbon and click in the view.' }));
+    p.append(list);
+
+    // selected shape
+    const s = f.shapes.find((x) => x.id === ed.selected);
+    if (s) {
+      p.append(el('h4', { text: KIND_NAMES[s.kind] }));
+      const form = el('div', { class: 'form shape-form' });
+      if (!s.pattern) s.pattern = { type: 'none' };
+      renderForm(form, s, shapeFields(s), (live) => {
+        if (s.pattern.type in PATTERN_DEFAULTS) for (const [k, v] of Object.entries(PATTERN_DEFAULTS[s.pattern.type])) if (s.pattern[k] == null) s.pattern[k] = v;
+        this.sessionChanged(live);
+        if (!live) this.renderSketchPanel();
+      });
+      p.append(form);
+      const del = el('button', { class: 'danger', text: 'Delete shape' }); del.addEventListener('click', () => ed.deleteSelected());
+      p.append(el('div', { class: 'btnrow' }, del));
+    }
+    p.append(el('div', { id: 'sk-status', class: 'status' }));
+    const foot = el('div', { class: 'foot' }, el('div', { class: 'grow' }));
+    const c = el('button', { text: 'Cancel' }); c.addEventListener('click', () => this.endSession(false));
+    const ok = el('button', { class: 'primary', text: 'Finish Sketch' }); ok.addEventListener('click', () => this.finishSketch());
+    foot.append(c, ok); p.append(foot);
+    this.renderSketchStatus();
+  }
+
+  renderSketchStatus() {
+    const s = $('#sk-status'); if (!s || !this.session) return;
+    const r = this.results[this.session.id];
+    const f = this.editFeature();
+    s.className = 'status';
+    if (!f?.shapes.length) { s.textContent = ''; return; }
+    if (r && r.ok === false) { s.className = 'status err'; s.textContent = r.error; }
+    else if (r?.warning) { s.className = 'status warn'; s.textContent = r.warning; }
+    else s.textContent = '';
+  }
+
+  finishSketch() {
+    const s = this.session; if (!s || s.kind !== 'sketch') return;
+    const f = this.editFeature();
+    const isNew = s.isNew;
+    if (isNew && !f.shapes.length) { this.endSession(false); return; }
+    this.endSession(true);
+    $('#viewbtns').innerHTML = ''; this.renderViewButtons();
+    this.homeView();
+    const used = this.doc.features.some((x) => x.sketch === f.id);
+    if (isNew && !used && f.shapes.some((x) => x.op !== 'cut')) this.startFeature('extrude', { sketch: f.id });
+  }
+
+  // iso view, then fit whatever is visible (body, else the sketches)
+  homeView() {
+    const cam = this.vp.cam;
+    cam.animateTo({ az: -60 * Math.PI / 180, el: 30 * Math.PI / 180 });
+    setTimeout(() => {
+      let b = this.vp.meshData?.bounds;
+      if (!b) {
+        const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        for (const sd of Object.values(this.sketchData)) for (const s of sd.shapes) for (let i = 0; i < s.lines.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], s.lines[i + k]); hi[k] = Math.max(hi[k], s.lines[i + k]); }
+        if (lo[0] <= hi[0]) b = [lo, hi];
+      }
+      cam.fit(b);
+    }, 300);
+  }
+
+  // ============================================================ panel / hints / toasts
+  showPanel(title, sub) {
+    const p = $('#panel');
+    p.hidden = false;
+    p.innerHTML = '';
+    p.append(el('div', { class: 'pane-title' }, el('span', { text: title }), sub ? el('small', { text: sub }) : null));
+    this.vp.resize();
+    return p;
+  }
+  hidePanel() { const p = $('#panel'); p.hidden = true; p.innerHTML = ''; this.vp.resize(); $('#viewbtns').innerHTML = ''; this.renderViewButtons(); }
+  setHint(t) { const h = $('#hint'); h.textContent = t || ''; h.hidden = !t; }
+  setCoords(uv, measure) { $('#st-msg').className = ''; $('#st-msg').textContent = `u ${fmt(uv[0])}  v ${fmt(uv[1])}${measure ? '  ·  ' + measure : ''}`; }
+  toast(msg, kind = 'info') {
+    const t = el('div', { class: 'toast ' + kind, text: msg });
+    $('#toasts').append(t);
+    setTimeout(() => t.classList.add('out'), 3500);
+    setTimeout(() => t.remove(), 4000);
+  }
+
+  modal(title, content, buttons) {
+    return new Promise((resolve) => {
+      const root = $('#modal-root');
+      const box = el('div', { class: 'modal' }, el('h3', { text: title }), content);
+      const foot = el('div', { class: 'foot' }, el('div', { class: 'grow' }));
+      const close = (v) => { back.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+      for (const b of buttons) {
+        const x = el('button', { class: b.primary ? 'primary' : b.danger ? 'danger' : '', text: b.label });
+        x.addEventListener('click', () => close(b.value));
+        foot.append(x);
+      }
+      box.append(foot);
+      const back = el('div', { class: 'modal-back' }, box);
+      const key = (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); close(buttons.find((b) => b.cancel)?.value ?? null); }
+        if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.stopPropagation(); e.preventDefault(); close(buttons.find((b) => b.primary)?.value ?? null); }
+      };
+      document.addEventListener('keydown', key, true);
+      root.append(back);
+      setTimeout(() => (box.querySelector('input') || box.querySelector('button.primary'))?.focus(), 0);
+    });
+  }
+  async prompt(title, value) {
+    const i = el('input', { type: 'text', value });
+    const ok = await this.modal(title, i, [{ label: 'Cancel', value: false, cancel: true }, { label: 'OK', value: true, primary: true }]);
+    return ok ? i.value : null;
+  }
+
+  // ============================================================ files
+  get docName() { return this.filePath ? this.filePath.split(/[\\/]/).pop().replace(/\.lcad$/i, '') : 'Untitled'; }
+  updateTitle() {
+    const d = this.dirty;
+    host.setTitle(`${d ? '• ' : ''}${this.docName} — LinesCAD`);
+    host.setDirty(d);
+  }
+
+  async confirmDiscard() {
+    if (!this.dirty) return true;
+    const v = await this.modal('Unsaved changes', el('p', { text: `Save changes to “${this.docName}” first?` }),
+      [{ label: 'Cancel', value: 'cancel', cancel: true }, { label: "Don't save", value: 'discard', danger: true }, { label: 'Save', value: 'save', primary: true }]);
+    if (v === 'save') return !!(await this.save());
+    return v === 'discard';
+  }
+
+  loadDoc(doc, path) {
+    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null };
+    this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
+    this.filePath = path; this.treeSel = null; this.results = {}; this.sketchData = {};
+    this.clearSel(); this._fitNext = true;
+    this.afterChange();
+  }
+
+  async newDoc() {
+    if (this.session) this.endSession(false);
+    if (!(await this.confirmDiscard())) return;
+    this.loadDoc({ features: [] }, null);
+    this.vp.cam.animateTo({ az: -60 * Math.PI / 180, el: 30 * Math.PI / 180, target: [0, 0, 0], halfH: 60 }, false);
+  }
+
+  async open(path) {
+    if (this.session) this.endSession(false);
+    if (!(await this.confirmDiscard())) return;
+    try {
+      const r = await host.open(path);
+      if (!r) return;
+      const j = JSON.parse(r.text);
+      const doc = j.doc || j;
+      if (!Array.isArray(doc.features)) throw new Error('Not a LinesCAD design');
+      this.loadDoc(doc, r.path);
+      this.toast(`Opened ${this.docName}`);
+    } catch (e) { this.toast('Could not open: ' + e.message, 'error'); }
+  }
+
+  async save(saveAs = false) {
+    if (this.session) { this.toast('Finish or cancel the current command first', 'warn'); return null; }
+    const text = JSON.stringify({ app: 'LinesCAD', format: 1, version: VERSION, saved: new Date().toISOString(), doc: this.doc }, null, 1);
+    try {
+      const p = await host.save({ path: saveAs ? null : this.filePath, text, saveAs, suggestedName: this.docName + '.lcad' });
+      if (!p) return null;
+      this.filePath = p; this.savedJSON = JSON.stringify(this.doc); this.updateTitle();
+      this.toast(`Saved ${this.docName}`);
+      return p;
+    } catch (e) { this.toast('Save failed: ' + e.message, 'error'); return null; }
+  }
+
+  async exportAs(format) {
+    if (this.mode !== 'model') { this.toast('Finish the current command first', 'warn'); return; }
+    if (!this.vp.meshData) { this.toast('Nothing to export — create a body first'); return; }
+    $('#busy').hidden = false; $('#busy-text').textContent = 'Exporting…';
+    try {
+      const r = await this.kernel.call({ type: 'export', doc: clone(this.doc), format });
+      const ext = format;
+      const p = await host.exportFile({ suggestedName: `${this.docName}.${ext}`, ext, data: r.data });
+      if (p) this.toast(`Exported ${p.split(/[\\/]/).pop()}`);
+    } catch (e) { this.toast('Export failed: ' + e.message, 'error'); }
+    finally { $('#busy').hidden = true; $('#busy-text').textContent = 'Rebuilding…'; }
+  }
+
+  async about() {
+    const libs = [
+      ['OpenCascade Technology (via replicad-opencascadejs)', 'LGPL-2.1', 'opencascade-LGPL-2.1.txt'],
+      ['replicad', 'MIT', 'replicad-MIT.txt'],
+      ['three.js', 'MIT', 'three-MIT.txt'],
+      ['Electron', 'MIT', 'electron-MIT.txt'],
+      ['DejaVu Sans fonts', 'Bitstream Vera / free licence', 'dejavu.txt'],
+    ];
+    const pre = el('pre', { class: 'lic' });
+    const list = el('ul', { class: 'libs' });
+    for (const [n, l, file] of libs) {
+      const b = el('button', { class: 'link', text: 'View licence' });
+      b.addEventListener('click', async () => { try { pre.textContent = await (await fetch('licenses/' + file)).text(); } catch { pre.textContent = 'Licence file not found.'; } });
+      list.append(el('li', {}, el('b', { text: n }), ` — ${l} `, b));
+    }
+    const c = el('div', { class: 'about' },
+      el('p', {}, el('b', { text: `LinesCAD ${VERSION}` }), ' — parametric CAD for 3D printing.'),
+      el('p', { text: '© Lines Dev Ltd. Units are millimetres; Z is up.' }),
+      el('p', { class: 'note', text: 'Mouse: left drag rotate · right/middle drag pan · wheel zoom. In a sketch, left draws and middle/right pans. Double-click a flat face to sketch on it.' }),
+      el('h4', { text: 'Open-source components' }), list, pre);
+    await this.modal('About LinesCAD', c, [{ label: 'Close', value: true, primary: true, cancel: true }]);
+  }
+
+  // ============================================================ keyboard
+  bindKeys() {
+    window.addEventListener('keydown', (e) => {
+      if ($('#modal-root').children.length) return;
+      const tag = e.target.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const ctrl = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (ctrl && k === 's') { e.preventDefault(); this.save(e.shiftKey); return; }
+      if (ctrl && k === 'o') { e.preventDefault(); this.open(); return; }
+      if (ctrl && k === 'n') { e.preventDefault(); this.newDoc(); return; }
+      if (e.key === 'F12') { host.toggleDevTools(); return; }
+      if (e.key === 'F6') { this.mode === 'sketch' ? this.fitSketch() : this.vp.cam.fit(this.vp.meshData?.bounds); return; }
+      if (typing) {
+        if (e.key === 'Escape') e.target.blur();
+        return;
+      }
+      if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
+      if (ctrl && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if (ctrl) return;
+      if (this.mode === 'sketch') {
+        if (this.editor.onKey(e)) { e.preventDefault(); return; }
+        if (e.key === 'Escape') { if (!this.editor.cancel()) this.finishSketch(); return; }
+        if (e.key === 'Enter') { this.finishSketch(); return; }
+        const map = { l: 'poly', r: 'rect2', c: 'circle', p: 'polygon', t: 'text' };
+        if (map[k]) { this.editor.setTool(map[k]); return; }
+        if (k === 'h') { this.toggleHole(); return; }
+        return;
+      }
+      if (this.mode === 'dialog') {
+        if (e.key === 'Escape') this.endSession(false);
+        if (e.key === 'Enter') this.endSession(true);
+        return;
+      }
+      if (this.mode === 'plane') { if (e.key === 'Escape') this.endSession(false); return; }
+      if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
+      if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }
+      const map = { s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet') };
+      if (map[k]) { e.preventDefault(); map[k](); }
+    });
+  }
+}
+
+// renderer.js is loaded at the end of <body>, so the DOM is ready
+try {
+  window.app = new App();
+} catch (e) {
+  console.error(e);
+  const l = $('#loading');
+  if (l) {
+    l.innerHTML = '';
+    const webgl = /WebGL/i.test(String(e && e.message));
+    l.append(el('div', { class: 'fatal' },
+      el('b', { text: webgl ? 'LinesCAD could not start 3D graphics (WebGL).' : 'LinesCAD failed to start.' }),
+      el('div', { text: webgl ? 'Update your graphics driver, or check that hardware acceleration is not disabled for this PC.' : String(e && e.message || e) })));
+  }
+}

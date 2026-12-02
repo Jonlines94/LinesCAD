@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'">
+  <title>LinesCAD</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="ribbon"></header>
+  <div id="main">
+    <aside id="browser">
+      <div class="pane-title">Design history</div>
+      <ol id="tree"></ol>
+    </aside>
+    <section id="viewport">
+      <div id="viewbtns"></div>
+      <div id="hint"></div>
+      <div id="busy" hidden><span class="spinner"></span><span id="busy-text">Rebuilding…</span></div>
+      <div id="loading"><div class="spinner big"></div><div>Starting geometry kernel…</div></div>
+    </section>
+    <aside id="panel" hidden></aside>
+  </div>
+  <footer id="status">
+    <span id="st-size">No body</span>
+    <span id="st-vol"></span>
+    <span id="st-mass"></span>
+    <span class="grow"></span>
+    <span id="st-msg"></span>
+    <span id="st-time"></span>
+  </footer>
+  <div id="modal-root"></div>
+  <div id="toasts"></div>
+  <script src="renderer.js"></script>
+</body>
+</html>

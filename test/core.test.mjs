@@ -76,6 +76,20 @@ await test("shell works on box, on bodies with through-holes, and after a pocket
   assert.equal(r2.results.sh.ok, true, r2.results.sh.error);
 });
 
+await test("shell that the kernel silently skips is reported as a failure", () => {
+  const feats = [
+    { id: "b", type: "primitive", shape: "box", w: 60, d: 40, h: 20, position: [0, 0, 0] },
+    { id: "f", type: "fillet", radius: 3, edges: [{ p: [0, -20, 20] }, { p: [0, 20, 20] }] },
+    { id: "s", type: "shell", thickness: 2, faces: [{ p: [0, 0, 20], n: [0, 0, 1] }] }];
+  const r = B.rebuild({ features: feats }, { cache: false });
+  assert.equal(r.results.s.ok, false);
+  assert.match(r.results.s.error, /Shell failed/);
+  feats[2].faces = [{ p: [0, 0, 0], n: [0, 0, -1] }]; // opening the bottom works
+  const r2 = B.rebuild({ features: feats }, { cache: false });
+  assert.equal(r2.results.s.ok, true, r2.results.s.error);
+  assert.ok(vol(r2.body) < 20000);
+});
+
 await test("mesh has fully mapped faces/edges and sane bounds", () => {
   const m = B.meshBody(full.body);
   assert.ok(m.triangles.length > 0);

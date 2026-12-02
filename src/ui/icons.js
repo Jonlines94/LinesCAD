@@ -1,0 +1,45 @@
+// 24×24 stroke icons (currentColor). Kept as path data so the ribbon needs no image assets.
+const P = {
+  new: 'M6 3h8l4 4v14H6z M14 3v4h4',
+  open: 'M3 7h6l2 2h10v10H3z',
+  save: 'M5 3h12l3 3v15H4V3z M8 3v6h8V3 M8 21v-7h8v7',
+  undo: 'M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-3',
+  redo: 'M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h3',
+  sketch: 'M4 20h16 M5 16l10-10 3 3-10 10H5z M13 8l3 3',
+  extrude: 'M5 15l7 4 7-4 M5 15V9l7-4 7 4v6 M12 19v-6 M5 9l7 4 7-4 M12 2v4 M10 4l2-2 2 2',
+  revolve: 'M12 3v18 M7 7a7 3 0 1010 0 M7 7l-2 1 M7 7l1 2 M16 12h3v6h-3',
+  fillet: 'M4 20V10a6 6 0 016-6h10 M4 20h16',
+  chamfer: 'M4 20V11l7-7h9 M4 20h16',
+  shell: 'M4 8l8-4 8 4v9l-8 4-8-4z M7 9.5l5-2.5 5 2.5v6l-5 2.5-5-2.5z',
+  mirror: 'M12 3v18 M9 6L4 18h5z M15 6l5 12h-5z',
+  move: 'M12 3v18 M3 12h18 M12 3l-3 3 M12 3l3 3 M12 21l-3-3 M12 21l3-3 M3 12l3-3 M3 12l3 3 M21 12l-3-3 M21 12l-3 3',
+  box: 'M4 7l8-4 8 4v10l-8 4-8-4z M4 7l8 4 8-4 M12 11v10',
+  cylinder: 'M5 6a7 3 0 1014 0a7 3 0 10-14 0 M5 6v12a7 3 0 0014 0V6',
+  sphere: 'M12 3a9 9 0 110 18a9 9 0 110-18 M3 12a9 3.5 0 0018 0',
+  stl: 'M4 4h16v16H4z M4 20l16-16 M4 4l16 16',
+  export: 'M12 3v12 M7 10l5 5 5-5 M4 17v3h16v-3',
+  select: 'M5 3l13 8-6 1.5L9 19z',
+  poly: 'M4 18l5-12 6 8 5-9 M4 18h0',
+  rect2: 'M4 6h16v12H4z M4 6l0 0 M20 18l0 0',
+  rectc: 'M4 6h16v12H4z M11 12h2 M12 11v2',
+  circle: 'M12 4a8 8 0 110 16a8 8 0 110-16 M11 12h2',
+  polygon: 'M12 3l8 5v8l-8 5-8-5V8z',
+  slot: 'M8 7h8a5 5 0 010 10H8A5 5 0 018 7z',
+  text: 'M5 6V4h14v2 M12 4v16 M9 20h6',
+  hole: 'M12 4a8 8 0 110 16a8 8 0 110-16 M8 8l8 8 M16 8l-8 8',
+  finish: 'M5 12l5 5 9-10',
+  cancel: 'M6 6l12 12 M18 6L6 18',
+  top: 'M4 4h16v16H4z',
+  front: 'M4 8h16v12H4z M4 8l4-4h16l-4 4 M20 20l4-4V4',
+  right: 'M4 8h12v12H4z M16 8l4-4v12l-4 4',
+  iso: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
+  fit: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
+  info: 'M12 3a9 9 0 110 18a9 9 0 110-18 M12 11v6 M12 7v1',
+  ghost: 'M12 3a9 9 0 110 18a9 9 0 110-18 M12 3v18',
+  grid: 'M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16 M15 4v16',
+};
+
+export function icon(name, size = 22) {
+  const d = P[name] || P.info;
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}

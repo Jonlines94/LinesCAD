@@ -286,7 +286,12 @@ export function createBuilder(R, { oc } = {}) {
       const faces = refs.map((ref) => matchFace(body, ref, false)).filter(Boolean);
       if (!faces.length) throw new Error('Select the face(s) to open');
       if (faces.length < refs.length) warn.push(`${refs.length - faces.length} face(s) no longer found`);
-      body = body.shell(t, (ff) => ff.when(({ element }) => faces.some((x) => x.isSame(element))));
+      const v0 = R.measureVolume(body);
+      const shelled = body.shell(t, (ff) => ff.when(({ element }) => faces.some((x) => x.isSame(element))));
+      // OpenCascade sometimes "succeeds" by returning the input unchanged (e.g. opening a face
+      // bordered by fillets smaller than the wall). Treat that as the failure it is.
+      if (Math.abs(R.measureVolume(shelled) - v0) <= Math.max(1e-6, Math.abs(v0) * 1e-9)) throw new Error(HINTS.shell);
+      body = shelled;
     } else if (f.type === 'primitive') {
       const p = f.position || [0, 0, 0];
       let solid;
