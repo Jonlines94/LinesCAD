@@ -1165,6 +1165,15 @@ export function installExtras(App, { host, VERSION }) {
       let d = t - a.t0, snap = '';
       const v = this.vp.pick(e, { faces: false, edges: false, vertices: true });
       if (v?.kind === 'vertex') { const dv = V.dot(V.sub(v.point, a.o), a.n); if (Math.abs(dv) > 1e-6) { d = dv; snap = 'to corner'; } }
+      if (!snap && !a.curved) {
+        // on face: hovering a flat face parallel to the one being pushed takes its level (e.g. push right through)
+        const fh = this.vp.pick(e, { edges: false });
+        const fi = fh?.kind === 'face' && fh.index !== a.face ? this.vp.meshData?.faceInfo[fh.index] : null;
+        if (fi?.planar && fi.n && Math.abs(Math.abs(V.dot(fi.n, a.n)) - 1) < 1e-6) {
+          const dv = V.dot(V.sub(fh.point, a.o), a.n);
+          if (Math.abs(dv) > 1e-6) { d = dv; snap = 'to face'; }
+        }
+      }
       if (!snap) {
         const step = e.altKey ? 0.001 : [0.1, 0.5, 1, 5, 10].find((x) => x >= this.vp.cam.unitsPerPixel * 4) || 10;
         d = Math.round(d / step) * step;
@@ -1251,6 +1260,7 @@ export function installExtras(App, { host, VERSION }) {
     },
     endDraw() {
       if (this.mode !== 'draw') return;
+      this.vp.setLabels([]);
       this.mode = 'model'; this.draw = null;
       this.vp.dom.style.cursor = ''; this.hover = { face: -1, edge: -1 }; this.updateHighlight();
       this.vp.setCursorPoint(null);
@@ -1261,8 +1271,17 @@ export function installExtras(App, { host, VERSION }) {
       const face = p?.kind === 'face' ? p.index : -1;
       if (face !== this.hover.face) { this.hover = { face, edge: -1 }; this.updateHighlight(); }
       const g = face < 0 ? this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1]) : null;
-      this.vp.setCursorPoint(p?.point || g?.point || null);
+      const sn = this.drawSnap(e, p);
+      this.vp.setCursorPoint(sn?.point || p?.point || g?.point || null);
+      this.vp.setLabels(sn ? [{ p: sn.point, text: sn.snap, cls: 'meas live' }] : []);
       this.vp.dom.style.cursor = 'crosshair';
+    },
+    // inference for the first point: a snap of the 3D tools that lies on the face (or the ground) clicked
+    drawSnap(e, p) {
+      const h = this.vp.snapPoint(e, {}); if (!h || !/corner|midpoint|centre|center|edge|guide|marker/.test(h.snap || '')) return null;
+      const md = this.vp.meshData;
+      const n = p ? md.faceInfo[p.index].n : [0, 0, 1], o = p ? p.point : [0, 0, 0];
+      return Math.abs(V.dot(V.sub(h.point, o), n)) < 1e-4 ? h : null;
     },
     drawClick(e) {
       const tool = this.draw?.tool || 'rect2';
@@ -1272,9 +1291,12 @@ export function installExtras(App, { host, VERSION }) {
         if (any) { this.toast('That face is curved — draw on a flat face (or use Push/Pull on round shafts and holes)'); return; }
         if (!this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1])) return;
       }
-      // where the click landed, in world space (entering the sketch opens a panel and resizes the view)
-      const at = p ? p.point : this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1]).point;
-      this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.hover = { face: -1, edge: -1 };
+      // where the click landed, in world space (entering the sketch opens a panel and resizes the view);
+      // a corner / midpoint / circle centre / edge of the part on that face wins, like SketchUp's inference
+      let at = p ? p.point : this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1]).point;
+      const sn = this.drawSnap(e, p);
+      if (sn) at = sn.point;
+      this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.vp.setLabels([]); this.hover = { face: -1, edge: -1 };
       // SketchUp-style: everything drawn on the same surface belongs together, so a shape drawn
       // where a visible sketch already lies is added to it (it splits that sketch's areas)
       const n = p ? this.vp.meshData.faceInfo[p.index].n : [0, 0, 1];
@@ -1291,7 +1313,9 @@ export function installExtras(App, { host, VERSION }) {
     },
 
     coplanarSketch(n, at) {
-      const used = this.consumedSketches();
+      // only a drawing nothing has been made from yet: once an area is pulled into a solid, new
+      // lines belong on that solid's face (SketchUp), and must not reshuffle the old drawing's areas
+      const used = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
       const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
       const tol = 1e-4 * Math.max(1, V.len(at));
       for (const f of this.doc.features.slice(0, until).reverse()) {

@@ -1,8 +1,8 @@
 {
-  "version": "0.9.1",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.9.1-portable.exe",
-  "sha256": "03a7dad8c3b87509325eaa9860b38e91749a8cc4b96079bd1665f4b594a70c2a",
-  "size": 115341949,
+  "version": "0.9.2",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.9.2-portable.exe",
+  "sha256": "9dc2757e50075647e4c7f791b60836db837d4f25b587adf51c1a5efdbec87bb1",
+  "size": 115341170,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Drawn shapes now fill in like faces. Shapes drawn on the same surface stay together, so an inner circle splits the outer one instead of disappearing."
+  "notes": "Drawing on a face of a solid (including the bottom) now works like SketchUp; drawing snaps to the part's centres, corners, midpoints and edges; Push/Pull snaps to the level of other faces."
 }

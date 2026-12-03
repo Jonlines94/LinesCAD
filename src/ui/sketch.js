@@ -321,6 +321,23 @@ export class SketchEditor {
       else if (s.kind !== 'offset') consider([N(s.cx), N(s.cy)]);
     }
     this.pts.forEach(consider);
+    // the part's own geometry in this plane (SketchUp inference): corners, line midpoints, circle centres
+    const md = this.app.vp.meshData, frB = this.vp.frame;
+    const bodyLines = [];
+    if (md && frB) {
+      const rel = (p) => [p[0] - frB.o[0], p[1] - frB.o[1], p[2] - frB.o[2]];
+      const dn = (p) => { const r = rel(p); return r[0] * frB.n[0] + r[1] * frB.n[1] + r[2] * frB.n[2]; };
+      const uvOf = (p) => { const r = rel(p); return [r[0] * frB.x[0] + r[1] * frB.x[1] + r[2] * frB.x[2], r[0] * frB.y[0] + r[1] * frB.y[1] + r[2] * frB.y[2]]; };
+      const on = (p) => p && Math.abs(dn(p)) < 1e-4;
+      md.edgeInfo.forEach((e, i) => {
+        if (!on(e.m) || !on(e.a) || !on(e.b)) return;
+        consider(uvOf(e.a)); consider(uvOf(e.b));
+        if (e.type === 'LINE') consider(uvOf(e.m));
+        if (e.c && on(e.c)) consider(uvOf(e.c));
+        const sg = this.app.vp._edgeSegs?.get(i);
+        if (sg) for (let k = 0; k + 5 < sg.length; k += 6) bodyLines.push([uvOf([sg[k], sg[k + 1], sg[k + 2]]), uvOf([sg[k + 3], sg[k + 4], sg[k + 5]])]);
+      });
+    }
     // guides from the tape measure: guide points, guide crossings and guides piercing the plane snap here;
     // then the nearest point on a guide line lying in the plane
     const G = this.app.doc.annotations?.guides || [], fr = this.vp.frame;
@@ -343,6 +360,17 @@ export class SketchEditor {
       }
     }
     if (best) return best;
+    // on an edge of the part (nearest point on it)
+    {
+      let q0 = null, qd = tol;
+      for (const [a, b] of bodyLines) {
+        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; if (L2 < 1e-18) continue;
+        const t = Math.max(0, Math.min(1, ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / L2));
+        const q = [a[0] + dx * t, a[1] + dy * t], d = Math.hypot(q[0] - uv[0], q[1] - uv[1]);
+        if (d < qd) { qd = d; q0 = q; }
+      }
+      if (q0) return q0;
+    }
     for (const L of gl) {
       const t = (uv[0] - L.p[0]) * L.d[0] + (uv[1] - L.p[1]) * L.d[1];
       let q = [L.p[0] + L.d[0] * t, L.p[1] + L.d[1] * t];
