@@ -9,6 +9,7 @@ import { CONSTRAINT_INFO } from '../core/solver.js';
 import { EXAMPLES } from './examples.js';
 import { V } from '../core/build.js';
 import { evaluate, isPlainNumber, resolveParams, NAME_RE, isReservedName } from '../core/expr.js';
+const TOOL_HINT = { poly: 'Click points along the face · click the first point to close', rect2: 'Click the opposite corner (or type sizes in the panel)', circle: 'Click a point on the circle' };
 
 const $ = (s) => document.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -306,7 +307,7 @@ export function installExtras(App, { host, VERSION }) {
         ...(this.mode === 'sketch' ? [['spline', 'Spline'], ['offset', 'Offset'], ['trim', 'Trim'], ['extend', 'Extend'], ['project', 'Project body edges']].map(([t, l]) => C(`Sketch: ${l}`, () => this.editor.setTool(t), '', true, 'Sketch'))
           .concat([['tangent', 'Tangent'], ['concentric', 'Concentric']].map(([t, l]) => C(`Constraint: ${l}`, () => this.editor.setConstraintTool(t), '', true, 'Sketch'))) : []),
         C('Lay flat on bed', () => this.startFeature('place'), '', m, 'Print'), C('Open in slicer', () => this.sendToSlicer(), '', m, 'Print'), C('Versions…', () => this.versionsDialog(), '', m, 'Manage'),
-        C('Measure / tape', () => this.startMeasure(), 'M', m, 'Inspect'), C('Push/Pull', () => this.startPushPull(), 'P', m, 'Create'),
+        C('Measure / tape', () => this.startMeasure(), 'M', m, 'Inspect'), C('Push/Pull', () => this.startPushPull(), 'P', m, 'Create'), C('Draw a rectangle on a face', () => this.startDraw('rect2'), 'R', m, 'Draw'), C('Draw a circle on a face', () => this.startDraw('circle'), 'C', m, 'Draw'), C('Draw lines on a face', () => this.startDraw('poly'), 'L', m, 'Draw'), C('Join components', () => this.joinComponents(), '', m, 'Assemble'), C('Explode component', () => this.explodeComponent(), '', m, 'Assemble'),
         C('Delete all guides', () => this.editAnnotations((B) => { B.guides = []; B.dims.forEach((d) => delete d.gp); }), '', m && !!this.doc.annotations?.guides?.length, 'Inspect'),
         C(this.settings.showGuides === false ? 'Show guides and measurements' : 'Hide guides and measurements', () => { this.settings.showGuides = this.settings.showGuides === false; this.saveSettings(); this.renderAnnotations(); }, '', true, 'Inspect'), C('Section view', () => this.toggleSection(), '', m || this.mode === 'measure', 'Inspect'), C('Overhang analysis', () => this.toggleOverhang(), '', true, 'Inspect'),
         C('Parameters…', () => this.paramsDialog(), 'Shift+P', m, 'Manage'), C('Appearance / colour…', () => this.appearanceDialog(), '', m, 'Manage'),
@@ -372,7 +373,7 @@ export function installExtras(App, { host, VERSION }) {
     shortcuts() {
       const rows = [
         ['General', [['Ctrl+K', 'Command search'], ['Ctrl+N / O / S', 'New / open / save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['F6', 'Fit all'], ['?', 'This sheet'], ['F12', 'Developer tools']]],
-        ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['P', 'Push/Pull a face or sketch (drag, or type a distance)'], ['F', 'Fillet'], ['M', 'Measure / tape — guides and kept measurements'], ['H', 'Hole'], ['J', 'Joint'], ['Shift+P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
+        ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['P', 'Push/Pull a face or an area of a sketch (drag, or type a distance) · N inside it = new component'], ['L / R / C', 'Line / Rectangle / Circle straight onto any flat face (or the ground) — then P to Push/Pull'], ['F', 'Fillet'], ['M', 'Measure / tape — guides and kept measurements'], ['H', 'Hole'], ['J', 'Joint'], ['Shift+P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
         ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['O', 'Path (open, for sweeps)'], ['N', 'Spline'], ['Shift+O', 'Offset'], ['X', 'Trim'], ['J', 'Project body edges'], ['A', 'Line / tangent arc while drawing'], ['D', 'Dimension constraint'], ['Drag a vertex', 'Reshape (respects constraints)'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
         ['Measure (M)', [['T / D', 'Switch Tape / Object · Dimension'], ['Drag a guide or measurement', 'Move it (snaps); type a number after for an exact move'], ['Click', 'Add a point (snaps to corners, midpoints, centres, faces, grid)'], ['Type + Enter', 'Measure out an exact length'], ['Shift', 'Lock to the nearest axis'], ['X / Y / Z', 'Lock to an axis'], ['Alt', 'Free point (no grid snap)'], ['Backspace', 'Undo point'], ['Esc', 'Clear / finish']]],
         ['Mouse', [['Left drag', 'Rotate (pan in sketches)'], ['Right / middle drag', 'Pan'], ['Shift + right drag', 'Rotate'], ['Wheel', 'Zoom at cursor']]],
@@ -1086,14 +1087,15 @@ export function installExtras(App, { host, VERSION }) {
       if (!this.vp.meshData && !hasSketch) { this.toast('Push/Pull works on a body’s flat faces or on a sketch — draw a sketch (S) or add a Box first'); return; }
       this.clearSel();
       this.mode = 'pushpull';
-      this.pp = { active: null, d: 0, typed: '', last: this.pp?.last || null, lastD: this.pp?.lastD || 0, hoverFace: -1, hoverSketch: null, pending: false };
+      // a fresh Push/Pull: typing a number must not change something made long ago (double-click still repeats the last distance)
+      this.pp = { active: null, d: 0, typed: '', last: null, lastD: this.pp?.lastD || 0, hoverFace: -1, hoverSketch: null, pending: false };
       this.renderRibbon();
       this.ppHint();
     },
     ppHint() {
       const P = this.pp; if (!P) return;
       if (P.active) this.setHint(`${P.typed ? `${/^Ø/.test(P.typed) ? 'Diameter' : 'Distance'}: ${P.typed} — Enter` : `Move to set the distance — click (or release) to finish · type a number + Enter for exact${P.active.curved ? ' · D then a number = diameter' : ''}`} · corners snap · Alt = no snapping · Esc cancel`);
-      else this.setHint(`Push/Pull: drag a flat face, an area of a sketch (lines split areas), a round shaft or hole — or click, move, click · type + Enter for an exact distance${P.last ? ' (now: changes the last one)' : ''} · double-click a face repeats ${P.lastD ? fmt(P.lastD, 2) + ' mm' : 'the last distance'} · Esc / P to finish`);
+      else this.setHint(`Push/Pull${P.newComp ? ' (NEW COMPONENT — N to switch off)' : ' · N = make a new component'}: drag a flat face, an area of a sketch (lines split areas), a round shaft or hole — or click, move, click · type + Enter for an exact distance${P.last ? ' (now: changes the last one)' : ''} · double-click a face repeats ${P.lastD ? fmt(P.lastD, 2) + ' mm' : 'the last distance'} · Esc / P to finish`);
     },
     endPushPull() {
       if (this.mode !== 'pushpull') return;
@@ -1177,7 +1179,7 @@ export function installExtras(App, { host, VERSION }) {
       const d = P.d;
       const dia = a.curved && a.r ? ` · Ø ${fmt(2 * a.r, 2)} → Ø ${fmt(2 * (a.r + a.s * d), 2)}` : '';
       this.vp.setManipulator({ o: a.curved || a.cell || !fi ? a.o : fi.c, n: a.n, value: d, hot: true,
-        label: P.typed ? `${P.typed}${/^Ø/.test(P.typed) ? '' : ' mm'} ↵` : `${fmt(d, 2)} mm${dia}${P.snap ? ' · ' + P.snap : ''} · ${d >= 0 ? 'Pull (add)' : 'Push (remove)'}` });
+        label: P.typed ? `${P.typed}${/^Ø/.test(P.typed) ? '' : ' mm'} ↵` : `${fmt(d, 2)} mm${dia}${P.snap ? ' · ' + P.snap : ''} · ${d >= 0 ? (P.newComp ? 'New component' : 'Pull (add)') : 'Push (remove)'}` });
     },
     ppDown(e) {
       const P = this.pp; if (!P) return false;
@@ -1223,6 +1225,7 @@ export function installExtras(App, { host, VERSION }) {
       const f = a.cell
         ? { id: newId('f'), type: 'extrude', name: this.nextName('extrude'), sketch: a.cell.id, regions: [a.cell.uv.map((v) => Math.round(v * 1e4) / 1e4)], extent: 'distance', distance: d, direction: 'normal', op: 'auto' }
         : { id: newId('f'), type: 'pushpull', name: this.nextName('pushpull'), face: a.ref, distance: d, op: 'auto' };
+      if (P.newComp && d > 0) f.op = 'new';
       this.insertFeature(f);
       P.last = { id: f.id, curved: !!a.curved, r: a.r, s: a.s }; P.lastD = d; P.pending = true;
       this.commit();
@@ -1236,6 +1239,52 @@ export function installExtras(App, { host, VERSION }) {
       if (r && !r.ok) this.toast(`Push/Pull failed: ${r.error}`, 'error');
       else if (r?.warning) this.toast(r.warning, 'warn');
     },
+    // ---- SketchUp-style drawing straight onto a face (or the ground) from the model view
+    startDraw(tool) {
+      if (this.mode === 'pushpull') this.endPushPull();
+      if (this.mode !== 'model' && this.mode !== 'draw') return;
+      this.clearSel();
+      this.mode = 'draw'; this.draw = { tool };
+      this.renderRibbon();
+      const what = { poly: 'Line: click the first point', rect2: 'Rectangle: click the first corner', circle: 'Circle: click the centre' }[tool];
+      this.setHint(`${what} on any flat face of a part — or on the ground. It is drawn on that face; then P to Push/Pull it · Esc cancels`);
+    },
+    endDraw() {
+      if (this.mode !== 'draw') return;
+      this.mode = 'model'; this.draw = null;
+      this.vp.dom.style.cursor = ''; this.hover = { face: -1, edge: -1 }; this.updateHighlight();
+      this.vp.setCursorPoint(null);
+      this.setHint(''); this.renderRibbon();
+    },
+    drawHover(e) {
+      const p = this.vp.pick(e, { edges: false, planarOnly: true });
+      const face = p?.kind === 'face' ? p.index : -1;
+      if (face !== this.hover.face) { this.hover = { face, edge: -1 }; this.updateHighlight(); }
+      const g = face < 0 ? this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1]) : null;
+      this.vp.setCursorPoint(p?.point || g?.point || null);
+      this.vp.dom.style.cursor = 'crosshair';
+    },
+    drawClick(e) {
+      const tool = this.draw?.tool || 'rect2';
+      const p = this.vp.pick(e, { edges: false, planarOnly: true });
+      if (!p) {
+        const any = this.vp.pick(e, { edges: false });
+        if (any) { this.toast('That face is curved — draw on a flat face (or use Push/Pull on round shafts and holes)'); return; }
+        if (!this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1])) return;
+      }
+      // where the click landed, in world space (entering the sketch opens a panel and resizes the view)
+      const at = p ? p.point : this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1]).point;
+      this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.hover = { face: -1, edge: -1 };
+      if (p) this.createSketchOnFace(p.index, { keepView: true });
+      else this.createSketchOnPlane('XY', 0, { keepView: true });
+      if (!this.session) return;
+      this.session.quick = true;
+      this.editor.setTool(tool);
+      const fr = this.frame, rel = V.sub(at, fr.o);
+      this.editor.onClick(e, [V.dot(rel, fr.x), V.dot(rel, fr.y)]); // the click that picked the face is also the first point
+      this.setHint(`${TOOL_HINT[tool]} · Enter or P when done → Push/Pull it · Esc to finish`);
+    },
+
     // ---- sketch areas (cells): the separate regions the sketch's lines enclose
     sketchUV(sd, p) { const fr = sd.frame, r = V.sub(p, fr.o); return [V.dot(r, fr.x), V.dot(r, fr.y)]; },
     cellIndexAt(sd, uv) {
@@ -1313,6 +1362,7 @@ export function installExtras(App, { host, VERSION }) {
       const P = this.pp; if (!P) return false;
       const k = e.key;
       if (/^[0-9.,]$/.test(k) || (k === '-' && !P.typed)) { P.typed += k === ',' ? '.' : k; P.active ? this.ppDraw() : null; this.ppHint(); return true; }
+      if ((k === 'n' || k === 'N') && !P.typed) { P.newComp = !P.newComp; this.toast(P.newComp ? 'New component: what you pull now becomes a separate part (N to switch back)' : 'Adds to the part it touches again'); this.ppHint(); if (P.active) this.ppDraw(); return true; }
       if (/^[dDØø]$/.test(k) && !P.typed) { P.typed = 'Ø'; P.active ? this.ppDraw() : null; this.ppHint(); return true; }
       if (k === 'Backspace') { if (P.typed) { P.typed = P.typed.slice(0, -1); if (P.active) this.ppDraw(); this.ppHint(); } return true; }
       if (k === 'Enter') {

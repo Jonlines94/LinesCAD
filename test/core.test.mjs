@@ -656,5 +656,45 @@ await test("sketch regions: lines split areas; extrude or push/pull one area (fr
   assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6, "dangling line: " + vol(r.body));
 });
 
+await test("components: a new component on top stays separate; join, explode, per-component join/cut", async () => {
+  const box = { id: "b", type: "primitive", shape: "box", w: 40, d: 30, h: 10, position: [0, 0, 0], op: "join" };
+  const top = { type: "face", ref: { p: [0, 0, 10], n: [0, 0, 1] } };
+  const rect = (id, cx, cy, w, h) => ({ id, kind: "rect", cx, cy, w, h });
+  const sk = { id: "s", type: "sketch", plane: top, shapes: [rect("a", 0, 0, 10, 10)] };
+  const pull = { id: "e", type: "extrude", sketch: "s", regions: [[0, 0]], distance: 8, op: "new" };
+  const n = (body) => R.makeCompound ? (body.solids ? body.solids.length : 1) : 1;
+  let r = B.rebuild({ features: [box, sk, pull] }, { cache: false });
+  assert.ok(r.results.e.ok, r.results.e.error);
+  assert.equal(n(r.body), 2, "two components");
+  assert.ok(Math.abs(vol(r.body) - (12000 + 800)) < 1e-6);
+  // pulling a face of the top component joins only that component
+  r = B.rebuild({ features: [box, sk, pull, { id: "pp", type: "pushpull", face: { p: [0, 0, 18], n: [0, 0, 1] }, distance: 2, op: "auto" }] }, { cache: false });
+  assert.ok(r.results.pp.ok, r.results.pp.error);
+  assert.equal(n(r.body), 2, "still two components after pulling the top one");
+  assert.ok(Math.abs(vol(r.body) - (12000 + 1000)) < 1e-6);
+  // join them, then explode back
+  const join = { id: "j", type: "combine", bodies: [0, 1] };
+  r = B.rebuild({ features: [box, sk, pull, join] }, { cache: false });
+  assert.ok(r.results.j.ok, r.results.j.error);
+  assert.equal(n(r.body), 1, "joined into one");
+  assert.ok(Math.abs(vol(r.body) - 12800) < 1e-6);
+  // a hole drilled through both after the join, then explode: both parts keep the hole
+  const hole = { id: "h", type: "primitive", shape: "cylinder", dia: 4, h: 40, position: [0, 0, -5], op: "cut" };
+  const doc = { features: [box, sk, pull, join, hole, { id: "x", type: "explode", body: 0 }] };
+  r = B.rebuild(doc, {});
+  assert.ok(r.results.x.ok, r.results.x.error);
+  const parts = r.body.solids;
+  assert.equal(parts.length, 2, "exploded into two");
+  const vs = parts.map((p) => R.measureVolume(p)).sort((a, b) => a - b);
+  assert.ok(Math.abs(vs[0] - (800 - Math.PI * 4 * 8)) < 1e-3 && Math.abs(vs[1] - (12000 - Math.PI * 4 * 10)) < 1e-3, JSON.stringify(vs));
+  // explode with the join taken from the cache (edit only the explode)
+  doc.features[5] = { ...doc.features[5], name: "renamed" };
+  r = B.rebuild(doc, {});
+  assert.ok(r.results.x.ok && r.body.solids.length === 2, "explode works from cache: " + r.results.x.error);
+  // exploding something that was never joined is refused
+  r = B.rebuild({ features: [box, { id: "x", type: "explode", body: 0 }] }, { cache: false });
+  assert.match(r.results.x.error, /not made by joining/);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

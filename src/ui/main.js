@@ -66,9 +66,9 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull' };
-const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull' };
-const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect'], ['new', 'New body']];
+const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull', combine: 'Join', explode: 'Explode' };
+const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull', combine: 'combine', explode: 'explode' };
+const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect'], ['new', 'New component']];
 const PICKER_TYPES = { pushpull: 'face', fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
 const pickCount = (f, key) => (key === 'joint' ? (f.moving ? 1 : 0) + (f.fixed ? 1 : 0) : key === 'face' || key === 'cylface' ? (f.face ? 1 : 0) : (f[key] || []).length);
 let CUR_BODIES = 1; // body count shown in the Move dialog
@@ -143,7 +143,7 @@ function featureFields(f) {
     case 'pushpull': return [
       { k: 'face', label: 'Face', type: 'picker', help: 'The flat face to push or pull.' },
       { k: 'distance', label: 'Distance', type: 'num', unit: 'mm', help: 'Positive pulls the face out (adds material), negative pushes it in (removes material). Or drag the arrow.' },
-      { k: 'op', label: 'Operation', type: 'seg', options: [['auto', 'Auto'], ['join', 'Join'], ['cut', 'Cut'], ['new', 'New body']] },
+      { k: 'op', label: 'Operation', type: 'seg', options: [['auto', 'Auto'], ['join', 'Join'], ['cut', 'Cut'], ['new', 'New component']] },
     ];
     case 'place': return [
       { k: 'face', label: 'Face to put on the bed', type: 'picker', help: 'Pick the flat face that should touch the print bed. Leave empty to just drop the part onto the bed.' },
@@ -190,6 +190,12 @@ function featureFields(f) {
     }
     case 'import': return [
       { k: 'op', label: 'Operation', type: 'seg', options: OPS, help: 'The imported solid is combined with the body. Use Move to place it.' },
+    ];
+    case 'combine': return [
+      { k: 'bodies', label: 'Components', type: 'text', help: 'Component numbers to join, e.g. 1, 2 (empty = all). Explode separates them again.' },
+    ];
+    case 'explode': return [
+      { k: 'body', label: 'Component', type: 'num', unit: '#', int: true, min: 0, help: 'Index of the component to break apart (0 = the first one in the list).' },
     ];
   }
   return [];
@@ -488,6 +494,7 @@ class App {
       lastMove = e;
       if (this.mode === 'sketch') { if (!this.editor.onDragMove(e)) this.editor.onMove(e); return; }
       if (this.mode === 'pushpull') { this.ppMove(e); return; }
+      if (this.mode === 'draw') { this.drawHover(e); return; }
       if (this.mode === 'dialog' && !this._manipDrag) d.style.cursor = this.vp.manipHit(e) ? 'grab' : '';
       if (hoverRaf) return;
       hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; this.onHover(lastMove); });
@@ -506,6 +513,7 @@ class App {
       d.focus();
       if (this.mode === 'sketch') this.editor.onClick(e);
       else if (this.mode === 'pushpull') return;
+      else if (this.mode === 'draw') this.drawClick(e);
       else if (this.mode === 'measure') this.onMeasurePick(e);
       else this.onPick(e);
     });
@@ -893,7 +901,7 @@ class App {
       const e = this.editor;
       const tool = (t, key, cmp) => btn(t, TOOLS[t].label, () => e.setTool(t), { on: e.tool === t, title: `${TOOLS[t].label}${key ? ` (${key})` : ''} — ${TOOLS[t].hint}`, cmp });
       r.append(
-        group('Draw', tool('select', 'Esc'), tool('poly', 'L'), btn('arc', 'Arc', () => e.toggleArc(), { on: e.arcMode, title: 'Tangent arc segments in Polyline / Path (A)' }), tool('path', 'O'), tool('spline', 'N'), tool('rect2', 'R'), tool('rectc', '', true), tool('circle', 'C'), tool('polygon', 'P', true), tool('slot', '', true), tool('text', 'T', true)),
+        group('Draw', tool('select', 'Esc'), tool('poly', 'L'), btn('arc', 'Arc', () => e.toggleArc(), { on: e.arcMode, title: 'Tangent arc segments in Polyline / Path (A)' }), tool('path', 'O'), tool('spline', 'N'), tool('rect2', 'R'), tool('rectc', '', true), tool('circle', 'C'), tool('polygon', 'G', true), tool('slot', '', true), tool('text', 'T', true)),
         group('Modify', tool('corner', '', true), tool('offset', 'Shift+O', true), tool('trim', 'X', true), tool('extend', '', true), tool('project', 'J', true)),
         group('Constrain', ...Object.entries(CONSTRAINT_TOOLS).map(([k, c]) => btn(k, c.label, () => e.setConstraintTool(k), { on: e.tool === 'constrain' && e.ctype === k, title: `${c.label} — ${c.hint}`, cmp: true }))),
         group('Mode', btn('hole', 'Hole (cut)', () => this.toggleHole(), { on: e.hole, title: 'New shapes cut holes (H). With a shape selected, toggles that shape.' }),
@@ -913,6 +921,9 @@ class App {
     const nb = busy && !meas;
     r.append(
       qa,
+      group('Draw', btn('poly', 'Line', () => this.startDraw('poly'), { disabled: busy && this.mode !== 'draw', on: this.mode === 'draw' && this.draw?.tool === 'poly', title: 'Line (L): click on any flat face of a part — or on the ground — and draw on it' }),
+        btn('rect2', 'Rectangle', () => this.startDraw('rect2'), { disabled: busy && this.mode !== 'draw', on: this.mode === 'draw' && this.draw?.tool === 'rect2', title: 'Rectangle (R): click on any flat face — or the ground — then the opposite corner' }),
+        btn('circle', 'Circle', () => this.startDraw('circle'), { disabled: busy && this.mode !== 'draw', on: this.mode === 'draw' && this.draw?.tool === 'circle', title: 'Circle (C): click the centre on any flat face — or the ground' })),
       group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }),
         btn('pushpull', 'Push/Pull', () => (this.mode === 'pushpull' ? this.endPushPull() : this.startPushPull()), { disabled: busy && this.mode !== 'pushpull', on: this.mode === 'pushpull', title: 'Push/Pull (P): drag a flat face of the body — or a sketch — to add or remove material. Type a distance for an exact value.' }),
         btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches', cmp: true }),
@@ -925,6 +936,8 @@ class App {
         btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body', cmp: true }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy, cmp: true }), btn('move', 'Move', () => this.startFeature('move'), { disabled: busy, title: 'Move, rotate or scale the body' }),
         btn('split', 'Split', () => this.startFeature('split'), { disabled: busy, title: 'Split: cut the body with a plane — for parts bigger than the bed', cmp: true })),
       group('Assemble', btn('joint', 'Joint', () => this.startFeature('joint'), { disabled: busy, title: 'Joint: attach one body to another (rigid, revolute or slider) and drive or animate it' }),
+        btn('combine', 'Join', () => this.joinComponents(), { disabled: busy || (this.vp.meshData?.bodies?.length || 0) < 2, title: 'Join components into one (select them in the Components list, or all)' }),
+        btn('explode', 'Explode', () => this.explodeComponent(), { disabled: busy || !this.vp.meshData, title: 'Explode a joined component back into its parts' }),
         btn('interference', 'Interference', () => this.checkInterference(), { disabled: busy, cmp: true, title: 'Check whether separate bodies overlap' })),
       group('Inspect', btn('measure', 'Measure', () => (meas ? this.endMeasure() : this.startMeasure()), { disabled: nb, on: meas, title: 'Measure distances, lengths, areas (M)' }),
         btn('section', 'Section', () => this.toggleSection(), { disabled: nb, on: !!this.sectionState, title: 'Section view' })),
@@ -996,15 +1009,18 @@ class App {
     box.hidden = !list.length;
     if (!list.length) return;
     const names = this.doc.bodyNames || [];
-    box.append(el('div', { class: 'pane-title' }, el('span', { text: 'Bodies' }), el('small', { text: list.length > 1 ? `${list.length} separate parts` : '1 part' })));
+    this.bodySel = (this.bodySel || []).filter((i) => i < list.length);
+    box.append(el('div', { class: 'pane-title' }, el('span', { text: 'Components' }), el('small', { text: list.length > 1 ? `${list.length} separate` : '1' })));
     const ul = el('ul', { class: 'blist' });
     list.forEach((b, i) => {
-      const nm = names[i] || `Body ${i + 1}`;
-      const li = el('li', { title: 'Click to select · double-click to rename · right-click for export' }, el('span', { class: 'ic', html: icon('box', 15) }), el('span', { class: 'nm', text: nm }), el('small', { text: `${fmt(b.volume / 1000, 2)} cm³` }));
-      li.addEventListener('click', () => {
+      const nm = names[i] || `Component ${i + 1}`;
+      const li = el('li', { class: this.bodySel.includes(i) ? 'on' : '', title: 'Click to select (Ctrl+click for several) · double-click to rename · right-click for more' }, el('span', { class: 'ic', html: icon('box', 15) }), el('span', { class: 'nm', text: nm }), el('small', { text: `${fmt(b.volume / 1000, 2)} cm³` }));
+      li.addEventListener('click', (e) => {
         if (this.mode !== 'model') return;
-        this.sel = { faces: [...md.faceBody].map((x, k) => (x === i ? k : -1)).filter((k) => k >= 0), edges: [] };
-        this.updateHighlight(); this.setHint(`${nm} selected`);
+        const add = e.ctrlKey || e.metaKey || e.shiftKey;
+        if (add) this.bodySel = this.bodySel.includes(i) ? this.bodySel.filter((x) => x !== i) : [...this.bodySel, i];
+        else this.bodySel = this.bodySel.length === 1 && this.bodySel[0] === i ? [] : [i];
+        this.selectBodies();
       });
       li.addEventListener('dblclick', () => this.renameBody(i, li));
       li.addEventListener('contextmenu', (e) => {
@@ -1014,11 +1030,45 @@ class App {
           ['Export this body as 3MF', () => this.exportAs('3mf', { body: i })],
           ['Export this body as STEP', () => this.exportAs('step', { body: i })],
           ['Rename', () => this.renameBody(i, li)],
+          ['Explode', () => this.explodeComponent(i)],
+          ...(this.bodySel.length > 1 && this.bodySel.includes(i) ? [['Join selected components', () => this.joinComponents()]] : []),
         ]);
       });
       ul.append(li);
     });
     box.append(ul);
+    if (list.length > 1 || this.bodySel.length) {
+      const n = this.bodySel.length;
+      const jb = el('button', { class: 'mini', text: n >= 2 ? `Join ${n}` : 'Join all', disabled: list.length < 2 || n === 1, title: 'Join components into one' });
+      jb.addEventListener('click', () => this.joinComponents());
+      const xb = el('button', { class: 'mini', text: 'Explode', disabled: n !== 1, title: 'Break a joined component back into its parts' });
+      xb.addEventListener('click', () => this.explodeComponent());
+      box.append(el('div', { class: 'bactions' }, jb, xb));
+    }
+  }
+  selectBodies() {
+    const md = this.vp.meshData; if (!md) return;
+    const S = new Set(this.bodySel || []);
+    this.sel = { faces: [...md.faceBody].map((x, k) => (S.has(x) ? k : -1)).filter((k) => k >= 0), edges: [] };
+    this.updateHighlight(); this.renderBodies();
+    const names = this.doc.bodyNames || [];
+    this.setHint(S.size ? `${[...S].map((i) => names[i] || `Component ${i + 1}`).join(', ')} selected${S.size > 1 ? ' — Join to make them one' : ' — Ctrl+click another to join them, or Explode'}` : '');
+  }
+  joinComponents() {
+    if (this.mode !== 'model') return;
+    const n = this.vp.meshData?.bodies?.length || 0;
+    if (n < 2) { this.toast('There is only one component — make another with “New component” (Push/Pull: N, or an Extrude/Box set to New component)'); return; }
+    const pick = (this.bodySel || []).length >= 2 ? [...this.bodySel].sort((a, b) => a - b) : [];
+    const f = { id: newId('f'), type: 'combine', name: this.nextName('combine'), bodies: pick.length ? pick.map((i) => i + 1).join(', ') : '' };
+    this.insertFeature(f); this.bodySel = []; this.commit();
+    this.toast(pick.length ? `Joined ${pick.length} components` : 'Joined all components');
+  }
+  explodeComponent(i) {
+    if (this.mode !== 'model') return;
+    if (i == null) i = (this.bodySel || []).length === 1 ? this.bodySel[0] : ((this.vp.meshData?.bodies?.length || 0) === 1 ? 0 : null);
+    if (i == null) { this.toast('Select the component to explode in the Components list'); return; }
+    const f = { id: newId('f'), type: 'explode', name: this.nextName('explode'), body: i };
+    this.insertFeature(f); this.bodySel = []; this.commit();
   }
   renameBody(i, li) {
     if (this.mode !== 'model') return;
@@ -1308,21 +1358,21 @@ class App {
     this.setHint('Choose a plane in the panel, or click a flat face');
   }
 
-  createSketchOnPlane(name, offset) {
+  createSketchOnPlane(name, offset, opts) {
     const orig = this.session?.orig ?? this.hist[this.hIdx];
     this.session = null; this.mode = 'model';
     const f = { id: newId('k'), type: 'sketch', name: this.nextName('sketch'), plane: { type: 'std', name, offset }, shapes: [] };
     this.insertFeature(f);
-    this.enterSketch(f.id, true, orig);
+    this.enterSketch(f.id, true, orig, opts);
   }
 
-  createSketchOnFace(faceIdx) {
+  createSketchOnFace(faceIdx, opts) {
     const orig = this.session?.orig ?? this.hist[this.hIdx];
     this.session = null; this.mode = 'model';
     const fi = this.vp.meshData.faceInfo[faceIdx];
     const f = { id: newId('k'), type: 'sketch', name: this.nextName('sketch'), plane: { type: 'face', ref: { p: fi.c, n: fi.n } }, shapes: [] };
     this.insertFeature(f);
-    this.enterSketch(f.id, true, orig);
+    this.enterSketch(f.id, true, orig, opts);
   }
 
   sketchFrame(f) {
@@ -1334,7 +1384,7 @@ class App {
     return { o: V.mul(sp.n, N(pl.offset, 0)), x: sp.x, n: sp.n, y: V.cross(sp.n, sp.x) };
   }
 
-  enterSketch(id, isNew, orig) {
+  enterSketch(id, isNew, orig, opts = {}) {
     this.beginSession('sketch', id, isNew, orig);
     const f = this.feat(id);
     this.clearSel();
@@ -1346,7 +1396,7 @@ class App {
     this.vp.showGrid(false);
     this.vp.setGhost(true);
     this.vp.cam.leftButtonNav = false;
-    this.lookAtSketch();
+    if (!opts.keepView) this.lookAtSketch();
     this.editor.setTool(f.shapes.length ? 'select' : 'rect2');
     this.editor.arcMode = false;
     this.editor.solve(); // parameters may have changed since the sketch was last edited
@@ -1514,10 +1564,18 @@ class App {
     }
   }
 
-  finishSketch() {
+  finishSketch(toPP) {
     const s = this.session; if (!s || s.kind !== 'sketch') return;
     const f = this.editFeature();
     const isNew = s.isNew;
+    if (toPP || s.quick) {
+      // drawn straight onto a face (SketchUp-style): keep the view; Enter / P go on to Push/Pull
+      if (isNew && !f.shapes.length) this.endSession(false);
+      else this.endSession(true);
+      $('#viewbtns').innerHTML = ''; this.renderViewButtons();
+      if (toPP) this.startPushPull();
+      return;
+    }
     if (isNew && !f.shapes.length) { this.endSession(false); return; }
     this.endSession(true);
     $('#viewbtns').innerHTML = ''; this.renderViewButtons();
@@ -1719,8 +1777,9 @@ class App {
       if (this.mode === 'sketch') {
         if (this.editor.onKey(e)) { e.preventDefault(); return; }
         if (e.key === 'Escape') { if (!this.editor.cancel()) this.finishSketch(); return; }
-        if (e.key === 'Enter') { this.finishSketch(); return; }
-        const map = { l: 'poly', r: 'rect2', c: 'circle', p: 'polygon', t: 'text', o: e.shiftKey ? 'offset' : 'path', n: 'spline', x: 'trim', j: 'project' };
+        if (e.key === 'Enter') { this.finishSketch(!!this.session?.quick); return; }
+        if (k === 'p') { this.finishSketch(true); return; } // SketchUp: P = Push/Pull what was just drawn
+        const map = { l: 'poly', r: 'rect2', c: 'circle', g: 'polygon', t: 'text', o: e.shiftKey ? 'offset' : 'path', n: 'spline', x: 'trim', j: 'project' };
         if (k === 'd') { this.editor.setConstraintTool('dimension'); return; }
         if (map[k]) { this.editor.setTool(map[k]); return; }
         if (k === 'h') { this.toggleHole(); return; }
@@ -1744,10 +1803,11 @@ class App {
       if (this.mode === 'plane') { if (e.key === 'Escape') this.endSession(false); return; }
       if (this.mode === 'measure') { if (this.measureKey(e)) { e.preventDefault(); return; } if (e.key === 'Escape' || k === 'm') this.endMeasure(); return; }
       if (this.mode === 'pushpull') { if (this.ppKey(e)) { e.preventDefault(); return; } if (k === 'p') this.endPushPull(); return; }
+      if (this.mode === 'draw') { if (e.key === 'Escape') this.endDraw(); else if ({ l: 'poly', r: 'rect2', c: 'circle' }[k]) this.startDraw({ l: 'poly', r: 'rect2', c: 'circle' }[k]); return; }
       if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
       if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
       if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }
-      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => (e.shiftKey ? this.paramsDialog() : this.startPushPull()), j: () => this.startFeature('joint') };
+      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => (e.shiftKey ? this.paramsDialog() : this.startPushPull()), j: () => this.startFeature('joint'), l: () => this.startDraw('poly'), r: () => this.startDraw('rect2'), c: () => this.startDraw('circle') };
       if (map[k]) { e.preventDefault(); map[k](); }
     });
   }

@@ -457,8 +457,8 @@ export class SketchEditor {
     if (this.tool === 'text') { this.setTool('select'); this.select(s.id, true); }
   }
 
-  onClick(ev) {
-    const raw = this.vp.planePoint(ev);
+  onClick(ev, rawAt) {
+    const raw = rawAt || this.vp.planePoint(ev);
     if (!raw) return;
     if (this.tool === 'select') { if (this._justDragged) return; this.select(this.hitTest(raw)); return; }
     const t = this.tool;

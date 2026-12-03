@@ -461,17 +461,52 @@ export function createBuilder(R, { oc } = {}) {
     return [shape];
   }
   const compound = (list) => (list.length === 1 ? list[0] : R.makeCompound(list));
-  function combine(body, solid, op) {
+  // own: (push/pull, op 'auto') new material belongs to the one component it overlaps most;
+  // otherwise an explicit Join merges every component it touches
+  function combine(body, solid, op, own) {
     if (op === 'new') return body ? compound([...solidsOf(body), ...solidsOf(solid)]) : solid;
-    if (op === 'cut') { if (!body) throw new Error('Nothing to cut — create a body first'); return body.cut(solid); }
-    if (op === 'intersect') { if (!body) throw new Error('Nothing to intersect'); return body.intersect(solid); }
-    return body ? body.fuse(solid) : solid;
+    if (op === 'cut' && !body) throw new Error('Nothing to cut — create a body first');
+    if (op === 'intersect' && !body) throw new Error('Nothing to intersect');
+    if (!body) return solid;
+    const parts = solidsOf(body);
+    if (parts.length <= 1) return op === 'cut' ? body.cut(solid) : op === 'intersect' ? body.intersect(solid) : body.fuse(solid);
+    // several components: each keeps its identity — new material joins the component it
+    // touches (the one it overlaps most), a cut removes material from every component it reaches
+    const touch = (p) => { try { return R.measureDistanceBetween(p, solid) < 1e-6; } catch { return true; } };
+    if (op === 'cut' || op === 'intersect') {
+      const out = [];
+      for (const p of parts) {
+        if (op === 'cut' && !touch(p)) { out.push(p); continue; }
+        try { out.push(...solidsOf(op === 'cut' ? p.cut(solid) : p.intersect(solid)).filter((x) => { try { return R.measureVolume(x) > 1e-9; } catch { return true; } })); } catch { out.push(p); }
+      }
+      if (!out.length) throw new Error(op === 'cut' ? 'The cut removes everything' : 'Nothing is left after the intersection');
+      return compound(out);
+    }
+    if (!own) {
+      const hit = parts.map((p, i) => (touch(p) ? i : -1)).filter((i) => i >= 0);
+      if (!hit.length) return compound([...parts, ...solidsOf(solid)]);
+      let merged = solid;
+      for (const i of hit) merged = merged.fuse(parts[i]);
+      const out = [];
+      parts.forEach((p, i) => { if (i === hit[0]) out.push(...solidsOf(merged)); else if (!hit.includes(i)) out.push(p); });
+      return compound(out);
+    }
+    let best = -1, bv = -1;
+    parts.forEach((p, i) => {
+      if (!touch(p)) return;
+      let v = 0; try { v = R.measureVolume(p.intersect(solid)); } catch { /* */ }
+      if (v > bv) { bv = v; best = i; }
+    });
+    if (best < 0) return compound([...parts, ...solidsOf(solid)]);
+    const out = [...parts];
+    out.splice(best, 1, ...solidsOf(parts[best].fuse(solid)));
+    return compound(out);
   }
 
   // Join/cut that leaves the body unchanged (the new solid lies inside it / misses it): say so,
   // so an extrude that went the "wrong" way is not silently invisible.
-  function combineChecked(body, solid, op, warn) {
-    const out = combine(body, solid, op);
+  function combineChecked(body, solid, op, warn, own) {
+    const out = combine(body, solid, op, own);
     if (body && (op === 'join' || op === 'cut' || !op)) {
       try {
         const v0 = R.measureVolume(body), v1 = R.measureVolume(out);
@@ -814,12 +849,13 @@ export function createBuilder(R, { oc } = {}) {
         solid = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame)).extrude(dd);
       }
       let op = f.op || 'join';
+      const own = op === 'auto';
       if (op === 'auto') {
         // SketchUp-style: going into the body removes material, going out adds it
         op = 'join';
         if (body) { try { const vs = R.measureVolume(solid), vc = R.measureVolume(body.intersect(solid)); if (vc > 0.5 * vs) op = 'cut'; } catch { /* join */ } }
       }
-      body = combineChecked(body, solid, op, warn);
+      body = combineChecked(body, solid, op, warn, own);
     } else if (f.type === 'pushpull') {
       // Push/Pull a flat face of the body along its normal: positive adds material, negative removes it.
       if (!body) throw new Error('Nothing to push or pull — create a body first');
@@ -841,7 +877,7 @@ export function createBuilder(R, { oc } = {}) {
         const lo = Math.min(r, r2);
         const ring = lo > 1e-6 ? big.cut(R.makeCylinder(lo, h, base, cyl.dir)) : big;
         const op = f.op && f.op !== 'auto' ? f.op : d > 0 ? 'join' : 'cut';
-        body = combineChecked(body, ring, op, warn);
+        body = combineChecked(body, ring, op, warn, true);
         st.pushInfo = { r, r2, shaft };
       } else {
       const face = f.face ? matchFace(body, f.face, true) : null;
@@ -851,7 +887,7 @@ export function createBuilder(R, { oc } = {}) {
       const n = faceNormal(face) || V.norm(f.face.n);
       const solid = R.basicFaceExtrusion(face, new R.Vector(V.mul(n, d)));
       const op = f.op && f.op !== 'auto' ? f.op : d > 0 ? 'join' : 'cut';
-      body = combineChecked(body, solid, op, warn);
+      body = combineChecked(body, solid, op, warn, f.op === 'auto' || !f.op);
       }
     } else if (f.type === 'revolve') {
       const sc = st.sketchCache[f.sketch];
@@ -1029,6 +1065,59 @@ export function createBuilder(R, { oc } = {}) {
       const r = threadSolid(body, f, warn);
       body = body.cut(r.tool);
       st.threadInfo = r.info;
+    } else if (f.type === 'combine') {
+      // join components into one; remembers the parts so Explode can separate them again
+      if (!body) throw new Error('No components to join');
+      const parts = solidsOf(body);
+      const listed = typeof f.bodies === 'string' ? f.bodies.split(/[\s,;]+/).filter(Boolean).map((x) => Math.round(num(x)) - 1) : Array.isArray(f.bodies) ? f.bodies.map((x) => Math.round(num(x))) : [];
+      const pick = (listed.length ? listed : parts.map((_, i) => i)).filter((i, k, a) => i >= 0 && i < parts.length && a.indexOf(i) === k).sort((a, b) => a - b);
+      if (pick.length < 2) throw new Error('Pick at least two components to join');
+      let fused = parts[pick[0]];
+      for (const i of pick.slice(1)) fused = fused.fuse(parts[i]);
+      const pieces = solidsOf(fused);
+      if (pieces.length > 1) warn.push('Some of these components do not touch, so they stay separate pieces');
+      const out = [];
+      parts.forEach((p, i) => { if (i === pick[0]) out.push(...pieces); else if (!pick.includes(i)) out.push(p); });
+      (st.joins || (st.joins = [])).push({ id: f.id, parts: pick.map((i) => parts[i]) });
+      body = compound(out);
+    } else if (f.type === 'explode') {
+      // split a joined component back into the components it was joined from (later changes
+      // are shared out by where they lie)
+      if (!body) throw new Error('Nothing to explode');
+      const parts = solidsOf(body);
+      const i = Math.round(num(f.body, 0));
+      const S = parts[i];
+      if (!S) throw new Error(`There is no component ${i + 1}`);
+      const vS = R.measureVolume(S);
+      let src = null;
+      for (const J of [...(st.joins || [])].reverse()) {
+        let v = 0;
+        for (const q of J.parts) { try { v += R.measureVolume(S.intersect(q)); } catch { /* */ } }
+        if (v > 0.5 * vS) { src = J; break; }
+      }
+      if (!src) throw new Error('This component was not made by joining others, so there is nothing to explode');
+      const pieces = [];
+      let prev = null;
+      for (const q of src.parts) {
+        let piece = S.intersect(q);
+        if (prev) piece = piece.cut(prev);
+        prev = prev ? prev.fuse(q) : q;
+        for (const x of solidsOf(piece)) { try { if (R.measureVolume(x) > 1e-9) pieces.push(x); } catch { /* */ } }
+      }
+      // material added after the join that lies outside every part goes to the nearest piece
+      try {
+        const rest = S.cut(prev);
+        for (const x of solidsOf(rest)) {
+          if (!(R.measureVolume(x) > 1e-9)) continue;
+          let k = 0, bd = Infinity;
+          pieces.forEach((p, j) => { let d = Infinity; try { d = R.measureDistanceBetween(p, x); } catch { /* */ } if (d < bd) { bd = d; k = j; } });
+          if (pieces.length) { const m = solidsOf(pieces[k].fuse(x)); pieces.splice(k, 1, ...m); } else pieces.push(x);
+        }
+      } catch { /* keep the pieces */ }
+      if (pieces.length < 2) throw new Error('Nothing to separate');
+      const out = [];
+      parts.forEach((p, j) => { if (j === i) out.push(...pieces); else out.push(p); });
+      body = compound(out);
     } else if (f.type === 'joint') {
       if (!body) throw new Error('A joint needs two bodies');
       const r = jointApply(body, f);
@@ -1066,6 +1155,7 @@ export function createBuilder(R, { oc } = {}) {
       if (valid && c && c.key === key) {
         st.body = c.body;
         if (c.sketchEntry) { st.sketchCache[f.id] = c.sketchEntry; st.sketches[f.id] = c.sketchOut; }
+        if (c.join) (st.joins || (st.joins = [])).push(c.join);
         results[f.id] = c.result;
         reused++;
         continue;
@@ -1082,7 +1172,7 @@ export function createBuilder(R, { oc } = {}) {
       }
       if (useCache) {
         const sk = st.sketchCache[f.id];
-        cache[i] = { key, body: st.body, result: results[f.id], sketchEntry: f.type === 'sketch' ? sk || null : null, sketchOut: f.type === 'sketch' ? st.sketches[f.id] || null : null };
+        cache[i] = { key, body: st.body, result: results[f.id], sketchEntry: f.type === 'sketch' ? sk || null : null, sketchOut: f.type === 'sketch' ? st.sketches[f.id] || null : null, join: f.type === 'combine' ? (st.joins || []).find((j) => j.id === f.id) || null : null };
       }
     }
     for (let i = stop; i < feats.length; i++) results[feats[i].id] = { ok: true, rolledBack: true };

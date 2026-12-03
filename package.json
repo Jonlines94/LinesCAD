@@ -1,6 +1,6 @@
 {
   "name": "linescad",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "LinesCAD \u2014 Fusion-style parametric CAD for 3D printing (Lines Dev Ltd)",
   "main": "main.js",
   "scripts": {

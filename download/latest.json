@@ -1,8 +1,8 @@
 {
-  "version": "0.8.1",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.8.1-portable.exe",
-  "sha256": "e18e136b446b9082f2fbf380c7ac258385f4887b73c5e94ecddd811ddc8a477c",
-  "size": 115338535,
+  "version": "0.9.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.9.0-portable.exe",
+  "sha256": "678b78cad35b87539a70abfb0027a9e3e70c668c6257f5b44a0e8da29387649a",
+  "size": 115340608,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Push/Pull now works on one area at a time: lines split a sketch (or a body face they are drawn on) into separate areas, like SketchUp. Extrude can pick areas too."
+  "notes": "Draw straight onto any face (Line L, Rectangle R, Circle C), then P to Push/Pull. Components: Push/Pull N makes a new component; Join and Explode in the Components list."
 }
