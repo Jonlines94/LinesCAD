@@ -15,6 +15,7 @@ export { V };
 
 import { evaluate, resolveParams } from './expr.js';
 import { solveSketch } from './solver.js';
+import { splineBeziers, chainLoops } from './sketchgeo.js';
 export { evaluate, resolveParams };
 
 const arr = (v) => (Array.isArray(v) ? v : [v.x, v.y, v.z]);
@@ -134,6 +135,17 @@ export function createBuilder(R, { oc } = {}) {
       return d.translate(num(s.cx), num(s.cy));
     }
     if (k === 'poly') return polyPen(s, false);
+    if (k === 'spline') return splinePen(s, false);
+    if (k === 'offset') {
+      const src = SHAPES.get(s.src);
+      if (!src) throw new Error('The offset source shape was deleted');
+      if (src.kind === 'offset' && src.src === s.id) throw new Error('Offset loop');
+      const d = num(s.dist, 2);
+      if (Math.abs(d) < 1e-6) throw new Error('Offset distance must not be zero');
+      const base = src.kind === 'poly' && src.open ? polyPen(src, true) : src.kind === 'spline' && src.open ? splinePen(src, true) : shapeDrawing(src);
+      return base.offset(d);
+    }
+    if (k === 'proj') throw new Error(s.error || 'Projected edge not found on the body');
     if (k === 'text') {
       const size = Math.max(num(s.size, 10), 0.5);
       let d = R.drawText(String(s.text || 'Text'), { startX: 0, startY: 0, fontSize: size, fontFamily: 'default' });
@@ -170,9 +182,61 @@ export function createBuilder(R, { oc } = {}) {
     return r0 > 1e-6 ? pen.closeWithCustomCorner(r0) : pen.close();
   }
 
+  // Spline through its points (Catmull–Rom → cubic Béziers); open splines are paths.
+  function splinePen(s, allowOpen) {
+    const pts = (s.points || []).filter(Boolean).map((p) => [num(p[0]), num(p[1])]);
+    if (s.open && !allowOpen) throw new Error('An open spline is not a closed profile');
+    if (pts.length < (s.open ? 2 : 3)) throw new Error('A spline needs more points');
+    let pen = R.draw(pts[0]);
+    for (const b of splineBeziers(pts, !s.open)) pen = pen.cubicBezierCurveTo(b.b, b.c1, b.c2);
+    return s.open ? pen.done() : pen.close();
+  }
+  // shapes of the sketch being built (offsets look up their source here)
+  let SHAPES = new Map();
+  const isOpen = (x) => (x.kind === 'poly' || x.kind === 'spline') && x.open;
+
+  // Body edges projected onto the sketch plane become fixed sketch geometry (re-projected on
+  // every rebuild, so they follow the body).
+  function resolveProjection(s, body, fr) {
+    const base = { id: s.id, op: s.op, construction: s.construction, projected: true, fixed: true, ref: s.ref };
+    if (!body) return { ...base, kind: 'proj', error: 'There is no body to project from' };
+    const { found } = matchEdges(body, [s.ref]);
+    const e = found[0];
+    if (!e) return { ...base, kind: 'proj', error: 'The projected edge no longer exists' };
+    const loc = (p) => { const d = V.sub(arr(p), fr.o); return [+V.dot(d, fr.x).toFixed(6), +V.dot(d, fr.y).toFixed(6)]; };
+    const at = (t) => loc(e.pointAt(t));
+    const a = at(0), b = at(1), m = at(0.5);
+    const closed = V.dist([...a, 0], [...b, 0]) < 1e-6;
+    if (e.geomType === 'LINE') return { ...base, kind: 'poly', open: true, points: [a, b] };
+    if (e.geomType === 'CIRCLE') {
+      const q = at(0.25), w = at(0.75);
+      // centre from three points
+      const cc = (p1, p2, p3) => {
+        const d = 2 * (p1[0] * (p2[1] - p3[1]) + p2[0] * (p3[1] - p1[1]) + p3[0] * (p1[1] - p2[1]));
+        if (Math.abs(d) < 1e-12) return null;
+        const s1 = p1[0] ** 2 + p1[1] ** 2, s2 = p2[0] ** 2 + p2[1] ** 2, s3 = p3[0] ** 2 + p3[1] ** 2;
+        return [(s1 * (p2[1] - p3[1]) + s2 * (p3[1] - p1[1]) + s3 * (p1[1] - p2[1])) / d, (s1 * (p3[0] - p2[0]) + s2 * (p1[0] - p3[0]) + s3 * (p2[0] - p1[0])) / d];
+      };
+      const c = cc(a, q, m), c2 = cc(m, w, closed ? q : b);
+      const planar = c && c2 && Math.hypot(c[0] - c2[0], c[1] - c2[1]) < 1e-4;
+      if (planar && closed) return { ...base, kind: 'circle', cx: +c[0].toFixed(6), cy: +c[1].toFixed(6), d: +(2 * Math.hypot(a[0] - c[0], a[1] - c[1])).toFixed(6) };
+      if (planar) {
+        const h = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
+        const nl = [-(b[1] - a[1]) / (2 * h), (b[0] - a[0]) / (2 * h)];
+        const sl = (m[0] - (a[0] + b[0]) / 2) * nl[0] + (m[1] - (a[1] + b[1]) / 2) * nl[1];
+        return { ...base, kind: 'poly', open: true, points: [a, b], bulges: { 0: -sl / h } };
+      }
+    }
+    // anything else (or a circle seen at an angle): a spline through samples
+    const n = 16, pts = [];
+    for (let i = 0; i <= n; i++) pts.push(at(i / n));
+    if (closed) pts.pop();
+    return { ...base, kind: 'spline', open: !closed, points: pts };
+  }
+
   // constraint-solved copy of a sketch's shapes (the doc itself is not modified)
-  function solvedShapes(feat) {
-    const shapes = JSON.parse(JSON.stringify(feat.shapes || []));
+  function solvedShapes(feat, body, fr) {
+    const shapes = JSON.parse(JSON.stringify(feat.shapes || [])).map((x) => (x.kind === 'proj' ? resolveProjection(x, body, fr) : x));
     let info = null;
     if ((feat.constraints || []).length) info = solveSketch(shapes, feat.constraints, num);
     return { shapes, info };
@@ -198,14 +262,29 @@ export function createBuilder(R, { oc } = {}) {
     return out;
   }
 
+  // Closed loops formed by open paths (e.g. after Trim, or lines joined end to end)
+  function pathLoops(shapes) {
+    const paths = shapes.filter((x) => !x.construction && x.kind === 'poly' && x.open)
+      .map((x) => ({ id: x.id, op: x.op, pts: (x.points || []).map((q) => [num(q[0]), num(q[1])]), bulges: Object.fromEntries(Object.entries(x.bulges || {}).map(([k, v]) => [k, num(v, 0)])) }));
+    const { loops, ids } = chainLoops(paths);
+    const ops = new Map(paths.map((x) => [x.id, x.op]));
+    return loops.map((segs, i) => {
+      let pen = R.draw(segs[0].a);
+      for (const g of segs) pen = Math.abs(g.bulge) > 1e-9 ? pen.bulgeArcTo(g.b, g.bulge) : pen.lineTo(g.b);
+      return { drawing: pen.close(), cut: ids[i].every((id) => ops.get(id) === 'cut') };
+    });
+  }
   function sketchDrawing(feat) {
-    const shapes = (feat.shapes || []).filter((s) => !s.construction && !(s.kind === 'poly' && s.open));
-    const adds = shapes.filter((s) => s.op !== 'cut');
-    const cuts = shapes.filter((s) => s.op === 'cut');
-    if (!adds.length) throw new Error('Sketch has no profile — draw a shape');
+    const all = feat.shapes || [];
+    SHAPES = new Map(all.map((x) => [x.id, x]));
+    const shapes = all.filter((s) => !s.construction && !isOpen(s) && s.kind !== 'proj');
+    const regions = shapes.map((s) => ({ d: () => shapeDrawing(s), cut: s.op === 'cut' }));
+    for (const L of pathLoops(all)) regions.push({ d: () => L.drawing, cut: L.cut });
+    const adds = regions.filter((r) => !r.cut), cuts = regions.filter((r) => r.cut);
+    if (!adds.length) throw new Error('Sketch has no profile — draw a closed shape');
     let d = null;
-    for (const s of adds) d = d ? d.fuse(shapeDrawing(s)) : shapeDrawing(s);
-    for (const s of cuts) d = d.cut(shapeDrawing(s));
+    for (const r of adds) d = d ? d.fuse(r.d()) : r.d();
+    for (const r of cuts) d = d.cut(r.d());
     return d;
   }
 
@@ -229,15 +308,46 @@ export function createBuilder(R, { oc } = {}) {
   const makePlane = (fr, shift = 0) => new Plane(V.add(fr.o, V.mul(fr.n, shift)), fr.x, fr.n);
 
   // ---------- topology matching (points stand in for persistent names) ----------
+  // Edges are matched by their midpoint first; when that moved (an earlier dimension changed)
+  // by their topology: the type and normal of the two faces they join, plus their own type,
+  // then the nearest such edge. This keeps fillets/chamfers attached through resizes.
+  function faceSig(f) { return { t: f.geomType, n: f.geomType === 'PLANE' ? faceNormal(f) : null }; }
+  function edgeAdjacency(body) {
+    const map = new Map(); // edge hash → [faceSig]
+    for (const f of body.faces) {
+      const sig = faceSig(f);
+      for (const e of f.edges) { const k = e.hashCode; if (!map.has(k)) map.set(k, []); const l = map.get(k); if (!l.some((x) => x === sig)) l.push(sig); }
+    }
+    return map;
+  }
+  const sigEq = (a, b) => a.t === b.t && (!a.n || !b.n ? !a.n && !b.n : V.dot(a.n, b.n) > 0.995);
+  const adjEq = (A, B) => {
+    if (!A || !B || A.length !== B.length) return false;
+    if (A.length === 1) return sigEq(A[0], B[0]);
+    return (sigEq(A[0], B[0]) && sigEq(A[1], B[1])) || (sigEq(A[0], B[1]) && sigEq(A[1], B[0]));
+  };
   function matchEdges(body, refs) {
     const edges = body.edges;
     const mids = edges.map((e) => arr(e.pointAt(0.5)));
     const scale = diag(body);
+    let adj = null;
     const found = [], missing = [];
     for (const r of refs || []) {
       let best = -1, bd = Infinity;
       mids.forEach((m, i) => { const d = V.dist(m, r.p); if (d < bd) { bd = d; best = i; } });
-      if (best >= 0 && bd < Math.max(0.5, scale * 0.002)) found.push(edges[best]); else missing.push(r);
+      if (best >= 0 && bd < Math.max(0.5, scale * 0.002)) { found.push(edges[best]); continue; }
+      if (r.adj && r.adj.length) {
+        if (!adj) adj = edgeAdjacency(body);
+        let b2 = -1, d2 = Infinity;
+        edges.forEach((e, i) => {
+          if (r.t && e.geomType !== r.t) return;
+          if (!adjEq(adj.get(e.hashCode), r.adj)) return;
+          const d = V.dist(mids[i], r.p);
+          if (d < d2) { d2 = d; b2 = i; }
+        });
+        if (b2 >= 0 && d2 < scale * 0.75 + 1) { found.push(edges[b2]); continue; }
+      }
+      missing.push(r);
     }
     return { found, missing };
   }
@@ -255,6 +365,7 @@ export function createBuilder(R, { oc } = {}) {
     let best = null, bd = Infinity;
     for (const f of body.faces) {
       if (planarOnly && f.geomType !== 'PLANE') continue;
+      if (ref.t && f.geomType !== ref.t) continue;
       const c = arr(f.center);
       const n = faceNormal(f);
       if (ref.n && (!n || V.dot(n, V.norm(ref.n)) < 0.999)) continue;
@@ -349,6 +460,78 @@ export function createBuilder(R, { oc } = {}) {
     if (!out) throw new Error('The profile sketch has no closed shape');
     try { if (R.measureVolume(out) < 1e-9) throw 0; } catch { throw new Error('Sweep produced no volume — check that the profile is not larger than the path\'s bends'); }
     return out;
+  }
+
+  // ---------- joints (assemblies) ----------
+  // A connector is a picked face: a flat face gives its centre and normal, a cylindrical face
+  // its axis (through the middle of the face). The moving body is the one holding connector
+  // `moving`; it is placed so its connector meets connector `fixed`, then turned (revolute) or
+  // slid (slider) by the joint value.
+  function rotPoint(p, angDeg, axis, origin = [0, 0, 0]) {
+    const k = V.norm(axis), t = angDeg * D2R, c = Math.cos(t), sn = Math.sin(t);
+    const v = V.sub(p, origin);
+    const r = V.add(V.add(V.mul(v, c), V.mul(V.cross(k, v), sn)), V.mul(k, V.dot(k, v) * (1 - c)));
+    return V.add(r, origin);
+  }
+  function connector(body, solids, ref, label) {
+    if (!ref || !ref.p) throw new Error(`Pick the ${label} face`);
+    let face = null;
+    if (ref.t && /CYLI/.test(ref.t)) { const c = findCylinder(body, ref.p.map((x) => num(x))); face = c && c.face; }
+    else face = matchFace(body, ref, false);
+    if (!face) throw new Error(`The ${label} face no longer exists — pick it again`);
+    const si = solids.findIndex((so) => so.faces.some((x) => x.isSame(face)));
+    if (si < 0) throw new Error(`The ${label} face is not on a body`);
+    if (face.geomType === 'PLANE') return { si, p: arr(face.center), n: faceNormal(face), planar: true };
+    if (/CYLI/.test(face.geomType)) {
+      const ci = cylinderInfo(face);
+      return { si, p: V.add(ci.loc, V.mul(ci.dir, (ci.v1 + ci.v2) / 2)), n: V.norm(ci.dir), planar: false };
+    }
+    return { si, p: arr(face.center), n: faceNormal(face) || [0, 0, 1], planar: true };
+  }
+  function jointApply(body, f) {
+    const solids = solidsOf(body);
+    if (solids.length < 2) throw new Error('Joints connect separate bodies — create a second body with “New body”');
+    const M = connector(body, solids, f.moving, 'moving part');
+    const T = connector(body, solids, f.fixed, 'fixed part');
+    if (M.si === T.si) throw new Error('Both faces are on the same body — pick a face on each of the two parts');
+    // align: flat faces meet face to face (normals opposed), axes line up
+    let want = M.planar || T.planar ? V.mul(T.n, -1) : T.n;
+    if (f.flip) want = V.mul(want, -1);
+    let b = solids[M.si].clone();
+    let pM = M.p;
+    const c = V.dot(M.n, want);
+    if (c < 0.999999) {
+      const ax = c < -0.999999 ? (Math.abs(M.n[0]) < 0.9 ? V.norm(V.cross(M.n, [1, 0, 0])) : V.norm(V.cross(M.n, [0, 1, 0]))) : V.norm(V.cross(M.n, want));
+      const ang = Math.acos(Math.max(-1, Math.min(1, c))) / D2R;
+      b = b.rotate(ang, [0, 0, 0], ax);
+      pM = rotPoint(pM, ang, ax);
+    }
+    const target = V.add(T.p, V.mul(T.n, num(f.offset, 0)));
+    b = b.translate(V.sub(target, pM));
+    const kind = f.kind || 'rigid';
+    const lo = num(f.min, kind === 'slider' ? 0 : 0), hi = num(f.max, kind === 'slider' ? 20 : 360);
+    let val = num(f.value, 0);
+    if (kind !== 'rigid' && f.limits && (val < lo || val > hi)) throw new Error(`The joint value must be between ${lo} and ${hi}`);
+    const turn = num(f.angle, 0) + (kind === 'revolute' ? val : 0);
+    if (Math.abs(turn) > 1e-9) b = b.rotate(turn, target, T.n);
+    if (kind === 'slider' && Math.abs(val) > 1e-9) b = b.translate(V.mul(T.n, val));
+    const out = solids.map((x, i) => (i === M.si ? b : x));
+    return { body: compound(out), info: { moving: M.si, fixed: T.si, kind, axis: { p: target, n: T.n }, value: kind === 'rigid' ? 0 : val } };
+  }
+
+  // Pairs of bodies whose volumes overlap (assembly check).
+  function interference(body) {
+    const solids = solidsOf(body);
+    const out = [];
+    const bbs = solids.map((x) => x.boundingBox.bounds);
+    const hit = (a, b) => [0, 1, 2].every((k) => a[0][k] < b[1][k] - 1e-6 && b[0][k] < a[1][k] - 1e-6);
+    for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) {
+      if (!hit(bbs[i], bbs[j])) continue;
+      let v = 0, bb = null;
+      try { const x = solids[i].intersect(solids[j]); v = R.measureVolume(x); if (v > 1e-6) bb = x.boundingBox.bounds; } catch { v = 0; }
+      if (v > 1e-6) out.push({ a: i, b: j, volume: v, bounds: bb });
+    }
+    return { count: solids.length, clashes: out };
   }
 
   // ---------- modelled threads ----------
@@ -484,15 +667,18 @@ export function createBuilder(R, { oc } = {}) {
     if (f.type === 'sketch') {
       const fr = resolveFrame(f, body);
       if (!fr.attached) warn.push('Face not found — sketch kept at its original position');
-      const { shapes, info } = solvedShapes(f);
+      const { shapes, info } = solvedShapes(f, body, fr);
+      const projErr = shapes.filter((x) => x.projected && x.error).length;
+      if (projErr) warn.push(`${projErr} projected edge(s) no longer found on the body`);
       const sf = { ...f, shapes };
       if (info && info.conflicting) warn.push('Sketch constraints conflict — some cannot be satisfied');
       if (info && info.bad.length) warn.push(`${info.bad.length} constraint(s) refer to geometry that no longer exists`);
       sketchEntry = { frame: fr, drawing: null, shapes };
-      sketchOut = { frame: fr, shapes: sketchShapeLines(sf, fr), dof: info ? info.dof : undefined };
+      sketchOut = { frame: fr, shapes: sketchShapeLines(sf, fr), dof: info ? info.dof : undefined, resolved: Object.fromEntries(shapes.filter((x) => x.projected).map((x) => [x.id, x])) };
       st.sketchCache[f.id] = sketchEntry;
       st.sketches[f.id] = sketchOut;
-      const hasRegion = shapes.some((x) => !x.construction && !(x.kind === 'poly' && x.open));
+      SHAPES = new Map(shapes.map((x) => [x.id, x]));
+      const hasRegion = shapes.some((x) => !x.construction && !isOpen(x) && !x.error) || pathLoops(shapes).length > 0;
       // a sketch holding only paths is fine (it is a sweep path), it just has no profile
       if (hasRegion) sketchEntry.drawing = sketchDrawing(sf); // may throw; display lines already captured
     } else if (f.type === 'extrude') {
@@ -689,6 +875,11 @@ export function createBuilder(R, { oc } = {}) {
       const r = threadSolid(body, f, warn);
       body = body.cut(r.tool);
       st.threadInfo = r.info;
+    } else if (f.type === 'joint') {
+      if (!body) throw new Error('A joint needs two bodies');
+      const r = jointApply(body, f);
+      body = r.body;
+      st.jointInfo = r.info;
     } else if (f.type === 'import') {
       const imp = imports.get(f.blob);
       if (!imp) throw new Error('Imported data is missing');
@@ -698,7 +889,7 @@ export function createBuilder(R, { oc } = {}) {
       throw new Error('Unknown feature type ' + f.type);
     }
     st.body = body;
-    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'thread' ? st.threadInfo : undefined };
+    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : undefined };
   }
 
   // opts.cache (default true) reuses unchanged leading features from the previous rebuild.
@@ -747,8 +938,14 @@ export function createBuilder(R, { oc } = {}) {
   // Outline lines for each sketch shape, in world coords, for display/picking.
   function sketchShapeLines(feat, fr) {
     const out = [];
+    SHAPES = new Map((feat.shapes || []).map((x) => [x.id, x]));
     for (const s of feat.shapes || []) {
       try {
+        if (s.kind === 'spline' && s.open) {
+          const m = splinePen(s, true).sketchOnPlane(makePlane(fr)).wire.meshEdges({ tolerance: 0.02, angularTolerance: 0.1 });
+          out.push({ id: s.id, lines: m.lines });
+          continue;
+        }
         // A drawing can become a Sketch (one wire), a CompoundSketch (outer + holes) or
         // Sketches (several disjoint regions, e.g. text). Mesh every wire of every region.
         const d = s.kind === 'poly' && s.open ? polyPen(s, true) : shapeDrawing(s);
@@ -798,9 +995,10 @@ export function createBuilder(R, { oc } = {}) {
     const eIdx = new Map(edges.map((x, i) => [x.hashCode, i]));
     const safe = (fn, d = null) => { try { return fn(); } catch { return d; } };
     const faceInfo = faces.map((f) => ({ c: arr(f.center), n: faceNormal(f), planar: f.geomType === 'PLANE', type: f.geomType, area: safe(() => R.measureArea(f), 0) }));
+    const adjacency = safe(() => edgeAdjacency(body), new Map());
     const edgeInfo = edges.map((x) => {
       const a = safe(() => arr(x.startPoint)), b = safe(() => arr(x.endPoint)), m = arr(x.pointAt(0.5));
-      const info = { m, a, b, len: safe(() => R.measureLength(x), 0), type: x.geomType };
+      const info = { m, a, b, len: safe(() => R.measureLength(x), 0), type: x.geomType, adj: adjacency.get(x.hashCode) || [] };
       if (x.geomType === 'CIRCLE') {
         // radius from three points on the arc
         const p = safe(() => arr(x.pointAt(0.25))), q = safe(() => arr(x.pointAt(0.75)));
@@ -908,7 +1106,7 @@ export function createBuilder(R, { oc } = {}) {
     return await pickBody(body, opts).blobSTEP().arrayBuffer();
   }
 
-  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal, solidsOf, cylinderAt: (body, p) => { const c = findCylinder(body, p); return c && { r: c.r, loc: c.loc, dir: c.dir, v1: c.v1, v2: c.v2 }; } };
+  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal, solidsOf, interference, cylinderAt: (body, p) => { const c = findCylinder(body, p); return c && { r: c.r, loc: c.loc, dir: c.dir, v1: c.v1, v2: c.v2 }; } };
 }
 
 // ---------- minimal ZIP (store, no compression) ----------

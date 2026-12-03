@@ -5,6 +5,7 @@ import fs from "fs";
 import assert from "node:assert/strict";
 import { createBuilder } from "../src/core/build.js";
 import { solveSketch } from "../src/core/solver.js";
+import { trimShape, extendPath, splinePoints } from "../src/core/sketchgeo.js";
 
 const OC = await opencascade({ wasmBinary: fs.readFileSync("node_modules/replicad-opencascadejs/dist/replicad_single.wasm") });
 R.setOC(OC);
@@ -425,6 +426,124 @@ await test("sketch constraints are applied by the rebuild (parameter drives a di
   assert.ok(Math.abs(vol(r.body) - 300) < 1e-3, "30 × 10 × 1 " + vol(r.body));
   assert.equal(r.sketches.s.dof, 1);
   assert.deepEqual(doc.features[0].shapes[0].points[1], [10, 0], "the doc itself is not modified");
+});
+
+const num0 = (v, d = 0) => (typeof v === "number" ? v : d);
+const ext = (shapes, extra = [], d = 1) => B.rebuild({ features: [...extra, sk("s", shapes), { id: "e", type: "extrude", sketch: "s", distance: d }] }, { cache: false });
+
+await test("splines (closed profile, open path) and offsets", () => {
+  const closed = ext([{ id: "sp", kind: "spline", points: [[0, 0], [20, 0], [20, 20], [0, 20]] }]);
+  okAll(closed, "closed spline");
+  const v = vol(closed.body);
+  assert.ok(v > 300 && v < 650, "a rounded square-ish blob " + v);
+  const pts = splinePoints([[0, 0], [20, 0], [20, 20]], false, 8);
+  assert.deepEqual(pts[0], [0, 0]); assert.deepEqual(pts[pts.length - 1], [20, 20]);
+  const open = ext([{ id: "r", kind: "rect", cx: 0, cy: 0, w: 10, h: 10 }, { id: "sp", kind: "spline", open: true, points: [[0, 0], [20, 5], [40, 0]] }]);
+  okAll(open, "open spline is not a region");
+  assert.ok(Math.abs(vol(open.body) - 100) < 1e-6);
+  const off = ext([{ id: "c", kind: "circle", cx: 0, cy: 0, d: 10, construction: true }, { id: "o", kind: "offset", src: "c", dist: 2 }]);
+  okAll(off, "offset");
+  assert.ok(Math.abs(vol(off.body) - Math.PI * 49) < 0.05, "Ø10 offset by 2 → Ø14 " + vol(off.body));
+  const inward = ext([{ id: "r", kind: "rect", cx: 0, cy: 0, w: 20, h: 20 }, { id: "o", kind: "offset", src: "r", dist: -3, op: "cut" }]);
+  okAll(inward, "inward offset as a hole");
+  assert.ok(Math.abs(vol(inward.body) - (400 - 196)) < 0.05, "frame " + vol(inward.body));
+});
+
+await test("open paths that join end to end form a region; trim and extend", () => {
+  const L = (id, a, b) => ({ id, kind: "poly", open: true, points: [a, b] });
+  const box = ext([L("a", [0, 0], [10, 0]), L("b", [10, 0], [10, 10]), L("c", [0, 10], [10, 10]), L("d", [0, 10], [0, 0])]);
+  okAll(box, "four lines");
+  assert.ok(Math.abs(vol(box.body) - 100) < 1e-6, "chained square " + vol(box.body));
+  // keyhole: circle overlapping the top of a rectangle; trim the arc inside and the edge inside
+  const rect = { id: "r", kind: "rect", cx: 0, cy: 0, w: 10, h: 20 };
+  const circ = { id: "c", kind: "circle", cx: 0, cy: 10, d: 8 };
+  const t1 = trimShape(circ, [0, 7], [rect], num0); // the part of the circle inside the rectangle
+  assert.ok(!t1.error && t1.shapes.length === 1 && t1.shapes[0].open, JSON.stringify(t1));
+  const t2 = trimShape(rect, [0, 10], [circ], num0); // the top edge between the crossings
+  assert.ok(!t2.error && t2.shapes.length === 1, JSON.stringify(t2));
+  const key = ext([...t1.shapes, ...t2.shapes]);
+  okAll(key, "keyhole");
+  const expect = 200 + Math.PI * 16 * (1 - Math.acos(0) / Math.PI) ; // rectangle + upper half disc
+  assert.ok(Math.abs(vol(key.body) - expect) < 0.05, `keyhole ${vol(key.body)} vs ${expect}`);
+  // trimming a lone circle with nothing crossing deletes it
+  assert.deepEqual(trimShape({ id: "z", kind: "circle", cx: 50, cy: 50, d: 4 }, [52, 50], [rect], num0).shapes, []);
+  // extend a path end to the rectangle edge
+  const e = extendPath({ id: "p", kind: "poly", open: true, points: [[20, 0], [12, 0]] }, [12, 0], [rect], num0);
+  assert.deepEqual(e.shape.points[1], [5, 0]);
+});
+
+await test("projected body edges follow the body and can form profiles", () => {
+  const box = (w) => ({ id: "b", type: "primitive", shape: "box", w, d: 20, h: 10 });
+  const md = B.meshBody(B.rebuild({ features: [box(20)] }, { cache: false }).body);
+  const edgeRef = (pred) => { const e = md.edgeInfo.find(pred); return { p: e.m, t: e.type, adj: e.adj }; };
+  // the four top edges of the box, projected onto a sketch on the top face
+  const tops = ["n", "s", "e", "w"].map((k, i) => ({ id: "p" + i, kind: "proj", ref: edgeRef((e) => Math.abs(e.m[2] - 10) < 1e-6 && (k === "n" ? e.m[1] > 9 : k === "s" ? e.m[1] < -9 : k === "e" ? e.m[0] > 9 : e.m[0] < -9)) }));
+  const doc = (w) => ({ features: [box(w), { id: "s", type: "sketch", plane: { type: "face", ref: { p: [0, 0, 10], n: [0, 0, 1] } }, shapes: tops }, { id: "x", type: "extrude", sketch: "s", distance: 5, op: "new" }] });
+  const r = B.rebuild(doc(20), { cache: false });
+  okAll(r, "projection");
+  assert.equal(B.solidsOf(r.body).length, 2);
+  assert.ok(Math.abs(vol(r.body) - (4000 + 2000)) < 1e-3, "box + projected square extruded " + vol(r.body));
+  assert.ok(r.sketches.s.resolved.p0.fixed && r.sketches.s.resolved.p0.points.length === 2);
+  const wider = B.rebuild(doc(30), { cache: false });
+  okAll(wider, "projection after resize");
+  assert.ok(Math.abs(vol(wider.body) - (6000 + 3000)) < 1e-3, "follows the wider box " + vol(wider.body));
+  // a circular edge projects to a circle
+  const cyl = B.rebuild({ features: [{ id: "c", type: "primitive", shape: "cylinder", dia: 12, h: 5 }, sk("s", [{ id: "q", kind: "proj", ref: (() => { const m = B.meshBody(B.rebuild({ features: [{ id: "c", type: "primitive", shape: "cylinder", dia: 12, h: 5 }] }, { cache: false }).body); const e = m.edgeInfo.find((x) => x.type === "CIRCLE" && Math.abs(x.m[2] - 5) < 1e-6); return { p: e.m, t: e.type, adj: e.adj }; })() }])] }, { cache: false });
+  const q = cyl.sketches.s.resolved.q;
+  assert.ok(q && q.kind === "circle" && Math.abs(q.d - 12) < 1e-4, JSON.stringify(q));
+});
+
+await test("fillet stays attached when earlier dimensions change (topological matching)", () => {
+  const doc = (w, d, ref) => ({ features: [{ id: "b", type: "primitive", shape: "box", w, d, h: 10 }, { id: "f", type: "fillet", radius: 2, edges: [ref] }] });
+  const md = B.meshBody(B.rebuild({ features: [doc(20, 20).features[0]] }, { cache: false }).body);
+  const e = md.edgeInfo.find((x) => Math.abs(x.m[2] - 10) < 1e-6 && x.m[1] < -9); // top front edge
+  const ref = { p: e.m, t: e.type, adj: e.adj };
+  const big = B.rebuild(doc(40, 30, ref), { cache: false });
+  okAll(big, "resized");
+  const cut = 40 * 4 * (1 - Math.PI / 4); // fillet removes (r² − πr²/4) × length
+  assert.ok(Math.abs(vol(big.body) - (12000 - cut)) < 0.05, "fillet along the new 40 mm edge " + vol(big.body));
+  const old = B.rebuild(doc(40, 30, { p: e.m }), { cache: false });
+  assert.equal(old.results.f.ok, false, "a position-only reference is lost, as before");
+});
+
+await test("tangent and concentric constraints", () => {
+  const sh = [{ id: "l", kind: "poly", open: true, points: [[-10, 3], [10, 1]] }, { id: "c", kind: "circle", cx: 0, cy: 8, d: 6 }, { id: "k", kind: "circle", cx: 15, cy: 10, d: 4 }, { id: "m", kind: "circle", cx: 1, cy: 9, d: 2 }];
+  const r = solveSketch(sh, [{ type: "horizontal", e: { s: "l", e: 0 } }, { type: "tangent", e1: { s: "l", e: 0 }, s2: { s: "c" } }, { type: "tangent", s1: { s: "c" }, s2: { s: "k" } }, { type: "concentric", s1: { s: "c" }, s2: { s: "m" } }]);
+  assert.ok(r.ok, JSON.stringify(r));
+  const [A] = sh[0].points, C = sh[1], K = sh[2], M = sh[3];
+  assert.ok(Math.abs(Math.abs(C.cy - A[1]) - C.d / 2) < 1e-6, "line tangent to circle");
+  assert.ok(Math.abs(Math.hypot(K.cx - C.cx, K.cy - C.cy) - (C.d + K.d) / 2) < 1e-6, "circles touch");
+  assert.ok(Math.abs(M.cx - C.cx) < 1e-6 && Math.abs(M.cy - C.cy) < 1e-6, "concentric");
+  // line → arc tangency bends the arc (its bulge is solved)
+  const p = [{ id: "p", kind: "poly", open: true, points: [[0, 0], [10, 0], [20, 10]], bulges: { 1: 0.1 } }];
+  const r2 = solveSketch(p, [{ type: "tangent", e1: { s: "p", e: 0 }, e2: { s: "p", e: 1 } }, { type: "fix", a: { s: "p", p: 0 }, x: 0, y: 0 }, { type: "fix", a: { s: "p", p: 1 }, x: 10, y: 0 }, { type: "fix", a: { s: "p", p: 2 }, x: 20, y: 10 }]);
+  assert.ok(r2.ok && Math.abs(p[0].bulges[1] - Math.tan(Math.PI / 8)) < 1e-6, JSON.stringify([r2, p[0].bulges]));
+});
+
+await test("joints: rigid, revolute and slider between two bodies; interference", () => {
+  const base = [
+    { id: "a", type: "primitive", shape: "box", w: 40, d: 40, h: 10 },
+    { id: "b", type: "primitive", shape: "box", w: 10, d: 20, h: 4, position: [60, 0, 0], op: "new" },
+  ];
+  // put the small block's bottom face on the big block's top face
+  const j = (extra) => ({ id: "j", type: "joint", moving: { p: [60, 0, 0], n: [0, 0, -1], t: "PLANE" }, fixed: { p: [0, 0, 10], n: [0, 0, 1], t: "PLANE" }, kind: "rigid", ...extra });
+  const rigid = B.rebuild({ features: [...base, j()] }, { cache: false });
+  okAll(rigid, "rigid");
+  const mv = B.solidsOf(rigid.body)[1].boundingBox.bounds;
+  assert.ok(Math.abs(mv[0][2] - 10) < 1e-6 && Math.abs(mv[1][2] - 14) < 1e-6 && Math.abs(mv[0][0] + 5) < 1e-6, "sits centred on top " + JSON.stringify(mv));
+  assert.equal(rigid.results.j.info.moving, 1);
+  const rev = B.rebuild({ features: [...base, j({ kind: "revolute", value: 90 })] }, { cache: false });
+  const rb = B.solidsOf(rev.body)[1].boundingBox.bounds;
+  assert.ok(Math.abs(rb[1][0] - rb[0][0] - 20) < 1e-6 && Math.abs(rb[1][1] - rb[0][1] - 10) < 1e-6, "turned 90° " + JSON.stringify(rb));
+  const sl = B.rebuild({ features: [...base, j({ kind: "slider", value: 7, offset: 1 })] }, { cache: false });
+  assert.ok(Math.abs(B.solidsOf(sl.body)[1].boundingBox.bounds[0][2] - 18) < 1e-6, "slid 7 + offset 1");
+  const same = B.rebuild({ features: [...base, j({ moving: { p: [0, 0, 10], n: [0, 0, 1], t: "PLANE" } })] }, { cache: false });
+  assert.equal(same.results.j.ok, false);
+  // interference: none when resting on top, a clash when pushed into the block
+  assert.equal(B.interference(rigid.body).clashes.length, 0);
+  const clash = B.rebuild({ features: [...base, j({ offset: -2 })] }, { cache: false });
+  const ic = B.interference(clash.body);
+  assert.ok(ic.clashes.length === 1 && Math.abs(ic.clashes[0].volume - 400) < 1e-3, JSON.stringify(ic));
 });
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }

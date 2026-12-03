@@ -31,23 +31,31 @@ export const CONSTRAINT_INFO = {
   hdistance: { label: 'Horizontal distance', glyph: '↔', needs: ['point', 'point'] },
   vdistance: { label: 'Vertical distance', glyph: '↕', needs: ['point', 'point'] },
   angle: { label: 'Angle', glyph: '∠', needs: ['edge', 'edge'] },
+  tangent: { label: 'Tangent', glyph: 'T', needs: ['edge|size', 'edge|size'] },
+  concentric: { label: 'Concentric', glyph: '◎', needs: ['size', 'size'] },
+  diameter: { label: 'Diameter', glyph: 'Ø', needs: ['size'] },
 };
 
 // ---- variable table
 function buildVars(shapes, num) {
   const vars = []; // {get, set, v, fixed}
   const slot = new Map(); // key → index into vars, or a constant {c}
+  let fixed = false; // projected geometry: constant, never moved by the solver
   const add = (key, raw, write) => {
-    if (typeof raw === 'string') { slot.set(key, { c: num(raw, 0) }); return; }
+    if (fixed || typeof raw === 'string') { slot.set(key, { c: num(raw, 0) }); return; }
     slot.set(key, vars.length);
     vars.push({ v: Number(raw) || 0, write });
   };
   for (const s of shapes) {
-    if (s.kind === 'poly') {
+    fixed = !!s.fixed;
+    if (s.kind === 'offset' || s.kind === 'proj') continue;
+    if (s.kind === 'poly' || s.kind === 'spline') {
       (s.points || []).forEach((pt, i) => {
         add(`${s.id}:${i}:x`, pt[0], (v) => { pt[0] = v; });
         add(`${s.id}:${i}:y`, pt[1], (v) => { pt[1] = v; });
       });
+      // arc segments: their bulge is free too (so tangency can bend an arc)
+      for (const k of Object.keys(s.bulges || {})) add(`${s.id}:b:${k}`, s.bulges[k], (v) => { s.bulges[k] = v; });
     } else {
       add(`${s.id}:c:x`, s.cx ?? 0, (v) => { s.cx = v; });
       add(`${s.id}:c:y`, s.cy ?? 0, (v) => { s.cy = v; });
@@ -79,6 +87,11 @@ function compile(shapes, constraints, num) {
     const a = pt({ s: r.s, p: r.e }), b = pt({ s: r.s, p: (r.e + 1) % n });
     return a && b ? (x) => { const A = a(x), B = b(x); return [A, B]; } : null;
   };
+  // bulge of an edge (0 for a line) and its tangent directions at both ends
+  const bulgeOf = (r) => term(`${r.s}:b:${r.e}`) || (() => 0);
+  const rot = (d, t) => [d[0] * Math.cos(t) - d[1] * Math.sin(t), d[0] * Math.sin(t) + d[1] * Math.cos(t)];
+  const tangents = (e, bu) => (x) => { const [A, B] = e(x); const d = dir([A, B]), h = 2 * Math.atan(bu(x)); return { A, B, t0: rot(d, -h), t1: rot(d, h) }; };
+  const centre = (r) => pt({ s: r.s, p: 'c' });
   const size = (r) => (r && byId.has(r.s) ? term(`${r.s}:size`) : null);
   const len = ([A, B]) => Math.hypot(B[0] - A[0], B[1] - A[1]);
   const dir = ([A, B]) => { const l = len([A, B]) || 1e-12; return [(B[0] - A[0]) / l, (B[1] - A[1]) / l]; };
@@ -120,6 +133,35 @@ function compile(shapes, constraints, num) {
             const t = (val() * Math.PI) / 180;
             return Math.sin(Math.abs(a) - t);
           });
+          break;
+        }
+        case 'concentric': {
+          const a = centre(c.s1 || c.a), b = centre(c.s2 || c.b); if (!a || !b) throw 0;
+          push((x) => a(x)[0] - b(x)[0]); push((x) => a(x)[1] - b(x)[1]);
+          break;
+        }
+        case 'tangent': {
+          // line/arc edge ↔ circle, circle ↔ circle, or two edges meeting at a vertex
+          const E = [c.e1, c.e2].filter(Boolean), S = [c.s1, c.s2].filter(Boolean);
+          if (E.length === 1 && S.length === 1) {
+            const e = edge(E[0]), C = centre(S[0]), d = size(S[0]); if (!e || !C || !d) throw 0;
+            push((x) => { const [A, B] = e(x), P = C(x), u = dir([A, B]); return Math.abs(u[0] * (P[1] - A[1]) - u[1] * (P[0] - A[0])) - d(x) / 2; });
+          } else if (S.length === 2) {
+            const C1 = centre(S[0]), C2 = centre(S[1]), d1 = size(S[0]), d2 = size(S[1]); if (!C1 || !C2 || !d1 || !d2) throw 0;
+            push((x) => { const L = len([C1(x), C2(x)]); return c.inside ? L - Math.abs(d1(x) - d2(x)) / 2 : L - (d1(x) + d2(x)) / 2; });
+          } else if (E.length === 2) {
+            const e1 = edge(E[0]), e2 = edge(E[1]); if (!e1 || !e2) throw 0;
+            const T1 = tangents(e1, bulgeOf(E[0])), T2 = tangents(e2, bulgeOf(E[1]));
+            // the pair of ends that touch decides which tangents must agree
+            const x0 = vars.map((v) => v.v), g1 = T1(x0), g2 = T2(x0);
+            const ends = [[g1.B, g2.A, 't1', 't0', 1], [g1.A, g2.B, 't0', 't1', 1], [g1.B, g2.B, 't1', 't1', -1], [g1.A, g2.A, 't0', 't0', -1]];
+            let pick = ends[0], bd = Infinity;
+            for (const q of ends) { const dd = len([q[0], q[1]]); if (dd < bd) { bd = dd; pick = q; } }
+            const [, , k1, k2, sg] = pick;
+            if (!(bd < 1e-6)) throw 0; // the two edges must share an end
+            void sg;
+            push((x) => { const a = T1(x)[k1], b = T2(x)[k2]; return a[0] * b[1] - a[1] * b[0]; });
+          } else throw 0;
           break;
         }
         case 'fix': { const a = pt(c.a); if (!a) throw 0; push((x) => a(x)[0] - num(c.x, 0)); push((x) => a(x)[1] - num(c.y, 0)); break; }

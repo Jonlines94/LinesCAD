@@ -78,6 +78,11 @@ self.onmessage = async (ev) => {
     await ready;
     if (msg.type === 'rebuild') await rebuildMsg(msg);
     else if (msg.type === 'export') await exportMsg(msg);
+    else if (msg.type === 'interference') {
+      await B.prepare(msg.doc);
+      const { body } = B.rebuild(msg.doc);
+      self.postMessage({ type: 'interference', id: msg.id, result: body ? B.interference(body) : { count: 0, clashes: [] } });
+    }
   } catch (e) {
     self.postMessage({ type: 'error', id: msg.id, error: String(e && e.message || e) });
   }
