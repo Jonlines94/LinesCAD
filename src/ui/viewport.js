@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CameraController } from './camera.js';
+import { LiveComposer, studioEnvironment, applyPreset, DEFAULT_MATERIAL } from './render.js';
 
 // per-theme scene colours (COL.measure etc. are updated by setTheme)
 const THEMES = {
@@ -64,8 +65,10 @@ export class Viewport {
     this.scene = new THREE.Scene();
     this.theme = 'light';
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this._envs = { room: pmrem.fromScene(new RoomEnvironment(), 0.04).texture, studio: pmrem.fromScene(studioEnvironment(), 0.03).texture };
+    this.scene.environment = this._envs.studio;
     pmrem.dispose();
+    this.realistic = true; this.materialKey = DEFAULT_MATERIAL;
     this.cam = new CameraController(this.dom, () => this.requestRender());
 
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x3a4450, 0.6);
@@ -126,7 +129,41 @@ export class Viewport {
     this.renderer.setSize(w, h, false);
     this.dom.style.width = w + 'px'; this.dom.style.height = h + 'px';
     this.cam.resize();
+    if (this._composer) this._composer.setSize(w, h, this.renderer.getPixelRatio());
     this.requestRender();
+  }
+
+  // realistic: physical materials + studio reflections + ambient occlusion (off = plain fast shading)
+  setRealistic(on) { this.realistic = !!on; this.scene.environment = on ? this._envs.studio : this._envs.room; this._applyMaterials(); }
+  setMaterial(key) { this.materialKey = key || DEFAULT_MATERIAL; this._applyMaterials(); }
+  _useComposer() { return this.realistic && this.style !== 'wireframe' && this.style !== 'xray' && !this.ghost && !!this.mesh && this.mesh.visible; }
+  _draw(cam = this.camera) {
+    if (this._useComposer()) {
+      try {
+        if (!this._composer) {
+          this._composer = new LiveComposer(this.renderer, this.scene, cam, () => this._aoOnlyBody());
+          this._composer.setSize(this.container.clientWidth, this.container.clientHeight, this.renderer.getPixelRatio());
+        }
+        this._composer.setCamera(cam);
+        if (this.meshData?.bounds && this._aoBoxFor !== this.meshData) {
+          this._aoBoxFor = this.meshData;
+          const b = this.meshData.bounds, pad = Math.max(1, Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]) * 0.1);
+          this._composer.setSceneBox(new THREE.Box3(new THREE.Vector3(...b[0]).addScalar(-pad), new THREE.Vector3(...b[1]).addScalar(pad)));
+          const r = pad * 10;
+          this._composer.ao.updateGtaoMaterial({ radius: Math.max(0.5, r * 0.12), thickness: Math.max(0.5, r * 0.06) });
+        }
+        this._composer.render();
+        return;
+      } catch (e) { console.warn('AO disabled:', e); this.realistic = false; this._composer = null; }
+    }
+    this.renderer.render(this.scene, cam);
+  }
+  // hide everything but the solid body while the AO pass looks at the scene; returns an undo
+  _aoOnlyBody() {
+    const hidden = [];
+    for (const g of this.world.children) if (g !== this.bodyGroup && g.visible) { g.visible = false; hidden.push(g); }
+    if (this.shadowCatcher.visible) { this.shadowCatcher.visible = false; hidden.push(this.shadowCatcher); }
+    return () => { for (const g of hidden) g.visible = true; };
   }
 
   setPerspective(on) { this.cam.setPerspective(on); this.requestRender(); }
@@ -149,7 +186,7 @@ export class Viewport {
     this._scaleOverlays();
     this._scaleManip();
     this._updateGrid();
-    this.renderer.render(this.scene, c);
+    this._draw(c);
     this._placeLabels();
     this._placeLabels(this._annoLabels);
     this._placeManipLabel();
@@ -284,7 +321,7 @@ export class Viewport {
       geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
       geo.computeBoundingSphere(); geo.computeBoundingBox();
-      const mat = new THREE.MeshStandardMaterial({ color: this.bodyColor, metalness: 0.05, roughness: 0.42, envMapIntensity: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.FrontSide });
+      const mat = new THREE.MeshPhysicalMaterial({ color: this.bodyColor, metalness: 0.05, roughness: 0.42, envMapIntensity: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.FrontSide });
       this.mesh = new THREE.Mesh(geo, mat);
       // back faces drawn in a flat colour: inside a section cut this reads as the cut face
       this.cap = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: COL.cap, side: THREE.BackSide }));
@@ -649,6 +686,10 @@ export class Viewport {
       m.transparent = ghost;
       m.opacity = ghost ? 0.22 : 1;
       m.depthWrite = !ghost;
+      if (this.realistic && !ghost) {
+        const p = applyPreset(m, this.materialKey, this.bodyColor);
+        if (p.opacity) { m.transparent = true; m.opacity = p.opacity; m.depthWrite = false; }
+      } else { m.metalness = 0.05; m.roughness = 0.42; m.clearcoat = 0; m.sheen = 0; m.envMapIntensity = 0.9; }
       m.color.setHex(ghost ? COL.ghost : this.bodyColor);
       m.clippingPlanes = clip;
       // overhang analysis: colour downward-facing surfaces steeper than the limit
@@ -1059,10 +1100,12 @@ export class Viewport {
     const pr = r.getPixelRatio();
     r.setPixelRatio(pr * scale);
     r.setSize(w, h, false);
-    this.renderer.render(this.scene, this.camera);
+    if (this._composer) this._composer.setSize(w, h, pr * scale);
+    this._draw();
     const url = this.dom.toDataURL('image/png');
     r.setPixelRatio(pr);
     r.setSize(w, h, false);
+    if (this._composer) this._composer.setSize(w, h, pr);
     this.render();
     return url;
   }

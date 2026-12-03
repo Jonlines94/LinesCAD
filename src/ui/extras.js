@@ -7,6 +7,7 @@ import { fmt } from './expr.js';
 import { newId, N, arcPoints } from './sketch.js';
 import { CONSTRAINT_INFO } from '../core/solver.js';
 import { EXAMPLES } from './examples.js';
+import { MATERIALS, renderImage } from './render.js';
 import { V } from '../core/build.js';
 import { evaluate, isPlainNumber, resolveParams, NAME_RE, isReservedName } from '../core/expr.js';
 const TOOL_HINT = { poly: 'Click points along the face · click the first point to close', rect2: 'Click the opposite corner (or type sizes in the panel)', circle: 'Click a point on the circle' };
@@ -17,6 +18,10 @@ const D2R = Math.PI / 180;
 const STYLES = [['shaded-edges', 'Shaded with edges'], ['shaded', 'Shaded'], ['wireframe', 'Wireframe'], ['xray', 'X-ray']];
 const SWATCHES = ['#b8c4d0', '#e8e8e8', '#3c3f44', '#d94a4a', '#e8833a', '#f2c94c', '#6fcf97', '#2f9e6e', '#56ccf2', '#2f80ed', '#7f6df2', '#d96fb6', '#d9a066', '#8d6e63', '#7fb3d5', '#9aa6b2'];
 
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16), f = (c) => Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k);
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
 function ago(t) {
   const s = Math.round((Date.now() - t) / 1000);
   if (s < 60) return 'just now';
@@ -45,6 +50,7 @@ export function installExtras(App, { host, VERSION }) {
       this.vp.setBed(s.showBed ? s.bed : null);
       this.vp.setPerspective(!!s.perspective);
       this.vp.setStyle(s.style || 'shaded-edges');
+      if (this.vp.realistic !== (s.realistic !== false)) this.vp.setRealistic(s.realistic !== false);
       if (this.doc) this.renderAnnotations();
     },
     applyTheme() {
@@ -72,6 +78,7 @@ export function installExtras(App, { host, VERSION }) {
         { k: 'showBed', label: 'Show print bed', type: 'check' },
         { k: 'overhangAngle', label: 'Overhang limit', type: 'num', unit: '°', min: 1, max: 89, help: 'Faces leaning further than this from vertical are shown red by Overhangs.' },
         { k: 'perspective', label: 'Perspective camera', type: 'check' },
+        { k: 'realistic', label: 'Realistic graphics', type: 'check', help: 'Real materials, studio reflections and ambient occlusion. Turn off on slow PCs.' },
         { k: 'style', label: 'Visual style', type: 'select', options: STYLES },
         { k: 'filament.density', label: 'Filament density', type: 'num', unit: 'g/cm³', min: 0.5, max: 3, help: 'PLA 1.24 · PETG 1.27 · ABS 1.04 · ASA 1.07 · TPU 1.21' },
         { k: 'filament.price', label: 'Filament price per kg', type: 'num', min: 0 },
@@ -278,6 +285,7 @@ export function installExtras(App, { host, VERSION }) {
         [nb > 1 ? `3MF — ${nb} bodies as separate parts` : '3MF — best for modern slicers', () => this.exportAs('3mf')],
         ['STEP — exact geometry for other CAD', () => this.exportAs('step')],
         ['PNG image of the view', () => this.saveImage()],
+        ['Photo-realistic render…', () => this.renderImageDialog()],
       ]);
     },
     helpMenu(anchor) {
@@ -316,6 +324,10 @@ export function installExtras(App, { host, VERSION }) {
         C('Top view', () => this.vp.cam.viewFrom([0, 0, 1], [0, 1, 0]), '', true, 'View'), C('Front view', () => this.vp.cam.viewFrom([0, -1, 0]), '', true, 'View'), C('Right view', () => this.vp.cam.viewFrom([1, 0, 0]), '', true, 'View'),
         C('Toggle perspective / orthographic', () => { this.settings.perspective = !this.settings.perspective; this.saveSettings(); this.renderViewButtons(); }, '', true, 'View'),
         ...STYLES.map(([k, l]) => C(`Visual style: ${l}`, () => { this.settings.style = k; this.saveSettings(); this.renderViewButtons(); }, '', true, 'View')),
+        C('Render (photo-realistic image)…', () => this.renderImageDialog(), '', m, 'Render'),
+        C('Workspace: Design (3D parts)', () => this.setWorkspace('design'), '', true, 'Workspace'),
+        C('Workspace: Electronics — network designer', () => this.setWorkspace('electronics', 'network'), '', true, 'Workspace'),
+        C('Workspace: Electronics — circuit designer', () => this.setWorkspace('electronics', 'circuit'), '', true, 'Workspace'),
         C('Settings…', () => this.settingsDialog(), '', true, 'App'), C('Keyboard shortcuts', () => this.shortcuts(), '?', true, 'App'), C('Welcome screen and examples', () => this.showWelcome(), '', true, 'App'), C('About LinesCAD', () => this.about(), '', true, 'App'), C('Check for updates', () => this.checkForUpdates(true), '', true, 'App'),
         ...EXAMPLES.map((ex) => C(`Open example: ${ex.name}`, () => this.openExample(ex), '', true, 'Examples')),
       ];
@@ -376,6 +388,7 @@ export function installExtras(App, { host, VERSION }) {
         ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['P', 'Push/Pull a face or an area of a sketch (drag, or type a distance) · N inside it = new component'], ['L / R / C', 'Line / Rectangle / Circle straight onto any flat face (or the ground) — then P to Push/Pull'], ['F', 'Fillet'], ['M', 'Measure / tape — guides and kept measurements'], ['H', 'Hole'], ['J', 'Joint'], ['Shift+P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
         ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['O', 'Path (open, for sweeps)'], ['N', 'Spline'], ['Shift+O', 'Offset'], ['X', 'Trim'], ['J', 'Project body edges'], ['A', 'Line / tangent arc while drawing'], ['D', 'Dimension constraint'], ['Drag a vertex', 'Reshape (respects constraints)'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
         ['Measure (M)', [['T / D', 'Switch Tape / Object · Dimension'], ['Drag a guide or measurement', 'Move it (snaps); type a number after for an exact move'], ['Click', 'Add a point (snaps to corners, midpoints, centres, faces, grid)'], ['Type + Enter', 'Measure out an exact length'], ['Shift', 'Lock to the nearest axis'], ['X / Y / Z', 'Lock to an axis'], ['Alt', 'Free point (no grid snap)'], ['Backspace', 'Undo point'], ['Esc', 'Clear / finish']]],
+        ['Electronics', [['N / C', 'Network / circuit designer'], ['W', 'Connect devices (network) · draw wires (circuit)'], ['T', 'Trace the path between two devices'], ['R', 'Rotate part (also while placing)'], ['/', 'Flip the bend of the wire being drawn'], ['F5', 'Live simulation on / off'], ['Click a switch', 'Toggle it (hold a push button)'], ['Shift + place', 'Keep placing the same part'], ['Ctrl+D / Ctrl+A', 'Duplicate / select all'], ['Space or right drag', 'Pan']]],
         ['Mouse', [['Left drag', 'Rotate (pan in sketches)'], ['Right / middle drag', 'Pan'], ['Shift + right drag', 'Rotate'], ['Wheel', 'Zoom at cursor']]],
         ['Fields', [['Expressions', 'Any number field: 20/2+3, 1in, W*2, sqrt(…)'], ['Up / Down', 'Step value (Shift ×10, Alt ×0.1)']]],
       ];
@@ -444,19 +457,74 @@ export function installExtras(App, { host, VERSION }) {
     // ======================================================== appearance
     async appearanceDialog() {
       if (this.mode !== 'model') return;
-      const before = this.doc.appearance?.color || '#b8c4d0';
-      let cur = before;
-      const preview = (c) => { cur = c; this.vp.setBodyColor(parseInt(c.slice(1), 16)); for (const s of sw.children) s.classList.toggle('on', s.dataset.c === c); input.value = c; };
+      const before = { color: this.doc.appearance?.color || '#b8c4d0', material: this.doc.appearance?.material || 'pla' };
+      let cur = { ...before };
+      const show = () => {
+        this.vp.setMaterial(cur.material); this.vp.setBodyColor(parseInt(cur.color.slice(1), 16));
+        for (const s2 of sw.children) s2.classList.toggle('on', s2.dataset.c === cur.color);
+        for (const m of mats.children) m.classList.toggle('on', m.dataset.k === cur.material);
+        input.value = cur.color;
+      };
+      const mats = el('div', { class: 'mats' });
+      for (const [k, m] of Object.entries(MATERIALS)) {
+        const c = m.color || cur.color;
+        const metal = m.metalness > 0.5;
+        const ball = el('span', { class: 'ball', style: { background: `radial-gradient(circle at 32% 28%, #fff ${metal ? 2 : 0}%, ${c} ${metal ? 22 : 38}%, ${shade(c, metal ? -0.55 : -0.35)} 100%)`, opacity: m.opacity ? 0.6 : 1 } });
+        const b = el('button', { class: 'mat', 'data-k': k, title: m.label }, ball, el('span', { text: m.label }));
+        b.addEventListener('click', () => { cur.material = k; if (m.color) cur.color = m.color; show(); });
+        mats.append(b);
+      }
       const sw = el('div', { class: 'swatches' });
-      for (const c of SWATCHES) { const b = el('button', { class: 'sw', 'data-c': c, style: { background: c }, title: c }); b.addEventListener('click', () => preview(c)); sw.append(b); }
-      const input = el('input', { type: 'color', value: before });
-      input.addEventListener('input', () => preview(input.value));
-      const box = el('div', {}, el('p', { class: 'note', text: 'Body colour — saved with the design and used for the view and screenshots (STL has no colour).' }), sw, el('div', { class: 'row' }, el('label', { text: 'Custom' }), input));
-      preview(before);
-      const ok = await this.modal('Appearance', box, [{ label: 'Cancel', value: false, cancel: true }, { label: 'OK', value: true, primary: true }]);
-      if (!ok) { this.vp.setBodyColor(parseInt(before.slice(1), 16)); return; }
-      this.doc.appearance = { ...(this.doc.appearance || {}), color: cur };
+      for (const c of SWATCHES) { const b = el('button', { class: 'sw', 'data-c': c, style: { background: c }, title: c }); b.addEventListener('click', () => { cur.color = c; show(); }); sw.append(b); }
+      const input = el('input', { type: 'color', value: before.color });
+      input.addEventListener('input', () => { cur.color = input.value; show(); });
+      const box = el('div', {}, el('p', { class: 'note', text: 'Material and colour — saved with the design and used for the view, screenshots and renders (STL has no colour).' }), mats,
+        el('div', { class: 'sub', text: 'Colour' }), sw, el('div', { class: 'row' }, el('label', { text: 'Custom' }), input));
+      show();
+      const ok = await this.modal('Material', box, [{ label: 'Cancel', value: false, cancel: true }, { label: 'OK', value: true, primary: true }]);
+      if (!ok) { this.vp.setMaterial(before.material); this.vp.setBodyColor(parseInt(before.color.slice(1), 16)); return; }
+      this.doc.appearance = { ...(this.doc.appearance || {}), color: cur.color, material: cur.material };
       this.commit();
+    },
+
+    // ======================================================== render
+    renderTo(opts) { return renderImage(this.vp, opts); },
+    async renderImageDialog() {
+      if (this.mode !== 'model' || !this.vp.meshData) { this.toast('Make a part first — then Render', 'warn'); return; }
+      const o = this._renderOpts || (this._renderOpts = { size: 'fhd', quality: 'high', background: 'studio', shadows: true, edges: false });
+      const fields = [
+        { k: 'size', label: 'Size', type: 'select', options: [['view', 'Same as view (×2)'], ['fhd', '1920 × 1080'], ['qhd', '2560 × 1440'], ['uhd', '3840 × 2160 (4K)'], ['sq', '2048 × 2048 square']] },
+        { k: 'quality', label: 'Quality', type: 'seg', options: [['draft', 'Draft'], ['high', 'High'], ['best', 'Best']] },
+        { k: 'background', label: 'Background', type: 'select', options: [['studio', 'Studio (light)'], ['white', 'White'], ['grey', 'Grey'], ['dark', 'Dark'], ['transparent', 'Transparent (PNG)']] },
+        { k: 'shadows', label: 'Soft shadows', type: 'check' },
+        { k: 'edges', label: 'Show edges', type: 'check' },
+      ];
+      const box = el('div', {}, el('p', { class: 'note', text: 'Renders the current view with soft area-light shadows, ambient occlusion, studio reflections and anti-aliasing. Change the material with Manage → Material.' }));
+      renderForm(box, o, fields, () => {});
+      const go = await this.modal('Render', box, [{ label: 'Cancel', value: false, cancel: true }, { label: 'Render', value: true, primary: true }]);
+      if (!go) return;
+      const vw = this.vp.container.clientWidth, vh = this.vp.container.clientHeight;
+      const [W, H] = { view: [vw * 2, vh * 2], fhd: [1920, 1080], qhd: [2560, 1440], uhd: [3840, 2160], sq: [2048, 2048] }[o.size] || [1920, 1080];
+      const samples = { draft: 16, high: 64, best: 160 }[o.quality] || 64;
+      $('#busy').hidden = false; $('#busy-text').textContent = 'Rendering…';
+      let canvas = null;
+      const t0 = performance.now();
+      try {
+        canvas = await renderImage(this.vp, { width: Math.round(W), height: Math.round(H), samples, background: o.background, shadows: o.shadows, edges: o.edges,
+          onProgress: (i, n) => { $('#busy-text').textContent = `Rendering… ${Math.round(i / n * 100)}%`; } });
+      } catch (e) { this.toast('Render failed: ' + e.message, 'error'); return; } finally { $('#busy').hidden = true; $('#busy-text').textContent = 'Rebuilding…'; }
+      if (!canvas) return;
+      const url = canvas.toDataURL('image/png');
+      this._lastRender = url;
+      const img = el('img', { class: 'render-out', src: url, alt: 'Render' });
+      const info = el('p', { class: 'note', text: `${canvas.width} × ${canvas.height} px · ${samples} samples · ${((performance.now() - t0) / 1000).toFixed(1)} s` });
+      const save = await this.modal('Render', el('div', {}, img, info), [{ label: 'Close', value: false, cancel: true }, { label: 'Render again…', value: 'again' }, { label: 'Save PNG', value: true, primary: true }]);
+      if (save === 'again') return this.renderImageDialog();
+      if (!save) return;
+      try {
+        const p = await host.exportFile({ suggestedName: `${this.docName} render.png`, ext: 'png', data: dataUrlBytes(url) });
+        if (p) this.toast(`Saved ${String(p).split(/[\\/]/).pop()}`);
+      } catch (e) { this.toast('Could not save the image: ' + e.message, 'error'); }
     },
 
     // ======================================================== import

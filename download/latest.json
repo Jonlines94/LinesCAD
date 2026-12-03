@@ -1,8 +1,8 @@
 {
-  "version": "0.9.2",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.9.2-portable.exe",
-  "sha256": "9dc2757e50075647e4c7f791b60836db837d4f25b587adf51c1a5efdbec87bb1",
-  "size": 115341170,
+  "version": "0.10.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.10.0-portable.exe",
+  "sha256": "3704bbe8d06d34b055a3a7c96d9a2aad2e83226f6b26cda0b2ffff5773313d59",
+  "size": 115375449,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Drawing on a face of a solid (including the bottom) now works like SketchUp; drawing snaps to the part's centres, corners, midpoints and edges; Push/Pull snaps to the level of other faces."
+  "notes": "Realistic graphics: real materials (plastics, steel, aluminium, brass\u2026), studio reflections and ambient occlusion, plus a photo-realistic Render with soft shadows. New Electronics workspace: network designer (routers, switches, Wi-Fi, PoE, IP plan, checks, BOM) and circuit designer with a live simulation."
 }

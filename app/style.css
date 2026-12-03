@@ -420,3 +420,60 @@ ul.clashes { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }
 #bodies .blist li.on { background: var(--accent-soft, rgba(47,140,255,.14)); }
 #bodies .bactions { display: flex; gap: 6px; padding: 6px 10px 8px; }
 #bodies .bactions .mini { flex: 1; }
+
+/* material picker + render output */
+.mats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 16px; max-height: 300px; overflow: auto; }
+.mats .mat { display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 8px; border: 1px solid var(--line, #ccd); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
+.mats .mat.on { border-color: var(--accent, #2f8cff); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #2f8cff) 30%, transparent); }
+.mats .ball { width: 24px; height: 24px; border-radius: 50%; flex: none; box-shadow: inset 0 -2px 4px rgba(0,0,0,.25); }
+.modal .sub { margin: 10px 16px 0; font-weight: 600; font-size: 12px; opacity: .8; }
+.render-out { display: block; max-width: min(78vw, 1100px); max-height: 64vh; margin: 8px auto; border-radius: 6px; background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+
+/* workspace switcher */
+.rg.wsg { justify-content: center; padding: 0 8px; }
+.ws { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg3); color: var(--fg); font-weight: 700; letter-spacing: .5px; font-size: 12px; cursor: pointer; }
+.ws:hover { border-color: var(--accent); }
+.ws .ic { color: var(--icon); display: flex; }
+.ws .caret { opacity: .6; font-size: 10px; }
+
+/* electronics workspace */
+#main { position: relative; }
+#main.elec-on > :not(#elec) { display: none !important; }
+#elec { display: flex; flex: 1; min-width: 0; min-height: 0; }
+#elec[hidden] { display: none; }
+.el-lib { width: 236px; background: var(--bg2); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.el-search { margin: 8px 10px 4px; }
+.el-items { overflow-y: auto; padding: 0 8px 12px; }
+.el-cat { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--fg3); font-weight: 600; margin: 12px 4px 6px; }
+.el-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.el-tile { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 5px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; font-size: 10.5px; line-height: 1.15; text-align: center; }
+.el-tile:hover { background: var(--bg3); border-color: var(--line); }
+.el-tile.on { border-color: var(--accent); background: #2f8cff1c; }
+.el-tile svg { color: var(--fg); }
+.el-canvas { flex: 1; position: relative; min-width: 0; }
+.el-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+.el-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: var(--overlay); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; color: var(--fg2); font-size: 12px; pointer-events: none; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+.el-props { width: 290px; background: var(--bg2); border-left: 1px solid var(--line); overflow-y: auto; }
+.el-props h4 { margin: 14px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--fg3); font-weight: 600; }
+.el-props .row { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: 6px; margin: 6px 12px; }
+.el-props .row label { color: var(--fg2); font-size: 12px; }
+.el-props .row .unit { color: var(--fg3); font-size: 11px; max-width: 90px; }
+.el-props .note { color: var(--fg2); margin: 10px 12px; }
+.el-props .note.ok { color: var(--ok-fg); }
+.el-props .note.warn { color: var(--warn-fg); }
+.el-actions { display: flex; gap: 6px; margin: 12px; }
+.el-actions button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg3); color: var(--fg); cursor: pointer; }
+.el-actions button.danger { color: var(--err-fg); }
+.el-table { width: calc(100% - 24px); margin: 4px 12px; border-collapse: collapse; font-size: 12px; }
+.el-table td { padding: 4px 2px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.el-table td:last-child { text-align: right; color: var(--fg2); }
+.el-issues, .el-list { list-style: none; margin: 4px 8px; padding: 0; font-size: 12px; }
+.el-issues li, .el-list li { padding: 5px 8px 5px 22px; border-radius: 6px; cursor: pointer; position: relative; }
+.el-issues li:hover, .el-list li:hover { background: var(--bg3); }
+.el-issues li::before { position: absolute; left: 6px; top: 5px; font-weight: 700; }
+.el-issues li.err { color: var(--err-fg); } .el-issues li.err::before { content: '✖'; }
+.el-issues li.warn { color: var(--warn-fg); } .el-issues li.warn::before { content: '⚠'; }
+.el-issues li.info { color: var(--fg2); } .el-issues li.info::before { content: 'i'; font-style: italic; }
+.el-list li { padding-left: 8px; }
+.el-handle { opacity: 0; transition: opacity .12s; }
+g[data-kind="dev"]:hover .el-handle { opacity: 1; }

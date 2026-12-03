@@ -8,6 +8,7 @@ import { fmt } from './expr.js';
 import { STD_PLANES, frameFromNormal, V, holeSpec, THREAD_SIZES } from '../core/build.js';
 import { resolveParams } from '../core/expr.js';
 import { installExtras } from './extras.js';
+import { Electronics } from './electronics.js';
 
 /* global __APP_VERSION__ */
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
@@ -260,6 +261,9 @@ class App {
     this.lastStats = null;
 
     this.vp = new Viewport($('#viewport'));
+    this.host = host;
+    this.workspace = 'design';
+    this.elec = new Electronics(this, $('#main'));
     this.vp.onHome = () => this.homeView();
     this.applySettings();
     this.editor = new SketchEditor(this);
@@ -314,7 +318,15 @@ class App {
     this.hIdx = this.hist.length - 1;
     this.afterChange();
   }
-  afterChange() { this.updateTitle(); this.renderTree(); this.requestRebuild(); this.scheduleAutosave(); this.renderAnnotations(); }
+  setWorkspace(ws, tab) {
+    if (ws === 'electronics' && this.mode !== 'model') { if (this.mode === 'pushpull') this.endPushPull(); else if (this.mode === 'measure') this.endMeasure(); else if (this.mode === 'draw') this.endDraw(); else if (this.session) this.endSession(false); }
+    this.workspace = ws;
+    this.hideWelcome?.();
+    this.elec.show(ws === 'electronics', tab);
+    this.renderRibbon();
+    if (ws === 'design') { this.vp.resize(); this.vp.requestRender(); }
+  }
+  afterChange() { if (this.elec?.active) this.elec.refresh(); this.updateTitle(); this.renderTree(); this.requestRebuild(); this.scheduleAutosave(); this.renderAnnotations(); }
 
   // resolved user parameters (name → value); shared by forms, sketch editor and labels
   get scope() {
@@ -472,6 +484,7 @@ class App {
       $('#st-size').textContent = 'No body'; $('#st-vol').textContent = ''; $('#st-mass').textContent = ''; $('#st-bed').textContent = '';
     }
     this.vp.setBodyColor(parseInt((this.doc.appearance?.color || '#b8c4d0').slice(1), 16));
+    if (this.vp.materialKey !== (this.doc.appearance?.material || 'pla')) this.vp.setMaterial(this.doc.appearance?.material);
     if (this.measure) this.refreshMeasure();
     if (this.sectionState) this.renderInspect();
     $('#st-time').textContent = `rebuild ${r.ms} ms${r.reused ? ` · ${r.reused} cached` : ''}`;
@@ -912,6 +925,12 @@ class App {
     const group = (title, ...btns) => el('div', { class: 'rg' }, el('div', { class: 'rg-btns' }, ...btns), el('div', { class: 'rg-title', text: title }));
     const brand = el('div', { class: 'brand' }, el('div', { class: 'logo', text: 'L' }), el('div', {}, el('b', { text: 'LinesCAD' }), el('small', { text: 'Lines Dev Ltd' })));
     r.append(brand);
+    if (this.mode !== 'sketch') {
+      const ws = this.workspace === 'electronics';
+      const wb = el('button', { class: 'ws', title: 'Switch workspace' }, el('span', { class: 'ic', html: icon(ws ? 'electronics' : 'design', 20) }), el('span', { text: ws ? 'ELECTRONICS' : 'DESIGN' }), el('span', { class: 'caret', text: '▾' }));
+      wb.addEventListener('click', () => { const b = wb.getBoundingClientRect(); this.contextMenu(b.left, b.bottom + 4, [['Design — 3D parts', () => this.setWorkspace('design')], ['Electronics — network designer', () => this.setWorkspace('electronics', 'network')], ['Electronics — circuit designer', () => this.setWorkspace('electronics', 'circuit')]]); });
+      r.append(el('div', { class: 'rg wsg' }, wb));
+    }
 
     if (this.mode === 'sketch') {
       const e = this.editor;
@@ -928,6 +947,16 @@ class App {
       return;
     }
     const busy = this.mode !== 'model';
+    if (this.workspace === 'electronics') {
+      const small2 = (name, title, fn) => { const b = el('button', { class: 'qb', title, html: icon(name, 17) }); b.addEventListener('click', fn); return b; };
+      r.append(el('div', { class: 'rg qa' }, el('div', { class: 'qa-grid' },
+        small2('new', 'New (Ctrl+N)', () => this.newDoc()), small2('open', 'Open (Ctrl+O)', () => this.open()), small2('save', 'Save (Ctrl+S)', (e) => this.save(e.shiftKey)),
+        small2('undo', 'Undo (Ctrl+Z)', () => this.undo()), small2('redo', 'Redo (Ctrl+Y)', () => this.redo()), small2('search', 'Command search (Ctrl+K)', () => this.palette())),
+      el('div', { class: 'rg-title', text: 'File' })));
+      this.elec.ribbon(r, btn, group);
+      r.append(el('div', { class: 'grow' }), group('Help', btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))));
+      return;
+    }
     const small = (name, title, fn) => { const b = el('button', { class: 'qb', title, html: icon(name, 17) }); b.addEventListener('click', fn); return b; };
     const qa = el('div', { class: 'rg qa' }, el('div', { class: 'qa-grid' },
       small('new', 'New (Ctrl+N)', () => this.newDoc()), small('open', 'Open (Ctrl+O)', () => this.open()), small('save', 'Save (Ctrl+S) · Shift-click: Save As', (e) => this.save(e.shiftKey)),
@@ -961,7 +990,8 @@ class App {
         btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Overhangs: highlight areas that need support', cmp: true }),
         btn('print', 'Slicer', () => this.sendToSlicer(), { disabled: busy, title: 'Open the part in your slicer (3MF)' }),
         btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: 'Export STL, 3MF, STEP or an image' })),
-      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Colour', () => this.appearanceDialog(), { disabled: busy, title: 'Body colour', cmp: true }),
+      group('Render', btn('render', 'Render', () => this.renderImageDialog(), { disabled: busy || !this.vp.meshData, title: 'Photo-realistic render: soft shadows, ambient occlusion, studio lighting — saved as a PNG' })),
+      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Material', () => this.appearanceDialog(), { disabled: busy, title: 'Material and colour (plastic, steel, aluminium, brass…)', cmp: true }),
         btn('versions', 'Versions', () => this.versionsDialog(), { disabled: busy, title: 'Versions: save and restore named versions of this design', cmp: true })),
       el('div', { class: 'grow' }),
       group('Help', btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))),
@@ -1679,7 +1709,7 @@ class App {
   }
 
   loadDoc(doc, path) {
-    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {}, ...(doc.annotations ? { annotations: doc.annotations } : {}) };
+    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {}, ...(doc.annotations ? { annotations: doc.annotations } : {}), ...(doc.electronics ? { electronics: doc.electronics } : {}) };
     this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
     this.filePath = path; this._exampleName = null; this.treeSel = null; this.versions = []; this.results = {}; this.sketchData = {};
     this.clearSel(); this._fitNext = true;
@@ -1778,6 +1808,7 @@ class App {
       if (ctrl && k === 'n') { e.preventDefault(); this.newDoc(); return; }
       if (ctrl && k === 'k') { e.preventDefault(); this.palette(); return; }
       if (e.key === 'F12') { host.toggleDevTools(); return; }
+      if (e.key === 'F6' && this.workspace === 'electronics') { this.elec.fit(); return; }
       if (e.key === 'F6') { this.mode === 'sketch' ? this.fitSketch() : this.vp.cam.fit(this.vp.meshData?.bounds); return; }
       if (typing) {
         if (e.key === 'Escape') e.target.blur();
@@ -1787,6 +1818,7 @@ class App {
       }
       if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (ctrl && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if (this.workspace === 'electronics') { if (e.key === '?') this.shortcuts(); else if (this.elec.onKey(e)) e.preventDefault(); return; }
       if (ctrl && k === 'd' && this.mode === 'sketch') { e.preventDefault(); this.editor.duplicate(); return; }
       if (ctrl) return;
       if (e.key === '?') { this.shortcuts(); return; }
@@ -1832,7 +1864,7 @@ class App {
 installExtras(App, { host, Kernel, EXAMPLES: null, VERSION, TYPE_NAMES, clone, featureFields });
 
 // ---------------------------------------------------------------- settings (per user, this PC)
-const DEFAULT_SETTINGS = { theme: 'light', autoUpdate: true, filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', autosave: true, recentShown: true };
+const DEFAULT_SETTINGS = { theme: 'light', autoUpdate: true, filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', realistic: true, autosave: true, recentShown: true };
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem('lcad.settings') || '{}') || {}; } catch { /* private mode etc. */ }
