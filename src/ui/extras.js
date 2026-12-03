@@ -1275,7 +1275,12 @@ export function installExtras(App, { host, VERSION }) {
       // where the click landed, in world space (entering the sketch opens a panel and resizes the view)
       const at = p ? p.point : this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1]).point;
       this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.hover = { face: -1, edge: -1 };
-      if (p) this.createSketchOnFace(p.index, { keepView: true });
+      // SketchUp-style: everything drawn on the same surface belongs together, so a shape drawn
+      // where a visible sketch already lies is added to it (it splits that sketch's areas)
+      const n = p ? this.vp.meshData.faceInfo[p.index].n : [0, 0, 1];
+      const same = this.coplanarSketch(n, at);
+      if (same) this.enterSketch(same, false, undefined, { keepView: true });
+      else if (p) this.createSketchOnFace(p.index, { keepView: true });
       else this.createSketchOnPlane('XY', 0, { keepView: true });
       if (!this.session) return;
       this.session.quick = true;
@@ -1283,6 +1288,21 @@ export function installExtras(App, { host, VERSION }) {
       const fr = this.frame, rel = V.sub(at, fr.o);
       this.editor.onClick(e, [V.dot(rel, fr.x), V.dot(rel, fr.y)]); // the click that picked the face is also the first point
       this.setHint(`${TOOL_HINT[tool]} · Enter or P when done → Push/Pull it · Esc to finish`);
+    },
+
+    coplanarSketch(n, at) {
+      const used = this.consumedSketches();
+      const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+      const tol = 1e-4 * Math.max(1, V.len(at));
+      for (const f of this.doc.features.slice(0, until).reverse()) {
+        if (f.type !== 'sketch' || f.suppressed || (used.has(f.id) && !f.show)) continue;
+        const sd = this.sketchData[f.id]; if (!sd?.frame) continue;
+        const fr = sd.frame;
+        if (Math.abs(Math.abs(V.dot(fr.n, n)) - 1) > 1e-6) continue;
+        if (Math.abs(V.dot(V.sub(at, fr.o), fr.n)) > tol) continue;
+        return f.id;
+      }
+      return null;
     },
 
     // ---- sketch areas (cells): the separate regions the sketch's lines enclose

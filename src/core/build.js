@@ -353,13 +353,27 @@ export function createBuilder(R, { oc } = {}) {
     }
     return picked;
   }
-  function meshCells(cells) {
+  // drawn: the area lies inside a closed shape of the sketch (shown filled, like a SketchUp face);
+  // otherwise it is a piece of the body face the sketch sits on
+  function meshCells(cells, drawn) {
     return cells.map((c) => {
       try {
         const m = R.makeCompound([c.clone()]).mesh({ tolerance: 0.02, angularTolerance: 0.1 });
-        return { tris: Array.from(m.triangles, (i) => [m.vertices[3 * i], m.vertices[3 * i + 1], m.vertices[3 * i + 2]]).flat(), c: arr(c.center), area: R.measureArea(c) };
-      } catch { return { tris: [], c: arr(c.center), area: 0 }; }
+        const tris = Array.from(m.triangles, (i) => [m.vertices[3 * i], m.vertices[3 * i + 1], m.vertices[3 * i + 2]]).flat();
+        let isDrawn = !drawn;
+        if (drawn && tris.length >= 9) {
+          const q = [0, 1, 2].map((k) => (tris[k] + tris[3 + k] + tris[6 + k]) / 3);
+          const vx = R.makeVertex(q);
+          isDrawn = drawn.some((f) => { try { return R.measureDistanceBetween(vx, f) < 1e-6; } catch { return false; } });
+        }
+        return { tris, c: arr(c.center), area: R.measureArea(c), drawn: isDrawn };
+      } catch { return { tris: [], c: arr(c.center), area: 0, drawn: false }; }
     });
+  }
+  function drawingFaces(drawing, fr) {
+    if (!drawing) return [];
+    const sk = drawing.clone().sketchOnPlane(makePlane(fr));
+    return (sk.sketches ? sk.sketches : [sk]).map((r) => r.face());
   }
 
   // ---------- planes ----------
@@ -813,7 +827,7 @@ export function createBuilder(R, { oc } = {}) {
       if (hasRegion) { try { sketchEntry.drawing = sketchDrawing(sf); } catch (e) { drawErr = e; } }
       try {
         sketchEntry.cells = sketchCells(shapes, sketchEntry.drawing, fr, base);
-        sketchOut.cells = meshCells(sketchEntry.cells);
+        sketchOut.cells = meshCells(sketchEntry.cells, base ? drawingFaces(sketchEntry.drawing, fr) : null);
       } catch (e) { if (globalThis.LCAD_DEBUG) console.log("cells:", e); sketchEntry.cells = []; sketchOut.cells = []; }
       if (drawErr) throw drawErr; // display lines already captured
     } else if (f.type === 'extrude') {

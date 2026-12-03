@@ -878,6 +878,22 @@ class App {
     }
     this.vp.setSketchLines(items);
     this.renderRegions();
+    this.renderSketchFills();
+  }
+  // closed areas of the visible sketches are shown filled, like faces (not the parts already pulled)
+  renderSketchFills() {
+    const fills = [];
+    const add = (id) => {
+      const sd = this.sketchData[id];
+      (sd?.cells || []).forEach((c, i) => { if (c.drawn !== false && c.tris?.length && !this.cellUsed(id, sd, i)) fills.push(c.tris); });
+    };
+    if (this.mode === 'sketch') { if (this.session?.id) add(this.session.id); }
+    else if (this.mode !== 'dialog') {
+      const used = this.consumedSketches();
+      const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+      for (const f of this.doc.features.slice(0, until)) if (f.type === 'sketch' && !f.suppressed && (!used.has(f.id) || f.show)) add(f.id);
+    }
+    this.vp.setSketchFills(fills);
   }
   // sketches fully used up by a feature (an extrude of picked areas leaves the rest available)
   consumedSketches() {

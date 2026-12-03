@@ -1,8 +1,8 @@
 {
-  "version": "0.9.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.9.0-portable.exe",
-  "sha256": "678b78cad35b87539a70abfb0027a9e3e70c668c6257f5b44a0e8da29387649a",
-  "size": 115340608,
+  "version": "0.9.1",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.9.1-portable.exe",
+  "sha256": "03a7dad8c3b87509325eaa9860b38e91749a8cc4b96079bd1665f4b594a70c2a",
+  "size": 115341949,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Draw straight onto any face (Line L, Rectangle R, Circle C), then P to Push/Pull. Components: Push/Pull N makes a new component; Join and Explode in the Components list."
+  "notes": "Drawn shapes now fill in like faces. Shapes drawn on the same surface stay together, so an inner circle splits the outer one instead of disappearing."
 }

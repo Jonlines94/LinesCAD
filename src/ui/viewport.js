@@ -93,6 +93,7 @@ export class Viewport {
     this.annoGroup = new THREE.Group(); this.world.add(this.annoGroup);
     this.pushGroup = new THREE.Group(); this.world.add(this.pushGroup);
     this.regionGroup = new THREE.Group(); this.world.add(this.regionGroup);
+    this.fillGroup = new THREE.Group(); this.world.add(this.fillGroup);
 
     this.mesh = null; this.edges = null; this.meshData = null;
     this.style = 'shaded-edges';
@@ -498,6 +499,24 @@ export class Viewport {
   }
 
   // ---------- push/pull preview: the picked face swept by d along its normal ----------
+  // closed sketch areas shown as faces (SketchUp-style): list of flat xyz triangle arrays
+  setSketchFills(list) {
+    for (const c of [...this.fillGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.fillGroup.remove(c); }
+    const dark = this.theme === 'dark';
+    // lifted a hair off the face / floor it lies on so it is not hidden by it
+    const eps = Math.max(0.003, (this.cam.unitsPerPixel || 0.05) * 0.6);
+    for (const t of list || []) {
+      if (!t || t.length < 9) continue;
+      const a = new THREE.Vector3(t[0], t[1], t[2]), b = new THREE.Vector3(t[3], t[4], t[5]), c = new THREE.Vector3(t[6], t[7], t[8]);
+      const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(Array.from(t), 3));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: dark ? 0x5b6b80 : 0xa3bddf, transparent: true, opacity: dark ? 0.5 : 0.6, side: THREE.DoubleSide, depthWrite: false }));
+      const sign = this.camera.position.clone().sub(a).dot(n) >= 0 ? 1 : -1;
+      m.position.copy(n.multiplyScalar(eps * sign));
+      m.renderOrder = 2; this.fillGroup.add(m);
+    }
+    this.requestRender();
+  }
   // highlighted sketch areas: [{tris (flat xyz list), kind: 'hover' | 'picked'}]
   setRegions(items) {
     for (const c of [...this.regionGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.regionGroup.remove(c); }
