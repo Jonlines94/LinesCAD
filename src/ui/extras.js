@@ -1317,8 +1317,9 @@ export function installExtras(App, { host, VERSION }) {
         : { id: newId('f'), type: 'pushpull', name: this.nextName('pushpull'), face: a.ref, distance: d, op: 'auto' };
       if (P.newComp && d > 0) f.op = 'new';
       this.insertFeature(f);
+      P.prev = { last: P.last, d: P.lastD };
       P.last = { id: f.id, curved: !!a.curved, r: a.r, s: a.s }; P.lastD = d; P.pending = true;
-      this.commit();
+      this.commit(); P.histAt = this.hIdx;
       this.ppHint();
     },
     // the new mesh arrived: drop the client-side preview
@@ -1326,7 +1327,14 @@ export function installExtras(App, { host, VERSION }) {
       const P = this.pp; P.pending = false;
       if (!P.active) { this.vp.setPushPreview(null); this.vp.setManipulator(null); }
       const r = P.last && this.results[P.last.id];
-      if (r && !r.ok) this.toast(`Push/Pull failed: ${r.error}`, 'error');
+      if (r && !r.ok) {
+        // SketchUp never leaves a broken push/pull behind: take the step back (and out of redo)
+        if (P.histAt === this.hIdx && this.hIdx > 0 && !this.session) {
+          this.hIdx--; this.hist.length = this.hIdx + 1; this.doc = JSON.parse(this.hist[this.hIdx]);
+          P.last = P.prev?.last ?? null; P.lastD = P.prev?.d || 0; P.histAt = null; this.afterChange();
+          this.toast(`Push/Pull not done: ${r.error}`, 'error');
+        } else this.toast(`Push/Pull failed: ${r.error}`, 'error');
+      }
       else if (r?.warning) this.toast(r.warning, 'warn');
     },
     // ---- SketchUp-style drawing straight onto a face (or the ground) from the model view
@@ -1503,8 +1511,9 @@ export function installExtras(App, { host, VERSION }) {
         if (!f) { this.toast('Pick a face first'); this.ppHint(); return true; }
         f.distance = dia ? fromDia(P.last) : (N(f.distance, 0) < 0 ? -1 : 1) * v;
         if (Math.abs(f.distance) < 1e-6) { this.toast('Distance must not be zero'); return true; }
+        P.prev = { last: P.last, d: P.lastD };
         P.lastD = f.distance; P.pending = true;
-        this.commit(); this.toast(`${f.name} changed to ${fmt(f.distance, 2)} mm`); this.ppHint();
+        this.commit(); P.histAt = this.hIdx; this.toast(`${f.name} changed to ${fmt(f.distance, 2)} mm`); this.ppHint();
         return true;
       }
       if (k === 'Escape') {

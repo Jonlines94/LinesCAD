@@ -734,6 +734,19 @@ await test("move: pivot rotation, scale, copies; delete removes components", () 
 });
 
 
+await test("pushpull through the whole part fails instead of leaving an empty body", () => {
+  const doc = { features: [
+    { id: 's', type: 'sketch', plane: 'XY', shapes: [{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 40 }] },
+    { id: 'e', type: 'extrude', sketch: 's', distance: 60, op: 'join' },
+    { id: 'p1', type: 'pushpull', face: { p: [0, 0, 60], n: [0, 0, 1], t: 'PLANE' }, distance: -44.5, op: 'auto' },
+    { id: 'p2', type: 'pushpull', face: { p: [0, 0, 15.5], n: [0, 0, 1], t: 'PLANE' }, distance: -44.5, op: 'auto' },
+  ], params: [] };
+  const r = B.rebuild(doc);
+  assert.ok(r.results.p1.ok);
+  assert.ok(!r.results.p2.ok && /whole part/.test(r.results.p2.error), JSON.stringify(r.results.p2));
+  assert.ok(Math.abs(R.measureVolume(r.body) - Math.PI * 400 * 15.5) < 1);
+});
+
 await test("faceoff: SketchUp Offset of a face outline is exact (circle, rounded box, bottom face) and splits it into ring + inside", () => {
   const top = (z, n = 1) => ({ type: "face", ref: { p: [0, 0, z], n: [0, 0, n], t: "PLANE" } });
   const areas = (r) => r.sketches.s.cells.map((c) => c.area).sort((a, b) => a - b);

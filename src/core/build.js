@@ -530,7 +530,12 @@ export function createBuilder(R, { oc } = {}) {
     if (op === 'intersect' && !body) throw new Error('Nothing to intersect');
     if (!body) return solid;
     const parts = solidsOf(body);
-    if (parts.length <= 1) return op === 'cut' ? body.cut(solid) : op === 'intersect' ? body.intersect(solid) : body.fuse(solid);
+    if (parts.length <= 1) {
+      const out = op === 'cut' ? body.cut(solid) : op === 'intersect' ? body.intersect(solid) : body.fuse(solid);
+      // a cut / intersection that leaves nothing must fail, not produce an empty (invisible) body
+      if (op !== 'join' && op !== 'fuse') { let v = 1; try { v = R.measureVolume(out); } catch { /* keep */ } if (!(v > 1e-9)) throw new Error(op === 'cut' ? 'That removes the whole part — push less than its thickness' : 'Nothing is left after the intersection'); }
+      return out;
+    }
     // several components: each keeps its identity — new material joins the component it
     // touches (the one it overlaps most), a cut removes material from every component it reaches
     const touch = (p) => { try { return R.measureDistanceBetween(p, solid) < 1e-6; } catch { return true; } };

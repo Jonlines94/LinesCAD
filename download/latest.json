@@ -1,8 +1,8 @@
 {
-  "version": "0.12.1",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.1-portable.exe",
-  "sha256": "dd0b234bf5f77b4ecf59e4e14966bcb856289a3e041e1a9415d31bc05baf6316",
-  "size": 115404759,
+  "version": "0.12.2",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.2-portable.exe",
+  "sha256": "e4be09b64768c18e5b3e5480d0e37606a59977576b2f8e070c80887f426752c6",
+  "size": 115404242,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Push/Pull fix: Offset (F) now makes an exact inset of the face edge (circles stay circles, rounded corners stay round), so the face splits into just the ring and the inside, and Push/Pull picks the area under the cursor like SketchUp. Old drawing lines no longer float inside pockets once every area has been pushed or pulled."
+  "notes": "Push/Pull fix: pushing a face further than the part is thick (e.g. a double-click repeating the last push) no longer makes the part jump back to its old shape. It is refused with a message and your last push stays."
 }
