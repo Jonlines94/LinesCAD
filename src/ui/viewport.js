@@ -172,6 +172,47 @@ export class Viewport {
     this.requestRender();
   }
 
+  // Move one body of the displayed mesh without a rebuild (joint animation). m: THREE.Matrix4
+  // (applied to that body's original vertices) or null to restore.
+  setBodyMotion(body, m) {
+    const md = this.meshData; if (!md || !this.mesh) return;
+    const pos = this.mesh.geometry.attributes.position, nor = this.mesh.geometry.attributes.normal, lp = this.edges.geometry.attributes.position;
+    if (!this._motion || this._motion.md !== md || this._motion.body !== body) {
+      if (this._motion && this._motion.md === md) this.setBodyMotion(this._motion.body, null);
+      const vset = new Set();
+      for (const g of md.faceGroups) if (g.face >= 0 && md.faceBody[g.face] === body) for (let i = g.start; i < g.start + g.count; i++) vset.add(md.triangles[i]);
+      const lset = [];
+      for (const g of md.edgeGroups) if (g.edge >= 0 && md.edgeBody && md.edgeBody[g.edge] === body) for (let i = g.start; i < g.start + g.count; i++) lset.push(i);
+      const verts = [...vset];
+      this._motion = { md, body, verts, lines: lset, P: verts.map((i) => [pos.getX(i), pos.getY(i), pos.getZ(i)]), Nn: verts.map((i) => [nor.getX(i), nor.getY(i), nor.getZ(i)]), L: lset.map((i) => [lp.getX(i), lp.getY(i), lp.getZ(i)]) };
+    }
+    const M = this._motion;
+    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    if (m) nm.getNormalMatrix(m);
+    M.verts.forEach((i, k) => {
+      v.set(...M.P[k]); if (m) v.applyMatrix4(m); pos.setXYZ(i, v.x, v.y, v.z);
+      v.set(...M.Nn[k]); if (m) v.applyMatrix3(nm).normalize(); nor.setXYZ(i, v.x, v.y, v.z);
+    });
+    M.lines.forEach((i, k) => { v.set(...M.L[k]); if (m) v.applyMatrix4(m); lp.setXYZ(i, v.x, v.y, v.z); });
+    pos.needsUpdate = nor.needsUpdate = lp.needsUpdate = true;
+    this.mesh.geometry.computeBoundingSphere();
+    if (!m) this._motion = null;
+    this.requestRender();
+  }
+
+  // Joint drive preview: rotate (revolute, degrees) or translate (slider, mm) one body about/along axis {p, n}.
+  setJointMotion(body, axis, kind, delta) {
+    if (!delta) { this.setBodyMotion(body, new THREE.Matrix4()); return; }
+    const n = new THREE.Vector3(...axis.n).normalize();
+    const m = new THREE.Matrix4();
+    if (kind === 'slider') m.makeTranslation(n.x * delta, n.y * delta, n.z * delta);
+    else {
+      const [x, y, z] = axis.p;
+      m.makeTranslation(x, y, z).multiply(new THREE.Matrix4().makeRotationAxis(n, delta * Math.PI / 180)).multiply(new THREE.Matrix4().makeTranslation(-x, -y, -z));
+    }
+    this.setBodyMotion(body, m);
+  }
+
   setStyle(style) { this.style = style; this._applyMaterials(); }
   setGhost(on) { this.ghost = on; this._applyMaterials(); }
   setBodyColor(hex) { this.bodyColor = hex; this._applyMaterials(); }

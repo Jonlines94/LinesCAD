@@ -7,3 +7,5 @@ app/*.ttf
 app/*.map
 app/licenses/
 release/
+/*.exe
+/LinesCAD-source.zip

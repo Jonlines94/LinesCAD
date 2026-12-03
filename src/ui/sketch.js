@@ -6,6 +6,11 @@ export const TOOLS = {
   select: { label: 'Select', hint: 'Click a shape to edit it · drag to move · Ctrl+D duplicates · arrows nudge · Delete removes · middle/right drag pans' },
   poly: { label: 'Polyline', hint: 'Click points · A switches the next segment between line and tangent arc · click the first point, double-click or Enter closes · Esc cancels' },
   path: { label: 'Path', hint: 'Open path for sweeps: click points · A toggles tangent arcs · double-click or Enter finishes · Esc cancels' },
+  spline: { label: 'Spline', hint: 'Click points the curve passes through · click the first point to close it · double-click or Enter leaves it open · Esc cancels' },
+  offset: { label: 'Offset', hint: 'Click a shape to add an outline offset from it (distance in the panel; negative = inwards). It follows the original.' },
+  trim: { label: 'Trim', hint: 'Click the piece of a curve to remove, up to where other curves cross it. Pieces that join end to end still form a profile.' },
+  extend: { label: 'Extend', hint: 'Click near the end of an open path to extend it to the next curve' },
+  project: { label: 'Project', hint: 'Click edges of the body to bring them into the sketch. Projected geometry follows the body when it changes.' },
   corner: { label: 'Round corner', hint: 'Click a polyline corner to round it with the radius set in the panel (click again to remove)' },
   constrain: { label: 'Constrain', hint: 'Pick the geometry for the constraint' },
   rect2: { label: '2-point rect', hint: 'Click the first corner, then the opposite corner' },
@@ -18,6 +23,7 @@ export const TOOLS = {
 
 import { evaluate } from '../core/expr.js';
 import { solveSketch, CONSTRAINT_INFO } from '../core/solver.js';
+import { splinePoints, trimShape, extendPath } from '../core/sketchgeo.js';
 
 // constraint buttons in the ribbon (the smart "Dimension" picks length / distance / diameter)
 export const CONSTRAINT_TOOLS = {
@@ -31,6 +37,8 @@ export const CONSTRAINT_TOOLS = {
   fix: { label: 'Fix', hint: 'Click a point to lock it where it is' },
   dimension: { label: 'Dimension', hint: 'Click a line (length), a circle (diameter) or two points (distance) — then type the value' },
   angle: { label: 'Angle', hint: 'Click two lines — then type the angle' },
+  tangent: { label: 'Tangent', hint: 'Click a line and a circle, two circles, or a line and an arc that meet' },
+  concentric: { label: 'Concentric', hint: 'Click two circles (or their centres)' },
 };
 
 // Shape values may be parameter expressions; the app keeps this scope current.
@@ -104,6 +112,7 @@ export function shapeOutline(s) {
       return tr([...circ(r, 24, h, 0, -Math.PI / 2, Math.PI / 2), ...circ(r, 24, -h, 0, Math.PI / 2, 1.5 * Math.PI)]);
     }
     case 'poly': return polyOutline(s);
+    case 'spline': return splinePoints((s.points || []).map((p) => [N(p[0]), N(p[1])]), !s.open, 12);
     case 'text': { const w = (String(s.text || '').length || 1) * (N(s.size) || 10) * 0.35, h = (N(s.size) || 10) * 0.37; return tr([[-w, -h], [w, -h], [w, h], [-w, h]]); }
   }
   return [];
@@ -123,18 +132,25 @@ export class SketchEditor {
     this.arcMode = false; // next polyline/path segment is a tangent arc
     this.bulges = {}; // bulges of the polyline being drawn
     this.cornerR = 2;
+    this.offsetDist = 2;
     this.ctype = 'dimension';
     this.cpicks = [];
     this.dof = null;
   }
 
+  // shapes with projected edges replaced by their resolved (fixed) geometry
+  geomShapes() {
+    const f = this.feature;
+    const res = this.app.sketchData?.[this.app.session?.id]?.resolved || {};
+    return (f.shapes || []).map((x) => (x.kind === 'proj' ? (res[x.id] && !res[x.id].error ? { ...res[x.id], id: x.id, fixed: true } : null) : x)).filter(Boolean);
+  }
   // ---- constraints
   get constraints() { const f = this.feature; if (!f.constraints) f.constraints = []; return f.constraints; }
   // Solve the edited sketch in place; returns the solver report (kept for the status line).
   solve(opts) {
     const f = this.feature;
     if (!f || !(f.constraints || []).length) { this.dof = null; return { ok: true }; }
-    const r = solveSketch(f.shapes, f.constraints, N, opts);
+    const r = solveSketch(this.geomShapes(), f.constraints, N, opts);
     this.dof = r.dof;
     this.lastSolve = r;
     return r;
@@ -173,9 +189,10 @@ export class SketchEditor {
   pickGeom(uv) {
     const tol = this.vp.cam.unitsPerPixel * 9;
     let best = null, bd = tol;
-    const shapes = this.feature.shapes || [];
+    const shapes = this.geomShapes();
     for (const s of shapes) {
-      if (s.kind === 'poly') (s.points || []).forEach((p, i) => { const d = Math.hypot(N(p[0]) - uv[0], N(p[1]) - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: i }, at: [N(p[0]), N(p[1])] }; } });
+      if (s.kind === 'offset') continue;
+      if (s.kind === 'poly' || s.kind === 'spline') (s.points || []).forEach((p, i) => { const d = Math.hypot(N(p[0]) - uv[0], N(p[1]) - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: i }, at: [N(p[0]), N(p[1])] }; } });
       else if (s.kind !== 'text') { const c = [N(s.cx), N(s.cy)]; const d = Math.hypot(c[0] - uv[0], c[1] - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: 'c' }, at: c }; } }
     }
     if (best) return best;
@@ -246,6 +263,27 @@ export class SketchEditor {
         if (!P.length) { if (!want('point')) return; P.push(g); break; }
         if (!want('edge')) return;
         return done({ type: 'midpoint', a: P[0].ref, e: g.ref });
+      case 'concentric': {
+        const asSize = g.kind === 'point' && g.ref.p === 'c' ? { kind: 'size', ref: { s: g.ref.s }, at: g.at } : g;
+        if (asSize.kind !== 'size') { this.app.toast('Pick a circle or its centre'); return; }
+        if (!P.length) { P.push(asSize); break; }
+        if (P[0].ref.s === asSize.ref.s) return;
+        return done({ type: 'concentric', s1: P[0].ref, s2: asSize.ref });
+      }
+      case 'tangent': {
+        if (!want('edge', 'size')) return;
+        if (!P.length) { P.push(g); break; }
+        const A = P[0], Bq = g;
+        const c = { type: 'tangent' };
+        if (A.kind === 'edge') c.e1 = A.ref; else c.s1 = A.ref;
+        if (Bq.kind === 'edge') c[A.kind === 'edge' ? 'e2' : 'e1'] = Bq.ref; else c[A.kind === 'size' ? 's2' : 's1'] = Bq.ref;
+        if (c.s1 && c.s2) {
+          const sh = new Map(this.geomShapes().map((x) => [x.id, x])), a = sh.get(c.s1.s), b = sh.get(c.s2.s);
+          const L = Math.hypot(N(a.cx) - N(b.cx), N(a.cy) - N(b.cy)), r1 = N(a.d) / 2, r2 = N(b.d) / 2;
+          if (Math.abs(L - Math.abs(r1 - r2)) < Math.abs(L - (r1 + r2))) c.inside = true;
+        }
+        return done(c);
+      }
       case 'dimension':
         if (!P.length && g.kind === 'edge') return done({ type: 'length', e: g.ref, value: +this._measureRef(g).toFixed(3) }, true);
         if (!P.length && g.kind === 'size') return done({ type: 'diameter', s: g.ref, value: +this._measureRef(g).toFixed(3) }, true);
@@ -278,9 +316,9 @@ export class SketchEditor {
     let best = null, bd = tol;
     const consider = (p) => { const d = Math.hypot(p[0] - uv[0], p[1] - uv[1]); if (d < bd) { bd = d; best = [p[0], p[1]]; } };
     consider([0, 0]);
-    for (const s of this.feature.shapes || []) {
-      if (s.kind === 'poly') (s.points || []).forEach(consider);
-      else consider([N(s.cx), N(s.cy)]);
+    for (const s of this.geomShapes()) {
+      if (s.kind === 'poly' || s.kind === 'spline') (s.points || []).forEach((q) => consider([N(q[0]), N(q[1])]));
+      else if (s.kind !== 'offset') consider([N(s.cx), N(s.cy)]);
     }
     this.pts.forEach(consider);
     if (best) return best;
@@ -361,6 +399,12 @@ export class SketchEditor {
       this.vp.setPreview(m.length ? m : null);
       return;
     }
+    if (this.tool === 'spline') {
+      if (!this.pts.length) { this.vp.setPreview(null); return; }
+      const pts = [...this.pts, ...(this.cursor ? [this.cursor] : [])];
+      this.vp.setPreview([{ pts: pts.length > 1 ? splinePoints(pts, false, 12) : pts, closed: false }, { pts: pts, closed: false, faint: true }]);
+      return;
+    }
     if (this.tool === 'poly' || this.tool === 'path') {
       if (!this.pts.length) { this.vp.setPreview(null); return; }
       const out = [this.pts[0]];
@@ -389,8 +433,19 @@ export class SketchEditor {
     if (this.tool === 'select') { if (this._justDragged) return; this.select(this.hitTest(raw)); return; }
     const t = this.tool;
     if (t === 'constrain') { this._constrainClick(raw); return; }
+    if (t === 'offset') { this._offsetClick(raw); return; }
+    if (t === 'trim') { this._trimClick(raw); return; }
+    if (t === 'extend') { this._extendClick(raw); return; }
+    if (t === 'project') { this._projectClick(ev); return; }
     if (t === 'corner') { this._cornerClick(raw); return; }
     const uv = this.snap(raw, ev);
+    if (t === 'spline') {
+      if (this.pts.length >= 3) { const f0 = this.pts[0]; if (Math.hypot(uv[0] - f0[0], uv[1] - f0[1]) < this.vp.cam.unitsPerPixel * 8) { this.finishSpline(true); return; } }
+      const last = this.pts[this.pts.length - 1];
+      if (!last || last[0] !== uv[0] || last[1] !== uv[1]) this.pts.push(uv);
+      this._preview();
+      return;
+    }
     if (t === 'poly' || t === 'path') {
       if (t === 'poly' && this.pts.length >= 3) {
         const f = this.pts[0];
@@ -416,7 +471,79 @@ export class SketchEditor {
     } else this._preview();
   }
 
-  onDblClick() { if (this.tool === 'poly') this.closePoly(); else if (this.tool === 'path') this.finishPath(); }
+  onDblClick() { if (this.tool === 'poly') this.closePoly(); else if (this.tool === 'path') this.finishPath(); else if (this.tool === 'spline') this.finishSpline(false); }
+
+  finishSpline(closed) {
+    const pts = this.pts.filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+    if (pts.length < (closed ? 3 : 2)) { this.app.toast(closed ? 'A closed spline needs at least 3 points' : 'A spline needs at least 2 points'); return; }
+    this._add({ kind: 'spline', ...(closed ? {} : { open: true }), points: pts.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]) });
+  }
+  _shapeAt(uv) { return this.hitTest(uv); }
+  _offsetClick(uv) {
+    const id = this.hitTest(uv);
+    const s = id && this.feature.shapes.find((x) => x.id === id);
+    if (!s) { this.app.toast('Click a shape to offset'); return; }
+    if (s.kind === 'text') { this.app.toast('Text cannot be offset'); return; }
+    this._add({ kind: 'offset', src: s.id, dist: N(this.offsetDist, 2), op: s.op === 'cut' ? 'cut' : 'add' });
+  }
+  _replaceShape(s, repl, note) {
+    const f = this.feature;
+    const i = f.shapes.indexOf(s);
+    const fresh = repl.map((x, k) => ({ ...x, id: k === 0 ? s.id : newId() }));
+    f.shapes.splice(i, 1, ...fresh);
+    // constraints on the changed shape no longer describe it
+    const before = (f.constraints || []).length;
+    if (f.constraints) f.constraints = f.constraints.filter((c) => !JSON.stringify(c).includes(`"s":"${s.id}"`));
+    if (!fresh.length) f.shapes = f.shapes.filter((x) => !(x.kind === 'offset' && x.src === s.id));
+    if ((f.constraints || []).length < before) this.app.toast(`${note} — ${before - f.constraints.length} constraint(s) on it were removed`);
+    this.selected = fresh[0]?.id || null;
+    this.solve();
+    this.app.sketchChanged();
+  }
+  _trimClick(uv) {
+    const id = this.hitTest(uv);
+    const s = id && this.feature.shapes.find((x) => x.id === id);
+    if (!s) { this.app.toast('Click the piece of a curve to remove'); return; }
+    if (s.kind === 'proj' || s.kind === 'offset') { this.app.toast('Projected and offset curves follow their source and cannot be trimmed'); return; }
+    if (s.pattern && s.pattern.type && s.pattern.type !== 'none') { this.app.toast('Remove the pattern from this shape before trimming it'); return; }
+    const others = this.geomShapes().filter((x) => x.id !== s.id && x.kind !== 'text' && x.kind !== 'offset');
+    const r = trimShape(s, uv, others, N);
+    if (r.error) { this.app.toast(r.error, 'warn'); return; }
+    this._replaceShape(s, r.shapes, 'Trimmed');
+  }
+  _extendClick(uv) {
+    const id = this.hitTest(uv);
+    const s = id && this.feature.shapes.find((x) => x.id === id);
+    if (!s) { this.app.toast('Click near the end of an open path'); return; }
+    const others = this.geomShapes().filter((x) => x.id !== s.id && x.kind !== 'text' && x.kind !== 'offset');
+    const r = extendPath(s, uv, others, N);
+    if (r.error) { this.app.toast(r.error, 'warn'); return; }
+    Object.assign(s, r.shape);
+    this.solve();
+    this.app.sketchChanged();
+  }
+  _projectClick(ev) {
+    const p = this.vp.pick(ev, { faces: true, edges: true });
+    if (!p) { this.app.toast('Click an edge (or a face, for all its edges) of the body'); return; }
+    const md = this.vp.meshData;
+    let idx = [];
+    if (p.kind === 'edge') idx = [p.index];
+    else if (p.kind === 'face') {
+      // every edge whose two ends lie on that face's plane loop: use the edges bounding the face
+      idx = this.app.faceEdges(p.index);
+    }
+    const have = new Set(this.feature.shapes.filter((x) => x.kind === 'proj').map((x) => JSON.stringify(x.ref.p)));
+    let n = 0;
+    for (const i of idx) {
+      const ref = this.app.edgeRef(i);
+      if (have.has(JSON.stringify(ref.p))) continue;
+      this.feature.shapes.push({ id: newId(), kind: 'proj', op: 'add', ref });
+      n++;
+    }
+    if (!n) { this.app.toast('Already projected'); return; }
+    this.app.sketchChanged();
+    this.app.toast(`Projected ${n} edge${n > 1 ? 's' : ''}`);
+  }
 
   _cornerClick(uv) {
     const g = this.pickGeom(uv);
@@ -451,7 +578,8 @@ export class SketchEditor {
     const snap = JSON.parse(JSON.stringify(this.feature.shapes));
     // a polyline vertex (or, in a constrained sketch, a centre) is dragged on its own
     const g = this.pickGeom(raw);
-    if (g && g.kind === 'point' && (g.ref.p !== 'c' || (this.feature.constraints || []).length)) {
+    const gs = g && this.feature.shapes.find((x) => x.id === g.ref.s);
+    if (g && g.kind === 'point' && gs && gs.kind !== 'proj' && gs.kind !== 'offset' && (g.ref.p !== 'c' || (this.feature.constraints || []).length)) {
       this._drag = { vertex: g.ref, id: g.ref.s, start: raw, snap, moved: false, x: ev.clientX, y: ev.clientY };
       return;
     }
@@ -479,7 +607,7 @@ export class SketchEditor {
       sh.points[g.vertex.p] = [r3(to[0]), r3(to[1])];
     }
     const sh = f.shapes.find((x) => x.id === g.vertex.s);
-    this.vp.setPreview(f.shapes.filter((x) => x.kind === 'poly' || x.id === sh.id).map((x) => ({ pts: shapeOutline(x), closed: !(x.kind === 'poly' && x.open) })));
+    this.vp.setPreview(f.shapes.filter((x) => x.kind === 'poly' || x.kind === 'spline' || x.id === sh.id).map((x) => ({ pts: shapeOutline(x), closed: !((x.kind === 'poly' || x.kind === 'spline') && x.open) })));
     this.app.setCoords(to, `${to[0].toFixed(2)}, ${to[1].toFixed(2)} mm`);
     this.app.sessionChanged(true);
   }
@@ -489,7 +617,7 @@ export class SketchEditor {
     const s = this.feature.shapes.find((x) => x.id === g.id); if (!s) { this._drag = null; return false; }
     if (g.vertex) { g.moved = true; this._vertexDrag(g, ev); return true; }
     if (!g.moved) {
-      if (this._locked(g.orig)) { this._drag = null; this.app.toast('This shape’s position is set by a parameter expression — edit it in the panel', 'warn'); return false; }
+      if (this._locked(g.orig)) { this._drag = null; this.app.toast(g.orig.kind === 'offset' ? 'An offset follows its source shape — move that instead' : g.orig.kind === 'proj' ? 'Projected geometry follows the body' : 'This shape’s position is set by a parameter expression — edit it in the panel', 'warn'); return false; }
       g.moved = true;
       if (this.selected !== g.id) this.select(g.id);
     }
@@ -498,10 +626,10 @@ export class SketchEditor {
     if (this.snapOn && !ev.altKey) { const st = this.gridStep || 1; d = d.map((x) => Math.round(x / st) * st); }
     this._applyOffset(s, g.orig, d);
     if ((this.feature.constraints || []).length) {
-      const r = this.solve({ drag: s.kind === 'poly' ? { s: s.id, p: 0, to: s.points[0].map(N) } : { s: s.id, p: 'c', to: [N(s.cx), N(s.cy)] } });
+      const r = this.solve({ drag: s.kind === 'poly' || s.kind === 'spline' ? { s: s.id, p: 0, to: s.points[0].map(N) } : { s: s.id, p: 'c', to: [N(s.cx), N(s.cy)] } });
       if (!r.ok) { this.feature.shapes = JSON.parse(JSON.stringify(g.snap)); this._drag = null; this.app.toast('The constraints do not allow that move', 'warn'); this.app.sketchChanged(); return true; }
     }
-    this.vp.setPreview([{ pts: shapeOutline(s), closed: !(s.kind === 'poly' && s.open) }]);
+    this.vp.setPreview([{ pts: shapeOutline(s), closed: !((s.kind === 'poly' || s.kind === 'spline') && s.open) }]);
     this.app.setCoords(raw, `move ${d[0].toFixed(2)}, ${d[1].toFixed(2)} mm`);
     this.app.sessionChanged(true);
     return true;
@@ -514,10 +642,10 @@ export class SketchEditor {
     this.app.sketchChanged();
     return true;
   }
-  _locked(s) { return s.kind === 'poly' ? (s.points || []).some((p) => isExpr(p[0]) || isExpr(p[1])) : isExpr(s.cx) || isExpr(s.cy); }
+  _locked(s) { if (s.kind === 'offset' || s.kind === 'proj') return true; return s.kind === 'poly' || s.kind === 'spline' ? (s.points || []).some((p) => isExpr(p[0]) || isExpr(p[1])) : isExpr(s.cx) || isExpr(s.cy); }
   _applyOffset(s, orig, d) {
     const r = (v) => Math.round(v * 1000) / 1000;
-    if (s.kind === 'poly') s.points = orig.points.map((p) => [r(N(p[0]) + d[0]), r(N(p[1]) + d[1])]);
+    if (s.kind === 'poly' || s.kind === 'spline') s.points = orig.points.map((p) => [r(N(p[0]) + d[0]), r(N(p[1]) + d[1])]);
     else { s.cx = r(N(orig.cx) + d[0]); s.cy = r(N(orig.cy) + d[1]); }
   }
   nudge(dx, dy) {
@@ -560,9 +688,10 @@ export class SketchEditor {
   onKey(e) {
     if (e.key === 'Enter' && this.tool === 'poly' && this.pts.length >= 3) { this.closePoly(); return true; }
     if (e.key === 'Enter' && this.tool === 'path' && this.pts.length >= 2) { this.finishPath(); return true; }
+    if (e.key === 'Enter' && this.tool === 'spline' && this.pts.length >= 2) { this.finishSpline(false); return true; }
     if ((e.key === 'a' || e.key === 'A') && (this.tool === 'poly' || this.tool === 'path')) { this.toggleArc(); return true; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected && this.tool === 'select') { this.deleteSelected(); return true; }
-    if (e.key === 'Backspace' && (this.tool === 'poly' || this.tool === 'path') && this.pts.length) { this.pts.pop(); delete this.bulges[this.pts.length - 1]; this._preview(); return true; }
+    if (e.key === 'Backspace' && (this.tool === 'poly' || this.tool === 'path' || this.tool === 'spline') && this.pts.length) { this.pts.pop(); delete this.bulges[this.pts.length - 1]; this._preview(); return true; }
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
     if (arrows[e.key] && this.selected && this.tool === 'select') {
       const st = (this.gridStep || 1) * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1);
@@ -574,7 +703,7 @@ export class SketchEditor {
   deleteSelected() {
     const f = this.feature;
     const gone = this.selected;
-    f.shapes = f.shapes.filter((s) => s.id !== gone);
+    f.shapes = f.shapes.filter((s) => s.id !== gone && !(s.kind === 'offset' && s.src === gone));
     // drop constraints that referred to the deleted shape
     const refs = (c) => JSON.stringify(c).includes(`"s":"${gone}"`);
     if (f.constraints) f.constraints = f.constraints.filter((c) => !refs(c));

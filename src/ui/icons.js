@@ -1,5 +1,14 @@
 // 24×24 stroke icons (currentColor). Kept as path data so the ribbon needs no image assets.
 const P = {
+  spline: 'M3 18c3-12 7-12 9-6s6 6 9-6 M3 18h.01 M12 12h.01 M21 6h.01',
+  offset: 'M5 19V9a4 4 0 014-4h10 M9 19v-8a2 2 0 012-2h8',
+  trim: 'M4 4l16 16 M20 4L4 20 M14 14l6 6',
+  extend: 'M3 12h11 M14 12h3 M17 8v8 M20 4v16',
+  project: 'M4 9l8-5 8 5-8 5z M12 14v6 M8 18l4 3 4-3',
+  tangent: 'M3 20L21 4 M14 14a4 4 0 100-.01',
+  concentric: 'M12 12m-8 0a8 8 0 1016 0a8 8 0 10-16 0 M12 12m-4 0a4 4 0 108 0a4 4 0 10-8 0',
+  joint: 'M4 20h8 M8 20v-6 M8 14a3 3 0 106 0a3 3 0 10-6 0 M13 12l7-7 M17 4l4 4',
+  interference: 'M4 6h9v9H4z M11 9h9v11h-9z M11 9h2v6h-2z',
   new: 'M6 3h8l4 4v14H6z M14 3v4h4',
   open: 'M3 7h6l2 2h10v10H3z',
   save: 'M5 3h12l3 3v15H4V3z M8 3v6h8V3 M8 21v-7h8v7',

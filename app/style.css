@@ -357,3 +357,11 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .vlabel.cglyph { background: #3a2f10; color: #ffcf6b; border: 1px solid #6b5517; font-weight: 700; min-width: 16px; padding: 0 4px; font-size: 11px; cursor: pointer; }
 .vlabel.cglyph:hover { background: #6b2020; color: #fff; border-color: #a33; }
 .vlabel.cdim { background: #3a2f10; color: #ffe2a0; border: 1px solid #6b5517; cursor: pointer; }
+
+/* v0.5: joint drive + interference */
+.drive h4 { margin-top: 10px; }
+.drive-row { display: flex; align-items: center; gap: 8px; }
+.drive-row input[type=range] { flex: 1; accent-color: var(--accent); }
+.drive-val { min-width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+ul.clashes { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }
+#panel > * { flex-shrink: 0; }

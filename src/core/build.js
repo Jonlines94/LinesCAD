@@ -996,6 +996,7 @@ export function createBuilder(R, { oc } = {}) {
     const safe = (fn, d = null) => { try { return fn(); } catch { return d; } };
     const faceInfo = faces.map((f) => ({ c: arr(f.center), n: faceNormal(f), planar: f.geomType === 'PLANE', type: f.geomType, area: safe(() => R.measureArea(f), 0) }));
     const adjacency = safe(() => edgeAdjacency(body), new Map());
+    faces.forEach((f, i) => { faceInfo[i].edges = safe(() => [...new Set(f.edges.map((x) => eIdx.get(x.hashCode)).filter((x) => x != null))], []); });
     const edgeInfo = edges.map((x) => {
       const a = safe(() => arr(x.startPoint)), b = safe(() => arr(x.endPoint)), m = arr(x.pointAt(0.5));
       const info = { m, a, b, len: safe(() => R.measureLength(x), 0), type: x.geomType, adj: adjacency.get(x.hashCode) || [] };
@@ -1016,12 +1017,16 @@ export function createBuilder(R, { oc } = {}) {
     // separate bodies (solids of a compound) and which body each face belongs to
     const sols = solidsOf(body);
     const faceBody = new Int32Array(faces.length).fill(0);
+    const edgeBody = new Int32Array(edges.length).fill(0);
     const bodies = sols.map((so, bi) => {
-      if (sols.length > 1) for (const f of so.faces) { const i = fIdx.get(f.hashCode); if (i != null) faceBody[i] = bi; }
+      if (sols.length > 1) {
+        for (const f of so.faces) { const i = fIdx.get(f.hashCode); if (i != null) faceBody[i] = bi; }
+        for (const x of so.edges) { const i = eIdx.get(x.hashCode); if (i != null) edgeBody[i] = bi; }
+      }
       return { volume: safe(() => R.measureVolume(so), 0), bounds: safe(() => so.boundingBox.bounds, bb), area: safe(() => R.measureArea(so), 0) };
     });
     return {
-      bodies, faceBody,
+      bodies, faceBody, edgeBody,
       vertices: new Float32Array(m.vertices),
       normals: new Float32Array(m.normals),
       triangles: new Uint32Array(m.triangles),

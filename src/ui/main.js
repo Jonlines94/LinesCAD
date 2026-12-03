@@ -66,11 +66,11 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread' };
-const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread' };
+const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint' };
+const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint' };
 const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect'], ['new', 'New body']];
-const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface' };
-const pickCount = (f, key) => (key === 'face' || key === 'cylface' ? (f.face ? 1 : 0) : (f[key] || []).length);
+const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
+const pickCount = (f, key) => (key === 'joint' ? (f.moving ? 1 : 0) + (f.fixed ? 1 : 0) : key === 'face' || key === 'cylface' ? (f.face ? 1 : 0) : (f[key] || []).length);
 let CUR_BODIES = 1; // body count shown in the Move dialog
 const HOLE_SIZES = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'];
 
@@ -166,6 +166,22 @@ function featureFields(f) {
       { k: 'clearance', label: 'Print clearance', type: 'num', unit: 'mm', min: 0, help: 'Extra radial clearance so printed nuts and bolts fit (0.1–0.2 mm is typical for FDM).' },
       { k: 'hand', label: 'Hand', type: 'seg', options: [['right', 'Right'], ['left', 'Left']] },
     ];
+    case 'joint': {
+      const moves = (o) => o.kind !== 'rigid';
+      return [
+        { k: 'moving', label: 'Moving part — face', type: 'picker', help: 'A flat face or a round face (shaft, hole) on the part that moves.' },
+        { k: 'fixed', label: 'Fixed part — face', type: 'picker', help: 'The face it attaches to. Flat faces meet face to face; round faces line up on one axis.' },
+        { k: 'kind', label: 'Joint', type: 'seg', options: [['rigid', 'Rigid'], ['revolute', 'Revolute'], ['slider', 'Slider']] },
+        { k: 'flip', label: 'Flip direction', type: 'check' },
+        { k: 'offset', label: 'Offset', type: 'num', unit: 'mm', help: 'Gap along the fixed face normal / axis' },
+        { k: 'angle', label: 'Rotation', type: 'num', unit: '°', help: 'Turn about the joint axis' },
+        { k: 'value', label: 'Position', type: 'num', unit: '°', show: (o) => o.kind === 'revolute' },
+        { k: 'value', label: 'Position', type: 'num', unit: 'mm', show: (o) => o.kind === 'slider' },
+        { k: 'limits', label: 'Limits', type: 'check', show: moves },
+        { k: 'min', label: 'Minimum', type: 'num', unit: '', show: moves },
+        { k: 'max', label: 'Maximum', type: 'num', unit: '', show: moves },
+      ];
+    }
     case 'import': return [
       { k: 'op', label: 'Operation', type: 'seg', options: OPS, help: 'The imported solid is combined with the body. Use Move to place it.' },
     ];
@@ -184,8 +200,13 @@ function shapeFields(s) {
     case 'slot': f = [...pos, { k: 'len', label: 'Overall length', type: 'num', unit: 'mm', min: 0.02 }, { k: 'w', label: 'Width', type: 'num', unit: 'mm', min: 0.01 }, ang]; break;
     case 'poly': f = [{ k: 'points', label: 'Points (x, y per line)', type: 'points', help: 'Arcs and rounded corners are drawn with the Polyline tool (A) and Round corner.' }]; break;
     case 'text': f = [{ k: 'text', label: 'Text', type: 'text' }, { k: 'size', label: 'Height', type: 'num', unit: 'mm', min: 0.5 }, ...pos, ang]; break;
+    case 'spline': f = [{ k: 'points', label: 'Through points (x, y per line)', type: 'points', help: 'A smooth curve through these points. Drag the points in the view to reshape it.' }, { k: 'open', label: 'Open curve (for sweep paths)', type: 'check' }]; break;
+    case 'offset': f = [{ k: 'dist', label: 'Offset distance', type: 'num', unit: 'mm', help: 'Positive = outwards, negative = inwards. Follows the original shape.' }]; break;
+    case 'proj': f = []; break;
     default: f = [];
   }
+  const cons = { k: 'construction', label: 'Construction (reference only, not part of the profile)', type: 'check' };
+  if (s.kind === 'proj' || s.kind === 'offset') return [{ k: 'op', label: 'Type', type: 'seg', options: [['add', 'Profile'], ['cut', 'Hole']] }, ...f, cons];
   const lin = (o) => o.pattern && o.pattern.type === 'linear';
   const cir = (o) => o.pattern && o.pattern.type === 'circular';
   return [
@@ -200,11 +221,12 @@ function shapeFields(s) {
     { k: 'pattern.angle', label: 'Total angle', type: 'num', unit: '°', show: cir },
     { k: 'pattern.ox', label: 'Centre X', type: 'num', unit: 'mm', show: cir },
     { k: 'pattern.oy', label: 'Centre Y', type: 'num', unit: 'mm', show: cir },
+    cons,
   ];
 }
 const PATTERN_DEFAULTS = { linear: { nx: 3, ny: 1, dx: 10, dy: 10 }, circular: { count: 6, angle: 360, ox: 0, oy: 0 } };
-const KIND_NAMES = { rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', slot: 'Slot', poly: 'Polyline', text: 'Text', path: 'Path' };
-const kindName = (s) => (s.kind === 'poly' && s.open ? 'Path' : KIND_NAMES[s.kind] || s.kind);
+const KIND_NAMES = { rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', slot: 'Slot', poly: 'Polyline', text: 'Text', path: 'Path', spline: 'Spline', offset: 'Offset', proj: 'Projected' };
+const kindName = (s) => (s.kind === 'poly' && s.open ? 'Path' : s.kind === 'spline' && s.open ? 'Spline path' : KIND_NAMES[s.kind] || s.kind);
 
 // ---------------------------------------------------------------- app
 class App {
@@ -335,6 +357,7 @@ class App {
   }
   endSession(ok) {
     const s = this.session; if (!s) return;
+    this.stopJointAnim();
     if (!ok) this.doc = JSON.parse(s.orig);
     this.session = null;
     this.mode = 'model';
@@ -471,6 +494,7 @@ class App {
       const t = PICKER_TYPES[this.editFeature()?.type];
       if (!t) return null;
       return t === 'edges' ? { faces: false } : { edges: false, planarOnly: t === 'points' || t === 'face' };
+      // (cylface / joint: any face, checked on click)
       // (cylface: any face, checked on click)
     }
     return {};
@@ -507,17 +531,17 @@ class App {
       if (key === 'cylface') {
         const fi = md.faceInfo[p.index];
         if (!/CYLI/.test(fi.type || '')) { this.toast('Pick a cylindrical face — the side of a shaft or the inside of a hole'); return; }
-        ft.face = { p: p.point.map((x) => Math.round(x * 1e4) / 1e4), n: fi.n };
+        ft.face = { p: p.point.map((x) => Math.round(x * 1e4) / 1e4), n: fi.n, t: fi.type };
         this.sessionChanged(); this.renderDialog(); this.updateHighlight(); return;
       }
+      if (key === 'joint') { this.pickJointFace(ft, p); return; }
       if (key === 'face') {
-        const fi = md.faceInfo[p.index];
-        ft.face = ft.face && this.refIndex('faces', ft.face) === p.index ? null : { p: fi.c, n: fi.n };
+        ft.face = ft.face && this.refIndex('faces', ft.face) === p.index ? null : this.faceRef(p.index);
         this.sessionChanged(); this.renderDialog(); return;
       }
       if (ft.target === 'all') { ft.target = 'edges'; }
       const list = ft[key] || (ft[key] = []);
-      const ref = key === 'edges' ? { p: md.edgeInfo[p.index].m } : { p: md.faceInfo[p.index].c, n: md.faceInfo[p.index].n };
+      const ref = key === 'edges' ? this.edgeRef(p.index) : this.faceRef(p.index);
       const existing = list.findIndex((r) => this.refIndex(key, r) === p.index);
       if (existing >= 0) list.splice(existing, 1); else list.push(ref);
       this.sessionChanged();
@@ -580,6 +604,101 @@ class App {
     return bd < 0.5 ? best : -1;
   }
 
+  // ---- topology-aware references (position + face type + adjacent-face signature)
+  edgeRef(i) {
+    const e = this.vp.meshData?.edgeInfo[i]; if (!e) return null;
+    const r = { p: e.m };
+    if (e.type) r.t = e.type;
+    if (e.adj) r.adj = e.adj;
+    return r;
+  }
+  faceRef(i) {
+    const fi = this.vp.meshData?.faceInfo[i]; if (!fi) return null;
+    const r = { p: fi.c, n: fi.n };
+    if (fi.type) r.t = fi.type;
+    return r;
+  }
+  faceEdges(i) { return this.vp.meshData?.faceInfo[i]?.edges || []; }
+
+  // ---- joints
+  jointFaceIndex(r) { return r.t && /CYLI/.test(r.t) ? this.cylFaceIndex(r.p) : this.refIndex('faces', r); }
+  pickJointFace(ft, p) {
+    const md = this.vp.meshData, fi = md.faceInfo[p.index];
+    const cyl = /CYLI/.test(fi.type || '');
+    if (!fi.planar && !cyl) { this.toast('Pick a flat face or a round face (shaft or hole)'); return; }
+    const ref = cyl ? { p: p.point.map((x) => Math.round(x * 1e4) / 1e4), n: fi.n, t: fi.type } : this.faceRef(p.index);
+    const slot = this.jointSlot || 'moving';
+    const other = slot === 'moving' ? 'fixed' : 'moving';
+    if (ft[other] && md.faceBody && this.jointFaceIndex(ft[other]) >= 0 && md.faceBody[this.jointFaceIndex(ft[other])] === md.faceBody[p.index]) {
+      this.toast('That face is on the same body — pick a face on the other part'); return;
+    }
+    ft[slot] = ref;
+    if (!ft[other]) this.jointSlot = other;
+    this.sessionChanged(); this.renderDialog(); this.updateHighlight();
+  }
+  // drive slider + animation for revolute / slider joints (moves the body in the view without a rebuild)
+  jointDrive(f) {
+    const box = el('div', { class: 'section drive' });
+    if (!f.kind || f.kind === 'rigid') return box;
+    const deg = f.kind === 'revolute';
+    let lo = N(f.min, 0), hi = N(f.max, deg ? 360 : 20);
+    if (!(hi > lo)) hi = lo + (deg ? 360 : 20);
+    const info = () => { const r = this.results[this.session?.id]; return r && r.ok !== false && r.info && r.info.kind === f.kind ? r.info : null; };
+    const val = N(f.value, 0);
+    const range = el('input', { type: 'range', min: String(lo), max: String(hi), step: deg ? '1' : '0.1', value: String(Math.min(hi, Math.max(lo, val))) });
+    const out = el('span', { class: 'drive-val', text: `${fmt(val, 2)}${deg ? '°' : ' mm'}` });
+    const show = (v) => {
+      const inf = info(); out.textContent = `${fmt(v, 2)}${deg ? '°' : ' mm'}`;
+      if (!inf || !this.session.preview) return false;
+      this.vp.setJointMotion(inf.moving, inf.axis, f.kind, v - inf.value);
+      return true;
+    };
+    const ensurePreview = () => { if (!this.session.preview) { this.session.preview = true; this.renderDialog(); this.requestRebuild(); this.toast('Showing the result — drag again to drive the joint'); return false; } return true; };
+    range.addEventListener('input', () => { this.stopJointAnim(); if (ensurePreview()) show(+range.value); });
+    range.addEventListener('change', () => { f.value = Math.round(+range.value * 1000) / 1000; this.sessionChanged(); this.renderDialog(); });
+    const anim = el('button', { class: 'mini', text: this.jointAnim ? 'Stop' : 'Animate', title: 'Play the motion between the minimum and maximum' });
+    anim.addEventListener('click', () => {
+      if (this.jointAnim) { this.stopJointAnim(); anim.textContent = 'Animate'; return; }
+      if (!ensurePreview() || !info()) { this.toast('Pick both faces first, then animate'); return; }
+      const t0 = performance.now(), period = deg ? 4000 : 2500;
+      const step = (t) => {
+        if (!this.jointAnim) return;
+        const ph = ((t - t0) % period) / period, u = 0.5 - 0.5 * Math.cos(ph * 2 * Math.PI);
+        const v = lo + (hi - lo) * u; range.value = String(v);
+        if (!show(v)) { this.stopJointAnim(); return; }
+        this.jointAnim = requestAnimationFrame(step);
+      };
+      this.jointAnim = requestAnimationFrame(step); anim.textContent = 'Stop';
+    });
+    box.append(el('h4', { text: deg ? 'Drive (rotation)' : 'Drive (travel)' }), el('div', { class: 'drive-row' }, range, out, anim),
+      el('div', { class: 'note', text: 'Drag to move the part; release to keep the position. Animate plays the full range (set Minimum/Maximum).' }));
+    return box;
+  }
+  stopJointAnim() {
+    if (!this.jointAnim) return;
+    cancelAnimationFrame(this.jointAnim); this.jointAnim = 0;
+    const inf = this.results[this.session?.id]?.info;
+    if (inf && inf.moving != null) this.vp.setBodyMotion(inf.moving, null);
+  }
+
+  async checkInterference() {
+    if (this.mode !== 'model') return;
+    const md = this.vp.meshData;
+    if (!md) { this.toast('Nothing to check — create a body first'); return; }
+    if ((md.bodies?.length || 1) < 2) { this.toast('Only one body — nothing can interfere'); return; }
+    this.setHint('Checking for interference…');
+    let res;
+    try { res = (await this.kernel.call({ type: 'interference', doc: clone(this.doc) })).result; } catch (e) { this.setHint(''); this.toast(`Interference check failed: ${e.message}`, 'err'); return; }
+    this.setHint('');
+    const name = (i) => this.doc.bodyNames?.[i] || `Body ${i + 1}`;
+    if (!res.clashes.length) { this.clearSel(); this.toast(`No interference between the ${res.count} bodies`, 'ok'); return; }
+    const hit = new Set(res.clashes.flatMap((c) => [c.a, c.b]));
+    this.sel = { faces: md.faceInfo.map((_, i) => i).filter((i) => hit.has(md.faceBody?.[i] ?? 0)), edges: [] };
+    this.updateHighlight();
+    const list = el('ul', { class: 'clashes' }, ...res.clashes.map((c) => el('li', { text: `${name(c.a)} ↔ ${name(c.b)}: ${fmt(c.volume, 3)} mm³ overlap` })));
+    this.modal('Interference found', el('div', {}, el('p', { text: `${res.clashes.length} pair${res.clashes.length > 1 ? 's' : ''} of bodies overlap (highlighted):` }), list), [{ label: 'OK', primary: true }]);
+  }
+
   updateHighlight() {
     let faces = this.sel.faces, edges = this.sel.edges;
     if (this.mode === 'dialog') {
@@ -588,6 +707,7 @@ class App {
       if (key === 'points') this.vp.setMeasure({ points: (ft.points || []).map((q) => q.p) });
       else if (key === 'face') { if (!this.session.preview && ft.face) faces = [this.refIndex('faces', ft.face)].filter((i) => i >= 0); }
       else if (key === 'cylface') { if (!this.session.preview && ft.face) faces = [this.cylFaceIndex(ft.face.p)].filter((i) => i >= 0); }
+      else if (key === 'joint') { if (!this.session.preview) faces = [ft.moving, ft.fixed].filter(Boolean).map((r) => this.jointFaceIndex(r)).filter((i) => i >= 0); }
       else if (key && !this.session.preview && ft.target !== 'all') {
         const idx = (ft[key] || []).map((r) => this.refIndex(key, r)).filter((i) => i >= 0);
         if (key === 'edges') edges = idx; else faces = idx;
@@ -636,10 +756,11 @@ class App {
 
     if (this.mode === 'sketch') {
       const e = this.editor;
-      const tool = (t, key) => btn(t, TOOLS[t].label, () => e.setTool(t), { on: e.tool === t, title: `${TOOLS[t].label}${key ? ` (${key})` : ''}` });
+      const tool = (t, key, cmp) => btn(t, TOOLS[t].label, () => e.setTool(t), { on: e.tool === t, title: `${TOOLS[t].label}${key ? ` (${key})` : ''} — ${TOOLS[t].hint}`, cmp });
       r.append(
-        group('Draw', tool('select', 'Esc'), tool('poly', 'L'), btn('arc', 'Arc', () => e.toggleArc(), { on: e.arcMode, title: 'Tangent arc segments in Polyline / Path (A)' }), tool('path', 'O'), tool('rect2', 'R'), tool('rectc'), tool('circle', 'C'), tool('polygon', 'P'), tool('slot'), tool('text', 'T'), tool('corner')),
-        group('Constrain', ...Object.entries(CONSTRAINT_TOOLS).map(([k, c]) => btn(k, c.label, () => e.setConstraintTool(k), { on: e.tool === 'constrain' && e.ctype === k, title: c.hint }))),
+        group('Draw', tool('select', 'Esc'), tool('poly', 'L'), btn('arc', 'Arc', () => e.toggleArc(), { on: e.arcMode, title: 'Tangent arc segments in Polyline / Path (A)' }), tool('path', 'O'), tool('spline', 'N'), tool('rect2', 'R'), tool('rectc', '', true), tool('circle', 'C'), tool('polygon', 'P', true), tool('slot', '', true), tool('text', 'T', true)),
+        group('Modify', tool('corner', '', true), tool('offset', 'Shift+O', true), tool('trim', 'X', true), tool('extend', '', true), tool('project', 'J', true)),
+        group('Constrain', ...Object.entries(CONSTRAINT_TOOLS).map(([k, c]) => btn(k, c.label, () => e.setConstraintTool(k), { on: e.tool === 'constrain' && e.ctype === k, title: `${c.label} — ${c.hint}`, cmp: true }))),
         group('Mode', btn('hole', 'Hole (cut)', () => this.toggleHole(), { on: e.hole, title: 'New shapes cut holes (H). With a shape selected, toggles that shape.' }),
           btn('grid', e.snapOn ? `Snap ${fmt(e.gridStep, 3)} mm` : 'Snap off', () => { e.snapOn = !e.snapOn; this.renderRibbon(); }, { on: e.snapOn, title: 'Grid snap (hold Alt to draw freely)' })),
         el('div', { class: 'grow' }),
@@ -658,23 +779,25 @@ class App {
     r.append(
       qa,
       group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }),
-        btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches' }),
+        btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches', cmp: true }),
         btn('sweep', 'Sweep', () => this.startFeature('sweep'), { disabled: busy, title: 'Sweep a profile along a path' }),
-        btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a STEP or STL file' }),
+        btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a STEP or STL file', cmp: true }),
         btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy, cmp: true }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy, cmp: true }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy, cmp: true })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: 'Fillet (F)' }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy, cmp: true }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
         btn('holefeat', 'Hole', () => this.startFeature('hole'), { disabled: busy, title: 'Hole: clearance, counterbore, countersink, heat-set insert or tapped (H)' }),
         btn('thread', 'Thread', () => this.startFeature('thread'), { disabled: busy, title: 'Modelled ISO metric thread on a shaft or in a hole' }),
-        btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body' }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy, cmp: true }), btn('move', 'Move', () => this.startFeature('move'), { disabled: busy, title: 'Move, rotate or scale the body' }),
-        btn('split', 'Split', () => this.startFeature('split'), { disabled: busy, title: 'Cut the body with a plane — for parts bigger than the bed' })),
+        btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body', cmp: true }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy, cmp: true }), btn('move', 'Move', () => this.startFeature('move'), { disabled: busy, title: 'Move, rotate or scale the body' }),
+        btn('split', 'Split', () => this.startFeature('split'), { disabled: busy, title: 'Split: cut the body with a plane — for parts bigger than the bed', cmp: true })),
+      group('Assemble', btn('joint', 'Joint', () => this.startFeature('joint'), { disabled: busy, title: 'Joint: attach one body to another (rigid, revolute or slider) and drive or animate it' }),
+        btn('interference', 'Interference', () => this.checkInterference(), { disabled: busy, cmp: true, title: 'Check whether separate bodies overlap' })),
       group('Inspect', btn('measure', 'Measure', () => (meas ? this.endMeasure() : this.startMeasure()), { disabled: nb, on: meas, title: 'Measure distances, lengths, areas (M)' }),
         btn('section', 'Section', () => this.toggleSection(), { disabled: nb, on: !!this.sectionState, title: 'Section view' })),
       group('Print', btn('layflat', 'Lay flat', () => this.startFeature('place'), { disabled: busy, title: 'Put a chosen face down on the bed and centre the part' }),
-        btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Highlight overhangs that need support' }),
+        btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Overhangs: highlight areas that need support', cmp: true }),
         btn('print', 'Slicer', () => this.sendToSlicer(), { disabled: busy, title: 'Open the part in your slicer (3MF)' }),
         btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: 'Export STL, 3MF, STEP or an image' })),
-      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Colour', () => this.appearanceDialog(), { disabled: busy, title: 'Body colour' }),
-        btn('versions', 'Versions', () => this.versionsDialog(), { disabled: busy, title: 'Save and restore named versions of this design' })),
+      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Colour', () => this.appearanceDialog(), { disabled: busy, title: 'Body colour', cmp: true }),
+        btn('versions', 'Versions', () => this.versionsDialog(), { disabled: busy, title: 'Versions: save and restore named versions of this design', cmp: true })),
       el('div', { class: 'grow' }),
       group('Help', btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))),
     );
@@ -868,12 +991,12 @@ class App {
     } else if (type === 'fillet' || type === 'chamfer') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       f.radius = 1;
-      f.edges = this.sel.edges.map((i) => ({ p: md.edgeInfo[i].m }));
+      f.edges = this.sel.edges.map((i) => this.edgeRef(i));
       f.target = 'edges';
     } else if (type === 'shell') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       f.thickness = 2;
-      f.faces = this.sel.faces.map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
+      f.faces = this.sel.faces.map((i) => this.faceRef(i));
     } else if (type === 'primitive') {
       Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, position: [0, 0, 0], op: 'join' });
     } else if (type === 'mirror') {
@@ -902,7 +1025,7 @@ class App {
     } else if (type === 'place') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       const fi = this.sel.faces.length === 1 && md.faceInfo[this.sel.faces[0]];
-      Object.assign(f, { face: fi && fi.planar ? { p: fi.c, n: fi.n } : null, center: true });
+      Object.assign(f, { face: fi && fi.planar ? this.faceRef(this.sel.faces[0]) : null, center: true });
     } else if (type === 'sweep') {
       const sk = this.availableSketches();
       if (sk.length < 2) { this.toast('Sweep needs two sketches: a closed profile and a path (Path tool)'); return; }
@@ -916,6 +1039,11 @@ class App {
       Object.assign(f, { face: null, size: 'auto', pitch: 0, full: true, length: 10, start: 'bottom', clearance: 0.15, hand: 'right' });
       const fi = this.sel.faces.length === 1 && md.faceInfo[this.sel.faces[0]];
       if (fi && /CYLI/.test(fi.type || '')) f.face = { p: fi.c, n: fi.n };
+    } else if (type === 'joint') {
+      if (!hasBody) { this.toast('A joint connects two bodies — create them first (operation “New body”)'); return; }
+      if ((md.bodies?.length || 1) < 2) { this.toast('A joint needs two separate bodies — make the second part with operation “New body”'); return; }
+      Object.assign(f, { kind: 'revolute', moving: null, fixed: null, flip: false, offset: 0, angle: 0, value: 0, limits: false, min: 0, max: 360 });
+      this.jointSlot = 'moving';
     } else if (type === 'split') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       const b = md.bounds;
@@ -942,7 +1070,7 @@ class App {
     this.renderDialog();
     this.sessionChanged(true);
     const key = PICKER_TYPES[f.type];
-    if (key) this.setHint({ cylface: 'Click the side of a shaft (external thread) or the inside of a hole (internal thread)', points: 'Click flat faces to place holes — snaps to circle centres and face centres · click a hole again to remove it', face: 'Click the flat face that should sit on the print bed' }[key] || `Click ${key} in the view to add or remove them${key === 'faces' ? ' (the opened faces)' : ''}`);
+    if (key) this.setHint({ joint: 'Click a face on the part that moves, then a face on the part it attaches to', cylface: 'Click the side of a shaft (external thread) or the inside of a hole (internal thread)', points: 'Click flat faces to place holes — snaps to circle centres and face centres · click a hole again to remove it', face: 'Click the flat face that should sit on the print bed' }[key] || `Click ${key} in the view to add or remove them${key === 'faces' ? ' (the opened faces)' : ''}`);
   }
 
   renderDialog() {
@@ -953,10 +1081,16 @@ class App {
     const count = key ? pickCount(f, key) : 0;
     const noun = { points: 'hole', face: 'face', cylface: 'face' }[key] || key?.slice(0, -1);
     CUR_BODIES = this.vp.meshData?.bodies?.length || 1;
+    const jointPick = (slot, empty) => ({
+      label: f[slot] ? `Face picked${f[slot].t && /CYLI/.test(f[slot].t) ? ' (round — axis)' : ''}` : empty,
+      active: !this.session.preview && this.jointSlot === slot,
+      onActivate: () => { this.jointSlot = slot; if (this.session.preview) { this.session.preview = false; this.requestRebuild(); } this.renderDialog(); },
+      onClear: () => { f[slot] = null; this.jointSlot = slot; this.sessionChanged(); this.renderDialog(); this.updateHighlight(); },
+    });
     const ctx = {
       scope: this.scope,
       sketches: this.availableSketches(f.id),
-      pickers: key ? {
+      pickers: key === 'joint' ? { moving: jointPick('moving', 'Click a face on the moving part'), fixed: jointPick('fixed', 'Click a face on the fixed part') } : key ? {
         [key]: {
           label: count ? `${count} ${noun}${count > 1 ? 's' : ''}${key === 'points' ? '' : ' selected'}` : { points: 'Click faces to place holes', face: 'Click a flat face', cylface: 'Click a shaft or a hole' }[key] || `Click ${key} in the view`,
           active: !this.session.preview,
@@ -965,8 +1099,17 @@ class App {
         },
       } : {},
     };
-    renderForm(body, f, featureFields(f), (live) => { this.sessionChanged(live); if (!live && key) this.updateHighlight(); }, ctx);
+    const kind0 = f.kind;
+    renderForm(body, f, featureFields(f), (live) => {
+      if (f.type === 'joint' && f.kind !== kind0) {
+        // sensible ranges when the joint type changes
+        if (f.kind === 'slider' && N(f.max) === 360) f.max = 20;
+        if (f.kind === 'revolute' && N(f.max) === 20) f.max = 360;
+        f.value = 0; this.sessionChanged(false); this.renderDialog(); return;
+      }
+      this.sessionChanged(live); if (!live && key) this.updateHighlight(); }, ctx);
     p.append(body);
+    if (key === 'joint') p.append(this.jointDrive(f));
     p.append(el('div', { id: 'dlg-status', class: 'status' }));
     const foot = el('div', { class: 'foot' });
     if (key) {
@@ -989,6 +1132,7 @@ class App {
     s.className = 'status' + (r ? (r.ok === false ? ' err' : r.warning ? ' warn' : ' ok') : '');
     s.textContent = !r ? '' : r.ok === false ? r.error : r.warning ? r.warning : this.session.preview ? 'Preview' : 'OK — tick “Preview result” to see it';
     const f = this.editFeature();
+    if (f?.type === 'joint' && r?.ok !== false && r?.info) s.textContent = `${{ rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider' }[r.info.kind]} joint: body ${r.info.moving + 1} on body ${r.info.fixed + 1} — ${s.textContent}`;
     if (f?.type === 'thread' && r?.ok !== false && r?.info) s.textContent = `${r.info.internal ? 'Internal' : 'External'} ${r.info.name}, ${fmt(r.info.length, 2)} mm long — ${s.textContent}`;
     if (f?.type === 'hole' && r?.ok !== false) {
       try {
@@ -1145,7 +1289,7 @@ class App {
       }, { scope: this.scope });
     } else plane.append(el('div', { class: 'note', text: 'On a face of the body — follows the face when earlier features change.' }));
     const grid = el('div', { class: 'section' });
-    renderForm(grid, ed, [{ k: 'gridStep', label: 'Grid snap', type: 'num', unit: 'mm', min: 0.01 }, { k: 'cornerR', label: 'Round corner R', type: 'num', unit: 'mm', min: 0.01 }], () => { this.vp.gridStep = ed.gridStep; this.vp._gridState = ''; this.vp.requestRender(); this.renderRibbon(); }, { numbersOnly: true });
+    renderForm(grid, ed, [{ k: 'gridStep', label: 'Grid snap', type: 'num', unit: 'mm', min: 0.01 }, { k: 'cornerR', label: 'Round corner R', type: 'num', unit: 'mm', min: 0.01 }, { k: 'offsetDist', label: 'Offset distance', type: 'num', unit: 'mm' }], () => { this.vp.gridStep = ed.gridStep; this.vp._gridState = ''; this.vp.requestRender(); this.renderRibbon(); }, { numbersOnly: true });
     p.append(el('h4', { text: 'Plane' }), plane, grid);
 
     // shapes list
@@ -1157,6 +1301,7 @@ class App {
       const li = el('li', { class: (s.id === ed.selected ? 'sel ' : '') + (s.op === 'cut' ? 'cut' : ''), title: err || '' },
         el('span', { class: 'dot' }), el('span', { text: `${kindName(s)}${s.kind === 'text' ? ` “${s.text}”` : ''}` }),
         s.kind === 'poly' && s.radii ? el('span', { class: 'tag', text: 'rounded' }) : null,
+        s.construction ? el('span', { class: 'tag', text: 'construction' }) : null,
         s.op === 'cut' ? el('span', { class: 'tag', text: 'hole' }) : null,
         s.pattern && s.pattern.type && s.pattern.type !== 'none' ? el('span', { class: 'tag', text: s.pattern.type }) : null,
         err ? el('span', { class: 'badge err', text: '✖' }) : null);
@@ -1235,7 +1380,7 @@ class App {
     $('#viewbtns').innerHTML = ''; this.renderViewButtons();
     this.homeView();
     const used = this.doc.features.some((x) => x.sketch === f.id);
-    if (isNew && !used && f.shapes.some((x) => x.op !== 'cut')) this.startFeature('extrude', { sketch: f.id });
+    if (isNew && !used && f.shapes.some((x) => x.op !== 'cut' && !x.construction && x.kind !== 'proj' && !x.open)) this.startFeature('extrude', { sketch: f.id });
   }
 
   // iso view, then fit whatever is visible (body, else the sketches)
@@ -1430,7 +1575,7 @@ class App {
         if (this.editor.onKey(e)) { e.preventDefault(); return; }
         if (e.key === 'Escape') { if (!this.editor.cancel()) this.finishSketch(); return; }
         if (e.key === 'Enter') { this.finishSketch(); return; }
-        const map = { l: 'poly', r: 'rect2', c: 'circle', p: 'polygon', t: 'text', o: 'path' };
+        const map = { l: 'poly', r: 'rect2', c: 'circle', p: 'polygon', t: 'text', o: e.shiftKey ? 'offset' : 'path', n: 'spline', x: 'trim', j: 'project' };
         if (k === 'd') { this.editor.setConstraintTool('dimension'); return; }
         if (map[k]) { this.editor.setTool(map[k]); return; }
         if (k === 'h') { this.toggleHole(); return; }
@@ -1446,7 +1591,7 @@ class App {
       if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
       if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
       if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }
-      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => this.paramsDialog() };
+      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => this.paramsDialog(), j: () => this.startFeature('joint') };
       if (map[k]) { e.preventDefault(); map[k](); }
     });
   }
