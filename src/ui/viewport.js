@@ -29,6 +29,20 @@ function lineLineMeet(a, b) {
 }
 export { lineLineMeet };
 // the drawn dimension line of a kept measurement: its two points shifted by the offset
+// outline of a triangulated area: the edges used by only one triangle
+function boundarySegs(T) {
+  const key = (i) => `${Math.round(T[i] * 1e4)},${Math.round(T[i + 1] * 1e4)},${Math.round(T[i + 2] * 1e4)}`;
+  const cnt = new Map();
+  for (let t = 0; t + 8 < T.length; t += 9) {
+    for (const [a, b] of [[t, t + 3], [t + 3, t + 6], [t + 6, t]]) {
+      const ka = key(a), kb = key(b), k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      const e = cnt.get(k); if (e) e.n++; else cnt.set(k, { n: 1, a, b });
+    }
+  }
+  const out = [];
+  for (const e of cnt.values()) if (e.n === 1) out.push(T[e.a], T[e.a + 1], T[e.a + 2], T[e.b], T[e.b + 1], T[e.b + 2]);
+  return out;
+}
 function dimLine(m) { const o = m.off || [0, 0, 0]; return [m.a.map((v, k) => v + o[k]), m.b.map((v, k) => v + o[k])]; }
 
 export class Viewport {
@@ -78,6 +92,7 @@ export class Viewport {
     this.measureGroup = new THREE.Group(); this.world.add(this.measureGroup);
     this.annoGroup = new THREE.Group(); this.world.add(this.annoGroup);
     this.pushGroup = new THREE.Group(); this.world.add(this.pushGroup);
+    this.regionGroup = new THREE.Group(); this.world.add(this.regionGroup);
 
     this.mesh = null; this.edges = null; this.meshData = null;
     this.style = 'shaded-edges';
@@ -483,8 +498,49 @@ export class Viewport {
   }
 
   // ---------- push/pull preview: the picked face swept by d along its normal ----------
+  // highlighted sketch areas: [{tris (flat xyz list), kind: 'hover' | 'picked'}]
+  setRegions(items) {
+    for (const c of [...this.regionGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.regionGroup.remove(c); }
+    for (const it of items || []) {
+      if (!it.tris?.length) continue;
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(Array.from(it.tris), 3));
+      const col = it.kind === 'picked' ? 0x2f8cff : 0xf5a524;
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: it.kind === 'picked' ? 0.35 : 0.3, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+      m.renderOrder = 5; this.regionGroup.add(m);
+      const seg = boundarySegs(it.tris);
+      if (seg.length) {
+        const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+        const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true }));
+        l.renderOrder = 5; this.regionGroup.add(l);
+      }
+    }
+    this.requestRender();
+  }
   setPushPreview(pp) {
     for (const c of [...this.pushGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.pushGroup.remove(c); }
+    if (pp?.tris && Math.abs(pp.d) > 1e-9) {
+      // a sketch area: prism from its triangles along the sketch normal
+      const off = pp.n.map((v) => v * pp.d), T = pp.tris, top = [], walls = [], outline = [];
+      for (let i = 0; i < T.length; i += 3) top.push(T[i] + off[0], T[i + 1] + off[1], T[i + 2] + off[2]);
+      const seg = boundarySegs(T);
+      for (let i = 0; i < seg.length; i += 6) {
+        const a = [seg[i], seg[i + 1], seg[i + 2]], b = [seg[i + 3], seg[i + 4], seg[i + 5]];
+        const a2 = a.map((v, k) => v + off[k]), b2 = b.map((v, k) => v + off[k]);
+        outline.push(...a2, ...b2, ...a, ...b);
+        walls.push(...a, ...b, ...b2, ...a, ...b2, ...a2);
+      }
+      const col = pp.d > 0 ? 0x2f8cff : 0xe5484d;
+      const mk = (arr, opacity) => {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+        m.renderOrder = 6; this.pushGroup.add(m);
+      };
+      mk(top, 0.38); if (walls.length) mk(walls, 0.16);
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(outline, 3));
+      const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true }));
+      l.renderOrder = 7; this.pushGroup.add(l);
+      this.requestRender(); return;
+    }
     const md = this.meshData;
     if (!pp || !md || !this.mesh || !md.faceInfo[pp.face] || Math.abs(pp.d) < 1e-9) { this.requestRender(); return; }
     const fi = md.faceInfo[pp.face], d = pp.d;

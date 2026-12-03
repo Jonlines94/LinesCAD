@@ -78,10 +78,11 @@ function featureFields(f) {
   switch (f.type) {
     case 'extrude': return [
       { k: 'sketch', label: 'Profile sketch', type: 'sketch' },
+      { k: 'regions', label: 'Areas', type: 'picker' },
       { k: 'extent', label: 'Extent', type: 'seg', options: [['distance', 'Distance'], ['all', 'Through all']] },
       { k: 'distance', label: 'Distance', type: 'num', unit: 'mm', show: (o) => o.extent !== 'all' },
       { k: 'direction', label: 'Direction', type: 'select', options: [['normal', 'One side'], ['reverse', 'Reverse'], ['symmetric', 'Symmetric']], show: (o) => o.extent !== 'all' },
-      { k: 'op', label: 'Operation', type: 'seg', options: OPS },
+      { k: 'op', label: 'Operation', type: 'seg', options: f.op === 'auto' ? [['auto', 'Auto'], ...OPS] : OPS },
     ];
     case 'revolve': return [
       { k: 'sketch', label: 'Profile sketch', type: 'sketch' },
@@ -367,6 +368,7 @@ class App {
     this.stopJointAnim();
     this.vp.setManipulator(null);
     this.vp.setPushPreview(null);
+    this._regionHover = null; this.vp.setRegions([]);
     if (!ok) this.doc = JSON.parse(s.orig);
     this.session = null;
     this.mode = 'model';
@@ -535,6 +537,7 @@ class App {
     if (!e) return;
     if (this.mode === 'measure' && this.measure?.mode === 'tape') { this.tapeHover(e); return; }
     if (this.mode === 'measure' && this.measure?.mode === 'dim') { this.dimHover(e); return; }
+    if (this.mode === 'dialog' && this.editFeature()?.type === 'extrude') { this.regionHover(e); return; }
     const f = this.pickFilter();
     const p = f ? this.vp.pick(e, f) : null;
     const h = { face: p?.kind === 'face' ? p.index : -1, edge: p?.kind === 'edge' ? p.index : -1 };
@@ -543,6 +546,7 @@ class App {
   }
 
   onPick(e) {
+    if (this.mode === 'dialog' && this.editFeature()?.type === 'extrude') { this.regionPick(e); return; }
     const f = this.pickFilter();
     if (!f) return;
     const p = this.vp.pick(e, f);
@@ -669,7 +673,12 @@ class App {
       if (!sh.lines || shape?.op === 'cut' || shape?.construction) continue;
       for (let i = 0; i < sh.lines.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], sh.lines[i + k]); hi[k] = Math.max(hi[k], sh.lines[i + k]); }
     }
-    const o = Number.isFinite(lo[0]) ? lo.map((v, k) => (v + hi[k]) / 2) : fr.o;
+    let o = Number.isFinite(lo[0]) ? lo.map((v, k) => (v + hi[k]) / 2) : fr.o;
+    if (f.regions?.length && sd?.cells?.length) {
+      // the arrow sits on the picked area(s)
+      const cs = f.regions.map((q) => this.cellIndexAt(sd, q)).filter((i) => i >= 0).map((i) => sd.cells[i].c);
+      if (cs.length) o = cs.reduce((a, c) => a.map((v, k) => v + c[k] / cs.length), [0, 0, 0]);
+    }
     return { o, n: fr.n, onFace: sk.plane?.type === 'face' };
   }
   // signed distance along the sketch normal (negative = below the sketch / into the face it sits on)
@@ -849,7 +858,7 @@ class App {
         items.push({ id: sh.id, lines: sh.lines, cut: shape?.op === 'cut', selected: sh.id === this.editor.selected, onTop: true });
       }
     } else {
-      const used = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
+      const used = this.consumedSketches();
       const ef = this.mode === 'dialog' ? this.editFeature() : null;
       const editing = ef?.sketch || ef?.profile || null;
       for (const f of this.doc.features) {
@@ -860,6 +869,11 @@ class App {
       }
     }
     this.vp.setSketchLines(items);
+    this.renderRegions();
+  }
+  // sketches fully used up by a feature (an extrude of picked areas leaves the rest available)
+  consumedSketches() {
+    return new Set(this.doc.features.filter((f) => !f.suppressed && !(f.type === 'extrude' && f.regions?.length)).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
   }
 
   // ============================================================ ribbon
@@ -1213,7 +1227,12 @@ class App {
     const ctx = {
       scope: this.scope,
       sketches: this.availableSketches(f.id),
-      pickers: key === 'joint' ? { moving: jointPick('moving', 'Click a face on the moving part'), fixed: jointPick('fixed', 'Click a face on the fixed part') } : key ? {
+      pickers: f.type === 'extrude' ? { regions: {
+        label: f.regions?.length ? `${f.regions.length} area${f.regions.length > 1 ? 's' : ''} picked` : 'Whole sketch — click areas to pick',
+        active: false,
+        onActivate: () => this.toast('Click areas of the sketch in the view to pick or unpick them'),
+        onClear: () => { f.regions = []; this.sessionChanged(); this.renderDialog(); this.renderRegions(); },
+      } } : key === 'joint' ? { moving: jointPick('moving', 'Click a face on the moving part'), fixed: jointPick('fixed', 'Click a face on the fixed part') } : key ? {
         [key]: {
           label: count ? `${count} ${noun}${count > 1 ? 's' : ''}${key === 'points' ? '' : ' selected'}` : { points: 'Click faces to place holes', face: 'Click a flat face', cylface: 'Click a shaft or a hole' }[key] || `Click ${key} in the view`,
           active: !this.session.preview,

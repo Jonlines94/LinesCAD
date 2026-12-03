@@ -41,6 +41,7 @@ async function rebuildMsg(msg) {
         return { id: x.id, lines, error: x.error };
       }),
       dof: s.dof,
+      cells: (s.cells || []).map((c) => { const tris = new Float32Array(c.tris); transfer.push(tris.buffer); return { tris, c: c.c, area: c.area }; }),
     };
   }
   let mesh = null, meshSame = false;

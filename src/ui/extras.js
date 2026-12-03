@@ -1093,12 +1093,12 @@ export function installExtras(App, { host, VERSION }) {
     ppHint() {
       const P = this.pp; if (!P) return;
       if (P.active) this.setHint(`${P.typed ? `${/^Ø/.test(P.typed) ? 'Diameter' : 'Distance'}: ${P.typed} — Enter` : `Move to set the distance — click (or release) to finish · type a number + Enter for exact${P.active.curved ? ' · D then a number = diameter' : ''}`} · corners snap · Alt = no snapping · Esc cancel`);
-      else this.setHint(`Push/Pull: drag a flat face, a round shaft or hole (or a sketch) — or click, move, click · type + Enter for an exact distance${P.last ? ' (now: changes the last one)' : ''} · double-click a face repeats ${P.lastD ? fmt(P.lastD, 2) + ' mm' : 'the last distance'} · Esc / P to finish`);
+      else this.setHint(`Push/Pull: drag a flat face, an area of a sketch (lines split areas), a round shaft or hole — or click, move, click · type + Enter for an exact distance${P.last ? ' (now: changes the last one)' : ''} · double-click a face repeats ${P.lastD ? fmt(P.lastD, 2) + ' mm' : 'the last distance'} · Esc / P to finish`);
     },
     endPushPull() {
       if (this.mode !== 'pushpull') return;
       this.mode = 'model';
-      if (this.pp) { this.pp.active = null; this.pp.hoverSketch = null; this.pp.typed = ''; }
+      if (this.pp) { this.pp.active = null; this.pp.hoverSketch = null; this.pp.hoverCell = null; this.pp.hoverCellKey = null; this.pp.typed = ''; }
       this.vp.setPushPreview(null); this.vp.setManipulator(null);
       this.vp.dom.style.cursor = '';
       this.hover = { face: -1, edge: -1 };
@@ -1113,13 +1113,21 @@ export function installExtras(App, { host, VERSION }) {
         const fi = f && md.faceInfo[f.index];
         if (fi && (fi.planar || /CYLI/.test(fi.type || ''))) best = { kind: 'face', index: f.index, point: f.point, normal: f.normal, curved: !fi.planar, dist: V.dist(f.point, this.vp.ray.ray.origin.toArray()) };
       }
-      const used = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
+      const used = this.consumedSketches();
       const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
       for (const f of this.doc.features.slice(0, until)) {
         if (f.type !== 'sketch' || f.suppressed || (used.has(f.id) && !f.show)) continue;
         const sd = this.sketchData[f.id]; if (!sd?.frame) continue;
         const hit = this.vp.rayPlane(e, sd.frame.o, sd.frame.n); if (!hit) continue;
-        if (best && hit.dist > best.dist - 1e-6) continue;
+        // a sketch lying on a face wins over that face
+        if (best && hit.dist > best.dist + 1e-4 * Math.max(1, best.dist)) continue;
+        if (sd.cells?.length) {
+          const uv = this.sketchUV(sd, hit.point), ci = this.cellIndexAt(sd, uv);
+          if (ci < 0) continue;
+          if (this.cellUsed(f.id, sd, ci)) continue;
+          best = { kind: 'cell', id: f.id, cell: ci, uv, point: hit.point, dist: hit.dist, n: sd.frame.n, tris: sd.cells[ci].tris };
+          continue;
+        }
         const fr = sd.frame, rel = V.sub(hit.point, fr.o), u = V.dot(rel, fr.x), v = V.dot(rel, fr.y);
         let crossings = 0;
         for (const sh of sd.shapes) {
@@ -1145,6 +1153,8 @@ export function installExtras(App, { host, VERSION }) {
         const face = h?.kind === 'face' ? h.index : -1, sk = h?.kind === 'sketch' ? h.id : null;
         if (face !== this.hover.face) { this.hover = { face, edge: -1 }; this.updateHighlight(); }
         if (sk !== P.hoverSketch) { P.hoverSketch = sk; this.renderSketchLines(); }
+        const ck = h?.kind === 'cell' ? `${h.id}:${h.cell}` : null;
+        if (ck !== P.hoverCellKey) { P.hoverCellKey = ck; P.hoverCell = h?.kind === 'cell' ? h : null; this.renderRegions(); }
         this.vp.dom.style.cursor = h ? 'pointer' : '';
         return;
       }
@@ -1163,10 +1173,10 @@ export function installExtras(App, { host, VERSION }) {
     ppDraw() {
       const P = this.pp, a = P?.active; if (!a) return;
       const fi = this.vp.meshData?.faceInfo[a.face];
-      this.vp.setPushPreview({ face: a.face, d: P.d, curved: !!a.curved });
+      this.vp.setPushPreview(a.cell ? { tris: a.cell.tris, n: a.n, d: P.d } : { face: a.face, d: P.d, curved: !!a.curved });
       const d = P.d;
       const dia = a.curved && a.r ? ` · Ø ${fmt(2 * a.r, 2)} → Ø ${fmt(2 * (a.r + a.s * d), 2)}` : '';
-      this.vp.setManipulator({ o: a.curved || !fi ? a.o : fi.c, n: a.n, value: d, hot: true,
+      this.vp.setManipulator({ o: a.curved || a.cell || !fi ? a.o : fi.c, n: a.n, value: d, hot: true,
         label: P.typed ? `${P.typed}${/^Ø/.test(P.typed) ? '' : ' mm'} ↵` : `${fmt(d, 2)} mm${dia}${P.snap ? ' · ' + P.snap : ''} · ${d >= 0 ? 'Pull (add)' : 'Push (remove)'}` });
     },
     ppDown(e) {
@@ -1175,15 +1185,17 @@ export function installExtras(App, { host, VERSION }) {
       const h = this.ppPick(e); if (!h) return false;
       if (h.kind === 'sketch') { this.ppSketch(h, e); return true; }
       P.active = this.ppTarget(h);
+      if (h.kind === 'cell') { P.hoverCell = null; P.hoverCellKey = null; this.renderRegions(); }
       Object.assign(P.active, { t0: this.vp.axisParam(e, h.point, P.active.n) ?? 0, x: e.clientX, y: e.clientY, pid: e.pointerId });
       P.d = 0; P.mode = 'press'; P.typed = ''; P.snap = '';
       try { this.vp.dom.setPointerCapture(e.pointerId); } catch { /* */ }
-      this.hover = { face: h.index, edge: -1 }; this.updateHighlight();
+      this.hover = { face: h.kind === 'face' ? h.index : -1, edge: -1 }; this.updateHighlight();
       this.ppHint(); this.ppDraw();
       return true;
     },
     // face to push/pull: flat (prism along its normal) or round (shaft/hole radius); r and s give the diameter readout
     ppTarget(h) {
+      if (h.kind === 'cell') return { face: -1, cell: { id: h.id, uv: h.uv, tris: h.tris }, n: h.n, o: h.point };
       const md = this.vp.meshData, fi = md.faceInfo[h.index];
       if (!h.curved) return { face: h.index, ref: this.faceRef(h.index), n: fi.n, o: h.point };
       const n = V.norm(h.normal || [0, 0, 1]);
@@ -1199,7 +1211,7 @@ export function installExtras(App, { host, VERSION }) {
     },
     ppDbl(e) {
       const P = this.pp; if (!P || P.active || !P.lastD) return;
-      const h = this.ppPick(e); if (h?.kind !== 'face') return;
+      const h = this.ppPick(e); if (h?.kind !== 'face' && h?.kind !== 'cell') return;
       P.active = { ...this.ppTarget(h), t0: 0 };
       this.ppCommit(P.lastD);
     },
@@ -1208,7 +1220,9 @@ export function installExtras(App, { host, VERSION }) {
       const d = Math.round((value ?? P.d) * 1000) / 1000;
       P.active = null; P.typed = ''; P.mode = null;
       if (Math.abs(d) < 1e-6) { this.vp.setPushPreview(null); this.vp.setManipulator(null); this.ppHint(); return; }
-      const f = { id: newId('f'), type: 'pushpull', name: this.nextName('pushpull'), face: a.ref, distance: d, op: 'auto' };
+      const f = a.cell
+        ? { id: newId('f'), type: 'extrude', name: this.nextName('extrude'), sketch: a.cell.id, regions: [a.cell.uv.map((v) => Math.round(v * 1e4) / 1e4)], extent: 'distance', distance: d, direction: 'normal', op: 'auto' }
+        : { id: newId('f'), type: 'pushpull', name: this.nextName('pushpull'), face: a.ref, distance: d, op: 'auto' };
       this.insertFeature(f);
       P.last = { id: f.id, curved: !!a.curved, r: a.r, s: a.s }; P.lastD = d; P.pending = true;
       this.commit();
@@ -1221,6 +1235,69 @@ export function installExtras(App, { host, VERSION }) {
       const r = P.last && this.results[P.last.id];
       if (r && !r.ok) this.toast(`Push/Pull failed: ${r.error}`, 'error');
       else if (r?.warning) this.toast(r.warning, 'warn');
+    },
+    // ---- sketch areas (cells): the separate regions the sketch's lines enclose
+    sketchUV(sd, p) { const fr = sd.frame, r = V.sub(p, fr.o); return [V.dot(r, fr.x), V.dot(r, fr.y)]; },
+    cellIndexAt(sd, uv) {
+      const fr = sd.frame; let best = -1, ba = Infinity;
+      (sd.cells || []).forEach((c, ci) => {
+        if (!c._uv) { const T = c.tris, o = []; for (let i = 0; i + 2 < T.length; i += 3) { const r = [T[i] - fr.o[0], T[i + 1] - fr.o[1], T[i + 2] - fr.o[2]]; o.push(V.dot(r, fr.x), V.dot(r, fr.y)); } c._uv = o; }
+        const U = c._uv, [x, y] = uv;
+        for (let i = 0; i + 5 < U.length; i += 6) {
+          const d1 = (x - U[i + 2]) * (U[i + 1] - U[i + 3]) - (U[i] - U[i + 2]) * (y - U[i + 3]);
+          const d2 = (x - U[i + 4]) * (U[i + 3] - U[i + 5]) - (U[i + 2] - U[i + 4]) * (y - U[i + 5]);
+          const d3 = (x - U[i]) * (U[i + 5] - U[i + 1]) - (U[i + 4] - U[i]) * (y - U[i + 1]);
+          const neg = d1 < -1e-9 || d2 < -1e-9 || d3 < -1e-9, pos = d1 > 1e-9 || d2 > 1e-9 || d3 > 1e-9;
+          if (!(neg && pos)) { if (c.area < ba) { ba = c.area; best = ci; } break; }
+        }
+      });
+      return best;
+    },
+    // already extruded / pushed by another feature (the one being edited does not count)
+    cellUsed(sketchId, sd, ci) {
+      const skip = this.mode === 'dialog' ? this.session?.id : null;
+      for (const f of this.doc.features) {
+        if (f.suppressed || f.id === skip || f.type !== 'extrude' || f.sketch !== sketchId || !f.regions?.length) continue;
+        if (f.regions.some((q) => this.cellIndexAt(sd, q) === ci)) return true;
+      }
+      return false;
+    },
+    renderRegions() {
+      const items = [];
+      if (this.mode === 'pushpull' && this.pp?.hoverCell && !this.pp.active) items.push({ tris: this.pp.hoverCell.tris, kind: 'hover' });
+      if (this.mode === 'dialog') {
+        const f = this.editFeature();
+        const sd = f?.type === 'extrude' && this.sketchData[f.sketch];
+        if (sd?.cells) {
+          const picked = new Set((f.regions || []).map((q) => this.cellIndexAt(sd, q)).filter((i) => i >= 0));
+          for (const i of picked) items.push({ tris: sd.cells[i].tris, kind: 'picked' });
+          if (this._regionHover != null && !picked.has(this._regionHover) && sd.cells[this._regionHover]) items.push({ tris: sd.cells[this._regionHover].tris, kind: 'hover' });
+        }
+      }
+      this.vp.setRegions(items);
+    },
+    regionAt(e, f) {
+      const sd = f?.sketch && this.sketchData[f.sketch]; if (!sd?.cells?.length) return null;
+      const hit = this.vp.rayPlane(e, sd.frame.o, sd.frame.n); if (!hit) return null;
+      const uv = this.sketchUV(sd, hit.point), ci = this.cellIndexAt(sd, uv);
+      return ci >= 0 ? { sd, ci, uv } : null;
+    },
+    regionHover(e) {
+      const h = this.regionAt(e, this.editFeature());
+      const ci = h ? h.ci : null;
+      this.vp.dom.style.cursor = h ? 'pointer' : '';
+      if (ci !== this._regionHover) { this._regionHover = ci; this.renderRegions(); }
+    },
+    regionPick(e) {
+      const f = this.editFeature(), h = this.regionAt(e, f); if (!h) return;
+      const list = f.regions || (f.regions = []);
+      const inCell = list.filter((q) => this.cellIndexAt(h.sd, q) === h.ci);
+      if (inCell.length) f.regions = list.filter((q) => !inCell.includes(q));
+      else {
+        if (this.cellUsed(f.sketch, h.sd, h.ci)) this.toast('That area is already used by another feature', 'warn');
+        list.push(h.uv.map((v) => Math.round(v * 1e4) / 1e4));
+      }
+      this.sessionChanged(); this.renderDialog(); this.renderRegions();
     },
     // a sketch: extrude it with the drag (the Extrude panel stays open for an exact value)
     ppSketch(h, e) {

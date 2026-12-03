@@ -606,5 +606,55 @@ await test("push/pull a round shaft or hole changes its diameter; partial rounds
   assert.match(fil.results.p.error, /Fillet|round/);
 });
 
+await test("sketch regions: lines split areas; extrude or push/pull one area (free sketch and on a body face)", async () => {
+  const XY = { type: "std", name: "XY", offset: 0 };
+  const line = (id, a, b) => ({ id, kind: "poly", open: true, points: [a, b] });
+  const rect = (id, cx, cy, w, h) => ({ id, kind: "rect", cx, cy, w, h });
+  // 1. a line across a rectangle → two areas; extrude only the right one
+  let r = B.rebuild({ features: [
+    { id: "s", type: "sketch", plane: XY, shapes: [rect("a", 0, 0, 40, 20), line("l", [0, -10], [0, 10])] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[10, 0]], distance: 5, op: "join" } ] }, { cache: false });
+  assert.equal(r.sketches.s.cells.length, 2);
+  assert.ok(r.results.e.ok, r.results.e.error);
+  assert.ok(Math.abs(vol(r.body) - 20 * 20 * 5) < 1e-6, "right half only: " + vol(r.body));
+  // both halves picked = whole rectangle
+  r = B.rebuild({ features: [
+    { id: "s", type: "sketch", plane: XY, shapes: [rect("a", 0, 0, 40, 20), line("l", [0, -10], [0, 10])] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[10, 0], [-10, 0]], distance: 5, op: "join" } ] }, { cache: false });
+  assert.ok(Math.abs(vol(r.body) - 40 * 20 * 5) < 1e-6, "both halves: " + vol(r.body));
+  // 2. overlapping rectangle + circle → three areas; extrude only the overlap (lens)
+  r = B.rebuild({ features: [
+    { id: "s", type: "sketch", plane: XY, shapes: [rect("a", 0, 0, 40, 20), { id: "c", kind: "circle", cx: 20, cy: 0, d: 10 }] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[18, 0]], distance: 2, op: "join" } ] }, { cache: false });
+  assert.equal(r.sketches.s.cells.length, 3);
+  assert.ok(Math.abs(vol(r.body) - Math.PI * 25 / 2 * 2) < 1e-3, "half circle inside the rect: " + vol(r.body));
+  // 3. a line drawn across the top of a box splits that face: push one half in, pull the other out
+  const box = { id: "b", type: "primitive", shape: "box", w: 40, d: 30, h: 10, position: [0, 0, 0], op: "join" };
+  const top = { type: "face", ref: { p: [0, 0, 10], n: [0, 0, 1] } };
+  r = B.rebuild({ features: [box,
+    { id: "s", type: "sketch", plane: top, shapes: [line("l", [0, -15], [0, 15])] },
+    { id: "e1", type: "extrude", sketch: "s", regions: [[10, 0]], distance: -4, op: "auto" },
+    { id: "e2", type: "extrude", sketch: "s", regions: [[-10, 0]], distance: 5, op: "auto" } ] }, { cache: false });
+  assert.equal(r.sketches.s.cells.length, 2);
+  assert.ok(r.results.e1.ok && r.results.e2.ok, JSON.stringify(r.results));
+  assert.ok(Math.abs(vol(r.body) - (12000 - 20 * 30 * 4 + 20 * 30 * 5)) < 1e-6, "push/pull halves: " + vol(r.body));
+  // 4. a rectangle drawn on the face → pocket just that, or pull the rest of the face
+  r = B.rebuild({ features: [box,
+    { id: "s", type: "sketch", plane: top, shapes: [rect("a", 0, 0, 10, 10)] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[0, 0]], distance: -3, op: "auto" } ] }, { cache: false });
+  assert.equal(r.sketches.s.cells.length, 2);
+  assert.ok(Math.abs(vol(r.body) - (12000 - 300)) < 1e-6, "pocket: " + vol(r.body));
+  r = B.rebuild({ features: [box,
+    { id: "s", type: "sketch", plane: top, shapes: [rect("a", 0, 0, 10, 10)] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[15, 10]], distance: 2, op: "auto" } ] }, { cache: false });
+  assert.ok(Math.abs(vol(r.body) - (12000 + (1200 - 100) * 2)) < 1e-6, "frame around it pulled: " + vol(r.body));
+  // 5. a line that only pokes into a rectangle splits nothing; a whole-sketch extrude still works
+  r = B.rebuild({ features: [
+    { id: "s", type: "sketch", plane: XY, shapes: [rect("a", 0, 0, 40, 20), line("l", [0, -10], [0, 2])] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[10, 0]], distance: 5, op: "join" } ] }, { cache: false });
+  assert.ok(r.results.e.ok, r.results.e.error);
+  assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6, "dangling line: " + vol(r.body));
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

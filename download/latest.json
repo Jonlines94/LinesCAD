@@ -1,8 +1,8 @@
 {
-  "version": "0.8.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.8.0-portable.exe",
-  "sha256": "d5f4fe20302c3f2b213593ba0d7bdfd2d2cf4125286abbf8b140c90028e5eb5b",
-  "size": 115336306,
+  "version": "0.8.1",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.8.1-portable.exe",
+  "sha256": "e18e136b446b9082f2fbf380c7ac258385f4887b73c5e94ecddd811ddc8a477c",
+  "size": 115338535,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Dimension tool (offset dimension lines), drag guides and measurements to move them, Push/Pull on round shafts and holes (type D for a diameter)."
+  "notes": "Push/Pull now works on one area at a time: lines split a sketch (or a body face they are drawn on) into separate areas, like SketchUp. Extrude can pick areas too."
 }

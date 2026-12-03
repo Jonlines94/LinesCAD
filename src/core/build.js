@@ -288,6 +288,80 @@ export function createBuilder(R, { oc } = {}) {
     return d;
   }
 
+  // ---------- sketch regions (SketchUp-style faces) ----------
+  // Every closed area bounded by the sketch's lines — and, for a sketch on a body face, by
+  // that face's outline — becomes its own planar face ("cell"), so one can be extruded or
+  // pushed/pulled on its own. Exact B-rep faces from OpenCascade's splitter.
+  function occList(shapes) {
+    const oc = R.getOC(), l = new oc.NCollection_List_TopoDS_Shape();
+    for (const x of shapes) l.Append(x.wrapped);
+    return l;
+  }
+  function occBool(kind, a, b) {
+    const oc = R.getOC(), op = new oc[kind === 'cut' ? 'BRepAlgoAPI_Cut' : 'BRepAlgoAPI_Common'](a.wrapped, b.wrapped);
+    try { if (op.HasErrors() || !op.IsDone()) throw new Error('boolean failed'); return R.cast(op.Shape()); } finally { op.delete(); }
+  }
+  function sketchCells(shapes, drawing, fr, baseFace) {
+    const oc = R.getOC();
+    const plane = () => makePlane(fr);
+    const faces = [];
+    if (drawing) { const sk = drawing.clone().sketchOnPlane(plane()); for (const r of sk.sketches ? sk.sketches : [sk]) faces.push(r.face()); }
+    const tools = [];
+    for (const x of shapes) {
+      if (x.construction || x.error) continue;
+      try {
+        const d = x.kind === 'poly' && x.open ? polyPen(x, true) : x.kind === 'spline' && x.open ? splinePen(x, true) : shapeDrawing(x);
+        const sk = d.sketchOnPlane(plane());
+        for (const r of sk.sketches ? sk.sketches : [sk]) { if (r.wire) tools.push(r.wire); else for (const w of r.wires.wires || []) tools.push(w); }
+      } catch { /* bad shape: it simply splits nothing */ }
+    }
+    let args = faces;
+    if (baseFace) {
+      // the body face itself, plus the parts of the sketch that hang over its edge
+      args = [baseFace];
+      for (const f of faces) {
+        try { const out = occBool('cut', f, baseFace); for (const g of out.faces || []) if (R.measureArea(g) > 1e-9) args.push(g); } catch { args.push(f); }
+      }
+    }
+    if (!args.length) return [];
+    if (!tools.length) return args.filter((f) => !baseFace || f !== baseFace);
+    const sp = new oc.BRepAlgoAPI_Splitter();
+    const la = occList(args), lt = occList(tools);
+    try {
+      sp.SetArguments(la); sp.SetTools(lt); sp.Build();
+      if (sp.HasErrors() || !sp.IsDone()) throw new Error('split failed');
+      const res = R.cast(sp.Shape());
+      const out = (res.faces || []).filter((f) => R.measureArea(f) > 1e-9);
+      if (!baseFace) return out;
+      // a body face split by nothing is not a region of this sketch
+      const whole = R.measureArea(baseFace);
+      return out.filter((f) => Math.abs(R.measureArea(f) - whole) > 1e-6 * Math.max(1, whole) || V.dist(arr(f.center), arr(baseFace.center)) > 1e-6);
+    } finally { sp.delete(); la.delete(); lt.delete(); }
+  }
+  // cells containing the given sketch-local points (u, v)
+  function cellsAt(cells, fr, pts) {
+    const picked = [];
+    for (const q of pts || []) {
+      const w = V.add(fr.o, V.add(V.mul(fr.x, num(q[0])), V.mul(fr.y, num(q[1]))));
+      const vx = R.makeVertex(w);
+      let best = null, bd = 1e-4;
+      for (const c of cells) {
+        let d = Infinity; try { d = R.measureDistanceBetween(vx, c); } catch { /* */ }
+        if (d < bd) { bd = d; best = c; }
+      }
+      if (best && !picked.includes(best)) picked.push(best);
+    }
+    return picked;
+  }
+  function meshCells(cells) {
+    return cells.map((c) => {
+      try {
+        const m = R.makeCompound([c.clone()]).mesh({ tolerance: 0.02, angularTolerance: 0.1 });
+        return { tris: Array.from(m.triangles, (i) => [m.vertices[3 * i], m.vertices[3 * i + 1], m.vertices[3 * i + 2]]).flat(), c: arr(c.center), area: R.measureArea(c) };
+      } catch { return { tris: [], c: arr(c.center), area: 0 }; }
+    });
+  }
+
   // ---------- planes ----------
   function resolveFrame(feat, body) {
     const pl = feat.plane || { type: 'std', name: 'XY', offset: 0 };
@@ -698,14 +772,37 @@ export function createBuilder(R, { oc } = {}) {
       SHAPES = new Map(shapes.map((x) => [x.id, x]));
       const hasRegion = shapes.some((x) => !x.construction && !isOpen(x) && !x.error) || pathLoops(shapes).length > 0;
       // a sketch holding only paths is fine (it is a sweep path), it just has no profile
-      if (hasRegion) sketchEntry.drawing = sketchDrawing(sf); // may throw; display lines already captured
+      let base = null;
+      if (f.plane?.type === 'face' && body && f.plane.ref && fr.attached) { try { base = matchFace(body, f.plane.ref, true); if (base && base.geomType !== 'PLANE') base = null; } catch { base = null; } }
+      let drawErr = null;
+      if (hasRegion) { try { sketchEntry.drawing = sketchDrawing(sf); } catch (e) { drawErr = e; } }
+      try {
+        sketchEntry.cells = sketchCells(shapes, sketchEntry.drawing, fr, base);
+        sketchOut.cells = meshCells(sketchEntry.cells);
+      } catch (e) { if (globalThis.LCAD_DEBUG) console.log("cells:", e); sketchEntry.cells = []; sketchOut.cells = []; }
+      if (drawErr) throw drawErr; // display lines already captured
     } else if (f.type === 'extrude') {
       const sc = st.sketchCache[f.sketch];
       if (!sc) throw new Error('Choose a sketch to extrude');
-      if (!sc.drawing) throw new Error('The sketch has no valid profile');
+      const useRegions = Array.isArray(f.regions) && f.regions.length > 0;
+      if (!sc.drawing && !useRegions) throw new Error('The sketch has no valid profile');
       let solid;
       const d = num(f.distance, 10);
-      if (f.extent === 'all') {
+      if (useRegions) {
+        const cells = cellsAt(sc.cells || [], sc.frame, f.regions);
+        if (!cells.length) throw new Error('The picked area is no longer in the sketch — pick it again');
+        if (cells.length < f.regions.length) warn.push(`${f.regions.length - cells.length} picked area(s) no longer found`);
+        let start = 0, len;
+        if (f.extent === 'all') { const L = body ? diag(body) * 2 + 10 : 1000; start = -L; len = 2 * L; }
+        else if (f.direction === 'symmetric') { if (Math.abs(d) < 1e-6) throw new Error('Distance must not be zero'); start = -Math.abs(d) / 2; len = Math.abs(d); }
+        else { len = f.direction === 'reverse' ? -d : d; if (Math.abs(len) < 1e-6) throw new Error('Distance must not be zero'); }
+        for (const c of cells) {
+          let face = c.clone();
+          if (start) face = face.translate(V.mul(sc.frame.n, start));
+          const s1 = R.basicFaceExtrusion(face, new R.Vector(V.mul(sc.frame.n, len)));
+          solid = solid ? solid.fuse(s1) : s1;
+        }
+      } else if (f.extent === 'all') {
         const L = body ? diag(body) * 2 + 10 : 1000;
         solid = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame, -L)).extrude(2 * L);
       } else if (f.direction === 'symmetric') {
@@ -716,7 +813,13 @@ export function createBuilder(R, { oc } = {}) {
         if (Math.abs(dd) < 1e-6) throw new Error('Distance must not be zero');
         solid = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame)).extrude(dd);
       }
-      body = combineChecked(body, solid, f.op || 'join', warn);
+      let op = f.op || 'join';
+      if (op === 'auto') {
+        // SketchUp-style: going into the body removes material, going out adds it
+        op = 'join';
+        if (body) { try { const vs = R.measureVolume(solid), vc = R.measureVolume(body.intersect(solid)); if (vc > 0.5 * vs) op = 'cut'; } catch { /* join */ } }
+      }
+      body = combineChecked(body, solid, op, warn);
     } else if (f.type === 'pushpull') {
       // Push/Pull a flat face of the body along its normal: positive adds material, negative removes it.
       if (!body) throw new Error('Nothing to push or pull — create a body first');
