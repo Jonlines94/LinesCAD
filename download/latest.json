@@ -1,0 +1,8 @@
+{
+  "version": "0.6.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.6.0-portable.exe",
+  "sha256": "cc448ad2cc969c757410e4422157e6b656752a41d1a3b7feee99932688af86fa",
+  "size": 115327060,
+  "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
+  "notes": "Light theme (Settings > Theme for dark / follow Windows).\nClearer floor: adaptive grid, solid print bed with outline, soft contact shadow.\nAutomatic updates: LinesCAD checks for new versions and installs them on request."
+}
