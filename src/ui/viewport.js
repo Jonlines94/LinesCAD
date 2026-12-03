@@ -355,14 +355,16 @@ export class Viewport {
   setBodyMotion(body, m) {
     const md = this.meshData; if (!md || !this.mesh) return;
     const pos = this.mesh.geometry.attributes.position, nor = this.mesh.geometry.attributes.normal, lp = this.edges.geometry.attributes.position;
-    if (!this._motion || this._motion.md !== md || this._motion.body !== body) {
+    // body: one component index, or a list of them (the Move / Rotate / Scale tools)
+    const key = String(body), S = new Set([].concat(body));
+    if (!this._motion || this._motion.md !== md || this._motion.key !== key) {
       if (this._motion && this._motion.md === md) this.setBodyMotion(this._motion.body, null);
       const vset = new Set();
-      for (const g of md.faceGroups) if (g.face >= 0 && md.faceBody[g.face] === body) for (let i = g.start; i < g.start + g.count; i++) vset.add(md.triangles[i]);
+      for (const g of md.faceGroups) if (g.face >= 0 && S.has(md.faceBody[g.face])) for (let i = g.start; i < g.start + g.count; i++) vset.add(md.triangles[i]);
       const lset = [];
-      for (const g of md.edgeGroups) if (g.edge >= 0 && md.edgeBody && md.edgeBody[g.edge] === body) for (let i = g.start; i < g.start + g.count; i++) lset.push(i);
+      for (const g of md.edgeGroups) if (g.edge >= 0 && md.edgeBody && S.has(md.edgeBody[g.edge])) for (let i = g.start; i < g.start + g.count; i++) lset.push(i);
       const verts = [...vset];
-      this._motion = { md, body, verts, lines: lset, P: verts.map((i) => [pos.getX(i), pos.getY(i), pos.getZ(i)]), Nn: verts.map((i) => [nor.getX(i), nor.getY(i), nor.getZ(i)]), L: lset.map((i) => [lp.getX(i), lp.getY(i), lp.getZ(i)]) };
+      this._motion = { md, body, key, verts, lines: lset, P: verts.map((i) => [pos.getX(i), pos.getY(i), pos.getZ(i)]), Nn: verts.map((i) => [nor.getX(i), nor.getY(i), nor.getZ(i)]), L: lset.map((i) => [lp.getX(i), lp.getY(i), lp.getZ(i)]) };
     }
     const M = this._motion;
     const v = new THREE.Vector3(), nm = new THREE.Matrix3();
@@ -377,6 +379,37 @@ export class Viewport {
     this.mesh.geometry.computeBoundingSphere();
     if (!m) this._motion = null;
     this.requestRender();
+  }
+
+  // Copy preview (Move/Rotate with Ctrl, arrays): translucent copies of components under each matrix.
+  setGhostCopies(bodies, mats) {
+    if (this._ghosts) { this.overlayGroup.remove(this._ghosts); this._ghosts.geometry.dispose(); this._ghosts.material.dispose(); this._ghosts = null; }
+    const md = this.meshData;
+    if (md && bodies?.length && mats?.length) {
+      const S = new Set(bodies), P = md.vertices, out = [];
+      const v = new THREE.Vector3();
+      for (const g of md.faceGroups) {
+        if (g.face < 0 || !S.has(md.faceBody[g.face])) continue;
+        for (const m of mats) for (let i = g.start; i < g.start + g.count; i++) { const t = md.triangles[i]; v.set(P[3 * t], P[3 * t + 1], P[3 * t + 2]).applyMatrix4(m); out.push(v.x, v.y, v.z); }
+      }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); geo.computeVertexNormals();
+      this._ghosts = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x2f80ed, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }));
+      this._ghosts.renderOrder = 6;
+      this.overlayGroup.add(this._ghosts);
+    }
+    this.requestRender();
+  }
+  // screen-space triangles of each face (selection box): Map face → [[x,y]×3 per triangle], .body
+  faceScreenTris() {
+    const md = this.meshData; if (!md) return null;
+    const P = md.vertices, out = new Map(), cache = new Map();
+    const sp = (t) => { let q = cache.get(t); if (!q) { q = this.toScreen([P[3 * t], P[3 * t + 1], P[3 * t + 2]]); cache.set(t, q); } return q; };
+    for (const g of md.faceGroups) {
+      if (g.face < 0) continue;
+      let arr = out.get(g.face); if (!arr) { out.set(g.face, (arr = [])); arr.body = md.faceBody[g.face]; }
+      for (let i = g.start; i + 2 < g.start + g.count; i += 3) arr.push([sp(md.triangles[i]), sp(md.triangles[i + 1]), sp(md.triangles[i + 2])]);
+    }
+    return out;
   }
 
   // Joint drive preview: rotate (revolute, degrees) or translate (slider, mm) one body about/along axis {p, n}.

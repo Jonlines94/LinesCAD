@@ -961,17 +961,42 @@ export function createBuilder(R, { oc } = {}) {
     } else if (f.type === 'move') {
       if (!body) throw new Error('No body to move');
       const all = solidsOf(body);
-      const bi = f.body == null || f.body === 'all' || f.body === '' ? -1 : Math.round(num(f.body, 0));
-      if (bi >= all.length) throw new Error(`There is no body ${bi + 1} (the model has ${all.length})`);
-      let b = (bi >= 0 ? all[bi] : body).clone();
-      if (num(f.rz)) b = b.rotate(num(f.rz), [0, 0, 0], [0, 0, 1]);
-      if (num(f.rx)) b = b.rotate(num(f.rx), [0, 0, 0], [1, 0, 0]);
-      if (num(f.ry)) b = b.rotate(num(f.ry), [0, 0, 0], [0, 1, 0]);
-      const sc = num(f.scale, 100);
+      // which components: `bodies` [i, …] (tools), else `body` (dialog: index or 'all')
+      let pick = Array.isArray(f.bodies) && f.bodies.length ? f.bodies.map((x) => Math.round(num(x, 0))) : null;
+      if (!pick) { const bi = f.body == null || f.body === 'all' || f.body === '' ? -1 : Math.round(num(f.body, 0)); pick = bi >= 0 ? [bi] : null; }
+      if (pick) for (const i of pick) if (i < 0 || i >= all.length) throw new Error(`There is no component ${i + 1} (the model has ${all.length})`);
+      const pv = Array.isArray(f.pivot) ? f.pivot.map((x) => num(x)) : [0, 0, 0];
+      const axis = Array.isArray(f.axis) ? f.axis.map((x) => num(x)) : [0, 0, 1];
+      const ang = num(f.angle), sc = num(f.scale, 100);
       if (sc <= 0) throw new Error('Scale must be greater than zero');
-      if (Math.abs(sc - 100) > 1e-9) b = b.scale(sc / 100, [0, 0, 0]);
-      b = b.translate([num(f.dx), num(f.dy), num(f.dz)]);
-      body = bi >= 0 ? compound(all.map((x, i) => (i === bi ? b : x))) : b;
+      if (Math.hypot(...axis) < 1e-12 && ang) throw new Error('The rotation axis has no direction');
+      // one step of the transformation (rotations and scale about the pivot, then the move)
+      const step = (b) => {
+        if (num(f.rz)) b = b.rotate(num(f.rz), [0, 0, 0], [0, 0, 1]);
+        if (num(f.rx)) b = b.rotate(num(f.rx), [0, 0, 0], [1, 0, 0]);
+        if (num(f.ry)) b = b.rotate(num(f.ry), [0, 0, 0], [0, 1, 0]);
+        if (ang) b = b.rotate(ang, pv, axis);
+        if (Math.abs(sc - 100) > 1e-9) b = b.scale(sc / 100, pv);
+        return b.translate([num(f.dx), num(f.dy), num(f.dz)]);
+      };
+      const n = Math.max(0, Math.min(200, Math.round(num(f.copies, 0))));
+      const sel = pick || all.map((_, i) => i);
+      if (n > 0) {
+        // copy: originals stay, each copy is one more step along (SketchUp "x5" arrays)
+        const out = [...all];
+        for (const i of sel) { let b = all[i].clone(); for (let k = 0; k < n; k++) { b = step(b); out.push(b.clone()); } }
+        body = compound(out);
+      } else {
+        const S = new Set(sel);
+        body = compound(all.map((x, i) => (S.has(i) ? step(x.clone()) : x)));
+      }
+    } else if (f.type === 'delete') {
+      if (!body) throw new Error('Nothing to delete');
+      const all = solidsOf(body);
+      const S = new Set((Array.isArray(f.bodies) ? f.bodies : [f.body]).map((x) => Math.round(num(x, -1))));
+      for (const i of S) if (i < 0 || i >= all.length) throw new Error(`There is no component ${i + 1} (the model has ${all.length})`);
+      const keep = all.filter((_, i) => !S.has(i));
+      body = keep.length ? compound(keep) : null;
     } else if (f.type === 'loft') {
       const ids = (f.sketches || []).filter(Boolean);
       if (ids.length < 2) throw new Error('Choose at least two sketches to loft between');

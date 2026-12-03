@@ -477,3 +477,10 @@ ul.clashes { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }
 .el-list li { padding-left: 8px; }
 .el-handle { opacity: 0; transition: opacity .12s; }
 g[data-kind="dev"]:hover .el-handle { opacity: 1; }
+
+/* v0.12 selection box (window = solid blue, crossing = dashed green) and the measurements box */
+.selbox { position: absolute; display: none; pointer-events: none; border: 1px solid #2f80ed; background: rgba(47, 128, 237, 0.08); z-index: 5; }
+.selbox.cross { border: 1px dashed #2f9e6e; background: rgba(47, 158, 110, 0.08); }
+.vcb { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; background: var(--overlay); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px 4px 10px; z-index: 6; font-size: 12px; color: var(--fg2); }
+.vcb[hidden] { display: none; }
+.vcb input { width: 120px; font: 600 12.5px/1.4 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }

@@ -13,6 +13,7 @@ export const TOOLS = {
   project: { label: 'Project', hint: 'Click edges of the body to bring them into the sketch. Projected geometry follows the body when it changes.' },
   corner: { label: 'Round corner', hint: 'Click a polyline corner to round it with the radius set in the panel (click again to remove)' },
   constrain: { label: 'Constrain', hint: 'Pick the geometry for the constraint' },
+  arc: { label: 'Arc', hint: 'Click the start, then the end, then pull out the bulge (type nothing — click). Arcs join lines end to end into closed shapes.' },
   rect2: { label: '2-point rect', hint: 'Click the first corner, then the opposite corner' },
   rectc: { label: 'Centre rect', hint: 'Click the centre, then a corner' },
   circle: { label: 'Circle', hint: 'Click the centre, then a point on the circle' },
@@ -55,6 +56,13 @@ const rot = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) +
 
 // Points along a bulge arc from a to b (excluding a). Bulge = tan(sweep/4); positive turns left
 // (the arc lies to the right of the chord), matching replicad's bulgeArcTo.
+// bulge of the arc from a to b whose sagitta reaches the point c (SketchUp's 2-point arc)
+export function bulge3(a, b, c) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+  if (L < 1e-9) return 0;
+  const s = (dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / L; // + when c is left of a→b
+  return -s / (L / 2);
+}
 export function arcPoints(a, b, bulge, n = 24) {
   if (!bulge || Math.abs(bulge) < 1e-6) return [b];
   const th = 4 * Math.atan(bulge); // signed sweep
@@ -399,6 +407,7 @@ export class SketchEditor {
       case 'rect2': return `${Math.abs(c[0] - p[0][0]).toFixed(2)} × ${Math.abs(c[1] - p[0][1]).toFixed(2)} mm`;
       case 'rectc': return `${(2 * Math.abs(c[0] - p[0][0])).toFixed(2)} × ${(2 * Math.abs(c[1] - p[0][1])).toFixed(2)} mm`;
       case 'circle': return `Ø ${(2 * d).toFixed(2)} mm`;
+      case 'arc': if (p.length === 2) { const L = Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]); return `chord ${L.toFixed(2)} mm · bulge ${(Math.abs(bulge3(p[0], p[1], c)) * L / 2).toFixed(2)} mm`; } return `${d.toFixed(2)} mm`;
       case 'polygon': return `Ø ${(2 * d).toFixed(2)} mm`;
       default: return `${d.toFixed(2)} mm`;
     }
@@ -455,6 +464,12 @@ export class SketchEditor {
       const k = this.vp.cam.unitsPerPixel * 5;
       const m = this.cpicks.map((g) => ({ pts: [[g.at[0] - k, g.at[1] - k], [g.at[0] + k, g.at[1] - k], [g.at[0] + k, g.at[1] + k], [g.at[0] - k, g.at[1] + k]], closed: true }));
       this.vp.setPreview(m.length ? m : null);
+      return;
+    }
+    if (this.tool === 'arc') {
+      const [a, b] = this.pts, c = this.cursor;
+      if (!a || !c) { this.vp.setPreview(null); return; }
+      this.vp.setPreview([{ pts: b ? [a, ...arcPoints(a, b, bulge3(a, b, c), 32)] : [a, c], closed: false }]);
       return;
     }
     if (this.tool === 'spline') {
@@ -515,6 +530,17 @@ export class SketchEditor {
         this.pts.push(uv);
       }
       this._preview();
+      return;
+    }
+    if (t === 'arc') {
+      const last = this.pts[this.pts.length - 1];
+      if (last && last[0] === uv[0] && last[1] === uv[1]) return;
+      this.pts.push(uv);
+      if (this.pts.length === 3) {
+        const [a, b, c] = this.pts, bu = bulge3(a, b, c);
+        if (Math.abs(bu) < 1e-4) { this.pts.pop(); this.app.toast('Pull the bulge away from the line'); return; }
+        this._add({ kind: 'poly', open: true, op: 'add', points: [a, b].map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]), bulges: { 0: +bu.toFixed(6) } });
+      } else this._preview();
       return;
     }
     if (t === 'text') { this._add({ kind: 'text', cx: uv[0], cy: uv[1], text: 'Text', size: 10, angle: 0 }); return; }

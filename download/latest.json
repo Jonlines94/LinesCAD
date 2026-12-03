@@ -1,8 +1,8 @@
 {
-  "version": "0.11.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.11.0-portable.exe",
-  "sha256": "0ad5a7cb784a93c9c92aaacd34dff3db8b50be09e47a178c56d514a71b1b6dd4",
-  "size": 115393731,
+  "version": "0.12.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.0-portable.exe",
+  "sha256": "95b959748a78d6f13a044ee00ccd4254ce0002f379207164e1c8e9ac37a3a8b9",
+  "size": 115403719,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Realistic electronics. Networks: real port counts and speeds, SFP fibre, cable length limits (Cat5e/6/6a, OM4, OS2), PoE budgets, spanning tree and loop detection, VLAN/subnet/NAT path trace, drawn as real hardware with patch leads. Circuits: real-time simulation (capacitors, 555 timer, relays, motors, bulbs, MOSFETs), datasheet part ratings, battery internal resistance and runtime, oscilloscope, and a realistic component view."
+  "notes": "Tools now work like SketchUp and Fusion 360. Pick SketchUp (default) or Fusion 360 keys and mouse buttons in Settings. Middle drag orbits (SketchUp) or pans (Fusion). Left drag draws a selection box: left to right = window, right to left = crossing. Double-click selects a whole part; Delete removes parts. New Move/Copy (M), Rotate (Q) and Scale (S) tools: click point to point with axis inference, arrow keys lock an axis, tap Ctrl to copy, type exact values, and type x5 or /5 for arrays. Also new: Arc (A), Offset (F), Eraser (E), Tape (T), and Orbit/Pan/Zoom tools (O/H/Z, Shift+Z zooms to extents)."
 }

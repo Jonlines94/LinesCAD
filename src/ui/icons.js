@@ -1,5 +1,12 @@
 // 24×24 stroke icons (currentColor). Kept as path data so the ribbon needs no image assets.
 const P = {
+  eraser: 'M8 20h12 M4 15l9-9a2 2 0 013 0l3 3a2 2 0 010 3l-8 8H8z M9 10l6 6',
+  trash: 'M4 6h16 M9 6V4h6v2 M6 6l1 14h10l1-14 M10 10v7 M14 10v7',
+  orbit: 'M12 5a7 3 0 110 .01 M5 12a7 3 0 1014 0 M17 6l2 2-3 1 M12 9a3 3 0 110 6a3 3 0 110-6',
+  pan: 'M12 2v20 M2 12h20 M12 2l-3 3 M12 2l3 3 M12 22l-3-3 M12 22l3-3 M2 12l3-3 M2 12l3 3 M22 12l-3-3 M22 12l-3 3',
+  zoom: 'M10 3a7 7 0 110 14a7 7 0 110-14 M15 15l6 6 M7 10h6 M10 7v6',
+  rotate: 'M20 12a8 8 0 11-3-6.2 M20 3v4h-4 M12 12h.01',
+  scale: 'M3 21h8v-8H3z M13 11l8-8 M15 3h6v6 M7 9V5h4',
   clock: 'M12 3a9 9 0 110 18a9 9 0 110-18 M12 7v5l3 2',
   render: 'M3 17l5-6 4 4 3-3 6 5 M3 4h18v16H3z M16 8.5a1.5 1.5 0 100-.01',
   electronics: 'M7 3v4 M12 3v4 M17 3v4 M7 17v4 M12 17v4 M17 17v4 M5 7h14v10H5z M9 10h6v4H9z',

@@ -696,5 +696,42 @@ await test("components: a new component on top stays separate; join, explode, pe
   assert.match(r.results.x.error, /not made by joining/);
 });
 
+
+await test("move: pivot rotation, scale, copies; delete removes components", () => {
+  const n = (b) => (b ? R.solidsOf?.(b)?.length ?? (b.solids ? b.solids.length : 1) : 0);
+  const cube = { id: "c", type: "primitive", shape: "box", w: 10, d: 10, h: 10, position: [0, 0, 0] };
+  const bb = (b) => { const x = b.boundingBox.bounds; return x; };
+  // 90° about a vertical axis through (20,0,0): the cube swings to the other side of the pivot
+  let r = B.rebuild({ features: [cube, { id: "m", type: "move", pivot: [20, 0, 0], axis: [0, 0, 1], angle: 180 }] }, { cache: false });
+  assert.ok(r.results.m.ok, r.results.m.error);
+  let [lo, hi] = bb(r.body);
+  assert.ok(lo[0] > 20 && hi[0] < 50, "rotated about the pivot: " + JSON.stringify([lo, hi]));
+  // scale 200 % about (0,0,0) doubles each side
+  r = B.rebuild({ features: [cube, { id: "m", type: "move", scale: 200, pivot: [0, 0, 0] }] }, { cache: false });
+  assert.ok(Math.abs(vol(r.body) - 8000) < 1e-6);
+  // three copies, 20 apart → four cubes
+  r = B.rebuild({ features: [cube, { id: "m", type: "move", dx: 20, copies: 3 }] }, { cache: false });
+  assert.ok(r.results.m.ok, r.results.m.error);
+  assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6, "four cubes " + vol(r.body));
+  [lo, hi] = bb(r.body);
+  assert.ok(Math.abs(hi[0] - lo[0] - 70) < 1e-6, "array spans 70");
+  // move only one component of several
+  r = B.rebuild({ features: [cube, { id: "m", type: "move", dx: 20, copies: 2 }, { id: "m2", type: "move", bodies: [1], dz: 50 }] }, { cache: false });
+  assert.ok(r.results.m2.ok, r.results.m2.error);
+  [lo, hi] = bb(r.body);
+  assert.ok(Math.abs(hi[2] - 60) < 1e-6 && Math.abs(lo[2]) < 1e-6);
+  // delete two of three
+  r = B.rebuild({ features: [cube, { id: "m", type: "move", dx: 20, copies: 2 }, { id: "d", type: "delete", bodies: [0, 2] }] }, { cache: false });
+  assert.ok(r.results.d.ok, r.results.d.error);
+  assert.ok(Math.abs(vol(r.body) - 1000) < 1e-6);
+  [lo] = bb(r.body);
+  assert.ok(Math.abs(lo[0] - 15) < 1e-6, "kept the middle one " + lo[0]);
+  // delete everything → no body; bad index refused
+  r = B.rebuild({ features: [cube, { id: "d", type: "delete", bodies: [0] }] }, { cache: false });
+  assert.ok(r.results.d.ok && !r.body);
+  r = B.rebuild({ features: [cube, { id: "d", type: "delete", bodies: [3] }] }, { cache: false });
+  assert.match(r.results.d.error, /no component 4/);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

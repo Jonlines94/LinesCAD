@@ -20,6 +20,8 @@ export class CameraController {
     this.halfH = 60; // half the visible height, mm
     this.rotateEnabled = true;
     this.leftButtonNav = true; // false in sketch mode: left draws, middle pans
+    this.preset = 'sketchup'; // mouse scheme: 'sketchup' (middle orbits) | 'fusion' (middle pans)
+    this.navTool = null; // 'orbit' | 'pan' | 'zoom': the left button navigates (Orbit / Pan / Zoom tools)
     this.anim = null;
     this._drag = null;
     this._bind();
@@ -138,12 +140,21 @@ export class CameraController {
     d.addEventListener('contextmenu', (e) => e.preventDefault());
     d.addEventListener('pointerdown', (e) => {
       let mode = null;
-      if (e.button === 1) mode = 'pan';
-      else if (e.button === 2) mode = 'pan';
+      const rot = this.rotateEnabled ? 'rotate' : 'pan';
+      // middle button: SketchUp orbits (Shift pans); Fusion 360 pans (Shift orbits)
+      if (e.button === 1) mode = (this.preset === 'fusion') !== e.shiftKey ? 'pan' : rot;
+      else if (e.button === 2) mode = e.shiftKey ? rot : 'pan';
+      else if (e.button === 0 && this.navTool) mode = this.navTool === 'orbit' ? (e.shiftKey ? 'pan' : rot) : this.navTool === 'zoom' ? 'zoom' : 'pan';
       else if (e.button === 0 && this.leftButtonNav && this.rotateEnabled) mode = e.shiftKey ? 'pan' : 'rotate';
-      if (e.button === 2 && e.shiftKey && this.rotateEnabled) mode = 'rotate';
       if (!mode) return;
-      this._drag = { mode, x: e.clientX, y: e.clientY, moved: false, button: e.button, id: e.pointerId };
+      if (e.button === 1) {
+        e.preventDefault();
+        // double middle-click: SketchUp centres the view on the point, Fusion fits the model
+        const now = performance.now();
+        if (this._lastMid && now - this._lastMid.t < 350 && Math.hypot(e.clientX - this._lastMid.x, e.clientY - this._lastMid.y) < 6) { this._lastMid = null; this.onDoubleMiddle && this.onDoubleMiddle(e); return; }
+        this._lastMid = { t: now, x: e.clientX, y: e.clientY };
+      }
+      this._drag = { mode, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, button: e.button, id: e.pointerId };
       d.setPointerCapture(e.pointerId);
     });
     d.addEventListener('pointermove', (e) => {
@@ -152,7 +163,15 @@ export class CameraController {
       if (!g.moved && Math.hypot(dx, dy) < 3) return;
       g.moved = true; g.x = e.clientX; g.y = e.clientY;
       cancelAnimationFrame(this.anim);
-      if (g.mode === 'rotate') {
+      if (g.mode === 'zoom') {
+        // Zoom tool: drag up to zoom in, about where the drag started
+        const nh = Math.max(0.05, Math.min(5000, this.halfH * Math.exp(dy * 0.006)));
+        if (!g.at) g.at = this.ndc({ clientX: g.x0 ?? e.clientX, clientY: g.y0 ?? e.clientY });
+        const { right, up } = CameraController.basis(this.az, this.el);
+        const k = 1 - nh / this.halfH;
+        this.target.addScaledVector(right, g.at.x * this.halfH * this.aspect * k).addScaledVector(up, g.at.y * this.halfH * k);
+        this.halfH = nh;
+      } else if (g.mode === 'rotate') {
         this.az -= dx * 0.008;
         this.el = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.el + dy * 0.008));
       } else {

@@ -10,7 +10,8 @@ import { EXAMPLES } from './examples.js';
 import { MATERIALS, renderImage } from './render.js';
 import { V } from '../core/build.js';
 import { evaluate, isPlainNumber, resolveParams, NAME_RE, isReservedName } from '../core/expr.js';
-const TOOL_HINT = { poly: 'Click points along the face · click the first point to close', rect2: 'Click the opposite corner (or type sizes in the panel)', circle: 'Click a point on the circle' };
+import { presetRows, KEYMAPS } from './tools.js';
+const TOOL_HINT = { arc: 'Click the end of the arc, then pull out the bulge', poly: 'Click points along the face · click the first point to close', rect2: 'Click the opposite corner (or type sizes in the panel)', circle: 'Click a point on the circle' };
 
 const $ = (s) => document.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -51,6 +52,7 @@ export function installExtras(App, { host, VERSION }) {
       this.vp.setPerspective(!!s.perspective);
       this.vp.setStyle(s.style || 'shaded-edges');
       if (this.vp.realistic !== (s.realistic !== false)) this.vp.setRealistic(s.realistic !== false);
+      this.applyNavSettings?.();
       if (this.doc) this.renderAnnotations();
     },
     applyTheme() {
@@ -72,6 +74,9 @@ export function installExtras(App, { host, VERSION }) {
       if (s.showWelcome == null) s.showWelcome = true;
       renderForm(box, s, [
         { k: 'theme', label: 'Theme', type: 'seg', options: [['light', 'Light'], ['dark', 'Dark'], ['system', 'Follow Windows']] },
+        { k: 'keys', label: 'Keyboard shortcuts', type: 'seg', options: [['sketchup', 'SketchUp'], ['fusion', 'Fusion 360']], help: 'Which program’s single-key shortcuts to use. Press ? for the full list.' },
+        { k: 'mouse', label: 'Mouse buttons', type: 'seg', options: [['sketchup', 'SketchUp'], ['fusion', 'Fusion 360']], help: 'SketchUp: middle drag orbits, Shift + middle pans. Fusion 360: middle drag pans, Shift + middle orbits. Right drag always pans; Shift + right drag orbits.' },
+        { k: 'leftOrbit', label: 'Left drag orbits', type: 'check', help: 'Off (like SketchUp and Fusion): left drag draws a selection box. On: left drag orbits (old LinesCAD behaviour) — handy without a middle button. The Orbit / Pan / Zoom tools in the bar below the view also work with the left button.' },
                 { k: 'bed.w', label: 'Bed width (X)', type: 'num', unit: 'mm', min: 10 },
         { k: 'bed.d', label: 'Bed depth (Y)', type: 'num', unit: 'mm', min: 10 },
         { k: 'bed.h', label: 'Max height (Z)', type: 'num', unit: 'mm', min: 10, help: 'Used for the bed outline and the “fits bed” check in the status bar. Common: 220×220×250 (Ender 3), 256×256×256 (Bambu X1/P1), 180×180×180 (A1 mini), 250×210×220 (Prusa MK4).' },
@@ -116,6 +121,13 @@ export function installExtras(App, { host, VERSION }) {
         b('fit', 'Fit all (F6)', fit),
       );
       if (this.mode === 'sketch') v.append(b('sketch', 'Look at sketch', () => this.lookAtSketch()));
+      if (this.mode !== 'sketch') {
+        const nt = cam.navTool, tog = (t) => () => this.setNavTool(cam.navTool === t ? null : t);
+        v.append(el('span', { class: 'sep' }),
+          b('orbit', `Orbit (${this.keyFor('orbit') || 'middle drag'}): left drag orbits until you pick another tool`, tog('orbit'), nt === 'orbit'),
+          b('pan', `Pan (${this.keyFor('pan') || 'right drag'}): left drag pans`, tog('pan'), nt === 'pan'),
+          b('zoom', `Zoom (${this.keyFor('zoom') || 'wheel'}): drag up / down`, tog('zoom'), nt === 'zoom'));
+      }
       v.append(el('span', { class: 'sep' }));
       const st = this.vp.style;
       v.append(b(st === 'wireframe' ? 'wire' : st === 'xray' ? 'xray' : 'shade', 'Visual style', (e) => {
@@ -385,11 +397,12 @@ export function installExtras(App, { host, VERSION }) {
     shortcuts() {
       const rows = [
         ['General', [['Ctrl+K', 'Command search'], ['Ctrl+N / O / S', 'New / open / save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['F6', 'Fit all'], ['?', 'This sheet'], ['F12', 'Developer tools']]],
-        ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['P', 'Push/Pull a face or an area of a sketch (drag, or type a distance) · N inside it = new component'], ['L / R / C', 'Line / Rectangle / Circle straight onto any flat face (or the ground) — then P to Push/Pull'], ['F', 'Fillet'], ['M', 'Measure / tape — guides and kept measurements'], ['H', 'Hole'], ['J', 'Joint'], ['Shift+P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
-        ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['O', 'Path (open, for sweeps)'], ['N', 'Spline'], ['Shift+O', 'Offset'], ['X', 'Trim'], ['J', 'Project body edges'], ['A', 'Line / tangent arc while drawing'], ['D', 'Dimension constraint'], ['Drag a vertex', 'Reshape (respects constraints)'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
+        [`Modelling — ${presetRows(this.keyPreset()).label} keys (change in Settings)`, [...presetRows(this.keyPreset()).model, ['Ctrl+A', 'Select all parts'], ['Double-click a part', 'Select the whole part'], ['Drag a box', '→ window (inside only) · ← crossing (touching)'], ['Double-click history', 'Edit feature'], ['Enter / Esc', 'OK / cancel a dialog']]],
+        ['Move · Rotate · Scale', [['Click, click', 'From point, to point (or press, drag, release)'], ['→ ← ↑', 'Lock to the red X / green Y / blue Z axis (↓ unlocks)'], ['Ctrl (tap)', 'Copy instead of move'], ['Type + Enter', 'Distance · x,y,z · angle · scale factor, 50% or 40mm'], ['x5 / /5 after a copy', '5 copies at that spacing / 5 copies dividing it'], ['Alt', 'No angle / scale snapping'], ['Esc', 'Cancel the operation, then the tool']]],
+        ['Sketch', [...Object.entries(KEYMAPS[this.keyPreset()].sketch).filter(([k]) => k !== ' ').map(([k, t]) => [k.toUpperCase(), { '@dimension': 'Dimension', '@hole': 'Toggle hole / profile', '@pushpull': 'Finish and Push/Pull', '@extrude': 'Finish and Extrude', '@palette': 'Command search', poly: 'Line / polyline', rect2: 'Rectangle', circle: 'Circle', arc: 'Arc (start, end, bulge)', polygon: 'Polygon', text: 'Text', path: 'Path (open, for sweeps)', spline: 'Spline', offset: 'Offset', trim: 'Trim', project: 'Project body edges' }[t] || t]), ['A while drawing a line', 'Switch to tangent arcs'], ['Drag a vertex', 'Reshape (respects constraints)'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
         ['Measure (M)', [['T / D', 'Switch Tape / Object · Dimension'], ['Drag a guide or measurement', 'Move it (snaps); type a number after for an exact move'], ['Click', 'Add a point (snaps to corners, midpoints, centres, faces, grid)'], ['Type + Enter', 'Measure out an exact length'], ['Shift', 'Lock to the nearest axis'], ['X / Y / Z', 'Lock to an axis'], ['Alt', 'Free point (no grid snap)'], ['Backspace', 'Undo point'], ['Esc', 'Clear / finish']]],
         ['Electronics', [['N / C', 'Network / circuit designer'], ['W', 'Connect devices (network) · draw wires (circuit)'], ['T', 'Trace the path between two devices'], ['R', 'Rotate part (also while placing)'], ['/', 'Flip the bend of the wire being drawn'], ['F5', 'Live simulation on / off'], ['Click a switch', 'Toggle it (hold a push button)'], ['Shift + place', 'Keep placing the same part'], ['Ctrl+D / Ctrl+A', 'Duplicate / select all'], ['Space or right drag', 'Pan']]],
-        ['Mouse', [['Left drag', 'Rotate (pan in sketches)'], ['Right / middle drag', 'Pan'], ['Shift + right drag', 'Rotate'], ['Wheel', 'Zoom at cursor']]],
+        ['Mouse', [['Middle drag', this.vp.cam.preset === 'fusion' ? 'Pan (Shift: orbit)' : 'Orbit (Shift: pan)'], ['Right drag', 'Pan (Shift: orbit)'], ['Left drag', this.settings.leftOrbit ? 'Orbit (Shift: pan)' : 'Selection box (Orbit / Pan / Zoom tools: navigate)'], ['Wheel', 'Zoom at cursor'], ['Double-click wheel', this.vp.cam.preset === 'fusion' ? 'Fit all' : 'Centre the view there']]],
         ['Fields', [['Expressions', 'Any number field: 20/2+3, 1in, W*2, sqrt(…)'], ['Up / Down', 'Step value (Shift ×10, Alt ×0.1)']]],
       ];
       const c = el('div', { class: 'keys' });
@@ -1323,7 +1336,7 @@ export function installExtras(App, { host, VERSION }) {
       this.clearSel();
       this.mode = 'draw'; this.draw = { tool };
       this.renderRibbon();
-      const what = { poly: 'Line: click the first point', rect2: 'Rectangle: click the first corner', circle: 'Circle: click the centre' }[tool];
+      const what = { arc: 'Arc: click the start', poly: 'Line: click the first point', rect2: 'Rectangle: click the first corner', circle: 'Circle: click the centre' }[tool];
       this.setHint(`${what} on any flat face of a part — or on the ground. It is drawn on that face; then P to Push/Pull it · Esc cancels`);
     },
     endDraw() {
