@@ -66,10 +66,10 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint' };
-const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint' };
+const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull' };
+const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull' };
 const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect'], ['new', 'New body']];
-const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
+const PICKER_TYPES = { pushpull: 'face', fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
 const pickCount = (f, key) => (key === 'joint' ? (f.moving ? 1 : 0) + (f.fixed ? 1 : 0) : key === 'face' || key === 'cylface' ? (f.face ? 1 : 0) : (f[key] || []).length);
 let CUR_BODIES = 1; // body count shown in the Move dialog
 const HOLE_SIZES = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'];
@@ -139,6 +139,11 @@ function featureFields(f) {
         { k: 'csDia', label: 'Countersink Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'countersink', help: '90° countersink' },
       ];
     }
+    case 'pushpull': return [
+      { k: 'face', label: 'Face', type: 'picker', help: 'The flat face to push or pull.' },
+      { k: 'distance', label: 'Distance', type: 'num', unit: 'mm', help: 'Positive pulls the face out (adds material), negative pushes it in (removes material). Or drag the arrow.' },
+      { k: 'op', label: 'Operation', type: 'seg', options: [['auto', 'Auto'], ['join', 'Join'], ['cut', 'Cut'], ['new', 'New body']] },
+    ];
     case 'place': return [
       { k: 'face', label: 'Face to put on the bed', type: 'picker', help: 'Pick the flat face that should touch the print bed. Leave empty to just drop the part onto the bed.' },
       { k: 'center', label: 'Centre on the bed', type: 'check' },
@@ -302,7 +307,7 @@ class App {
     this.hIdx = this.hist.length - 1;
     this.afterChange();
   }
-  afterChange() { this.updateTitle(); this.renderTree(); this.requestRebuild(); this.scheduleAutosave(); }
+  afterChange() { this.updateTitle(); this.renderTree(); this.requestRebuild(); this.scheduleAutosave(); this.renderAnnotations(); }
 
   // resolved user parameters (name → value); shared by forms, sketch editor and labels
   get scope() {
@@ -361,6 +366,7 @@ class App {
     const s = this.session; if (!s) return;
     this.stopJointAnim();
     this.vp.setManipulator(null);
+    this.vp.setPushPreview(null);
     if (!ok) this.doc = JSON.parse(s.orig);
     this.session = null;
     this.mode = 'model';
@@ -440,6 +446,7 @@ class App {
       if (!this._manipDrag && !this.vp.inView(u, 0.9)) this.vp.cam.fit(u);
     } else if (m.mesh && this.mode !== 'sketch' && !this.vp.inView(m.mesh.bounds)) this.vp.cam.fit(m.mesh.bounds);
     this.updateManipulator();
+    if (this.pp && this.pp.pending) this.ppAfterRebuild();
     // status bar
     if (md && !m.empty) {
       const b = md.bounds, sz = [0, 1, 2].map((k) => b[1][k] - b[0][k]);
@@ -478,13 +485,16 @@ class App {
     d.addEventListener('pointermove', (e) => {
       lastMove = e;
       if (this.mode === 'sketch') { if (!this.editor.onDragMove(e)) this.editor.onMove(e); return; }
+      if (this.mode === 'pushpull') { this.ppMove(e); return; }
       if (this.mode === 'dialog' && !this._manipDrag) d.style.cursor = this.vp.manipHit(e) ? 'grab' : '';
       if (hoverRaf) return;
       hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; this.onHover(lastMove); });
     });
     d.addEventListener('pointerdown', (e) => {
       if (this.mode === 'dialog' && e.button === 0 && this.vp.manipHit(e)) { e.stopImmediatePropagation(); e.preventDefault(); this.startManipDrag(e); }
+      else if (this.mode === 'pushpull' && e.button === 0 && this.ppDown(e)) { e.stopImmediatePropagation(); e.preventDefault(); }
     }, true);
+    d.addEventListener('pointerup', (e) => { if (this.mode === 'pushpull') this.ppUp(e); });
     d.addEventListener('pointerdown', (e) => { if (this.mode === 'sketch') this.editor.onDown(e); });
     d.addEventListener('pointerup', (e) => { if (this.mode === 'sketch') this.editor.onUp(e); });
     d.addEventListener('pointerleave', () => { this.hover = { face: -1, edge: -1 }; this.updateHighlight(); this.vp.setCursor(null); });
@@ -492,11 +502,13 @@ class App {
       if (e.button !== 0 || this.vp.cam.dragging) return;
       d.focus();
       if (this.mode === 'sketch') this.editor.onClick(e);
+      else if (this.mode === 'pushpull') return;
       else if (this.mode === 'measure') this.onMeasurePick(e);
       else this.onPick(e);
     });
     d.addEventListener('dblclick', (e) => {
       if (this.mode === 'sketch') this.editor.onDblClick(e);
+      else if (this.mode === 'pushpull') this.ppDbl(e);
       else if (this.mode === 'model') {
         // double-click a face to sketch on it
         const p = this.vp.pick(e, { edges: false, planarOnly: true });
@@ -657,6 +669,15 @@ class App {
   extrudeSigned(f) { const d = N(f.distance, 0); return f.direction === 'reverse' ? -d : d; }
   updateManipulator() {
     const f = this.mode === 'dialog' ? this.editFeature() : null;
+    if (f && f.type === 'pushpull') {
+      const d = N(f.distance, 0), r = f.face;
+      if (!r) { this.vp.setManipulator(null); this.vp.setPushPreview(null); return; }
+      this.vp.setManipulator({ o: r.p, n: r.n, value: d, hot: !!this._manipDrag, label: `${fmt(d, 2)} mm · ${d >= 0 ? 'Pull' : 'Push'}` });
+      const fi = this.refIndex('faces', r);
+      this.vp.setPushPreview(!this.session?.preview && fi >= 0 ? { face: fi, d } : null);
+      return;
+    }
+    this.vp.setPushPreview(null);
     if (!f || f.type !== 'extrude' || f.extent === 'all') { this.vp.setManipulator(null); return; }
     const inf = this.extrudeInfo(f); if (!inf) { this.vp.setManipulator(null); return; }
     const sym = f.direction === 'symmetric', v = this.extrudeSigned(f);
@@ -676,11 +697,15 @@ class App {
     return false;
   }
   startManipDrag(e) {
+    // a half-typed dialog field would commit its old value when the dialog re-renders after the drag
+    const ae = document.activeElement;
+    if (ae && ae !== document.body && ae.closest?.('#panel')) ae.blur();
     const f = this.editFeature(); if (!f) return;
     const d = this.vp.dom;
-    const sym = f.direction === 'symmetric';
+    const pp = f.type === 'pushpull';
+    const sym = !pp && f.direction === 'symmetric';
     const t0 = this.vp.manipParam(e);
-    const start = sym ? Math.abs(N(f.distance, 0)) / 2 : this.extrudeSigned(f);
+    const start = pp ? N(f.distance, 0) : sym ? Math.abs(N(f.distance, 0)) / 2 : this.extrudeSigned(f);
     const off = start - t0; // keep the grab point under the cursor
     this._manipDrag = { id: e.pointerId };
     d.setPointerCapture(e.pointerId);
@@ -688,7 +713,8 @@ class App {
       let t = this.vp.manipParam(ev) + off;
       const step = ev.shiftKey ? 0.1 : ev.altKey ? 0.001 : 0.5;
       t = Math.round(t / step) * step;
-      if (sym) f.distance = Math.max(step, Math.round(Math.abs(t) * 2 * 1000) / 1000);
+      if (pp) { if (Math.abs(t) < 1e-9) t = t < 0 ? -step : step; f.distance = Math.round(t * 1000) / 1000; }
+      else if (sym) f.distance = Math.max(step, Math.round(Math.abs(t) * 2 * 1000) / 1000);
       else {
         if (Math.abs(t) < 1e-9) t = t < 0 ? -step : step;
         f.direction = 'normal'; f.distance = Math.round(t * 1000) / 1000;
@@ -822,7 +848,7 @@ class App {
         if (f.type !== 'sketch' || f.suppressed) continue;
         if (used.has(f.id) && f.id !== editing && !f.show) continue;
         const sd = this.sketchData[f.id]; if (!sd) continue;
-        for (const sh of sd.shapes) items.push({ id: sh.id, lines: sh.lines, cut: f.shapes.find((x) => x.id === sh.id)?.op === 'cut', dim: f.id !== editing && !!editing, onTop: f.id === editing });
+        for (const sh of sd.shapes) items.push({ id: sh.id, lines: sh.lines, cut: f.shapes.find((x) => x.id === sh.id)?.op === 'cut', dim: f.id !== editing && !!editing, onTop: f.id === editing, selected: this.mode === 'pushpull' && this.pp?.hoverSketch === f.id });
       }
     }
     this.vp.setSketchLines(items);
@@ -866,6 +892,7 @@ class App {
     r.append(
       qa,
       group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }),
+        btn('pushpull', 'Push/Pull', () => (this.mode === 'pushpull' ? this.endPushPull() : this.startPushPull()), { disabled: busy && this.mode !== 'pushpull', on: this.mode === 'pushpull', title: 'Push/Pull (P): drag a flat face of the body — or a sketch — to add or remove material. Type a distance for an exact value.' }),
         btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches', cmp: true }),
         btn('sweep', 'Sweep', () => this.startFeature('sweep'), { disabled: busy, title: 'Sweep a profile along a path' }),
         btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a STEP or STL file', cmp: true }),
@@ -1551,7 +1578,7 @@ class App {
   }
 
   loadDoc(doc, path) {
-    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {} };
+    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {}, ...(doc.annotations ? { annotations: doc.annotations } : {}) };
     this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
     this.filePath = path; this._exampleName = null; this.treeSel = null; this.versions = []; this.results = {}; this.sketchData = {};
     this.clearSel(); this._fitNext = true;
@@ -1653,6 +1680,8 @@ class App {
       if (e.key === 'F6') { this.mode === 'sketch' ? this.fitSketch() : this.vp.cam.fit(this.vp.meshData?.bounds); return; }
       if (typing) {
         if (e.key === 'Escape') e.target.blur();
+        // Enter in a feature dialog field: the field applies its value first, then the dialog finishes (Fusion-style)
+        if (e.key === 'Enter' && this.mode === 'dialog' && tag === 'INPUT' && e.target.closest('#panel')) { const s = this.session; setTimeout(() => { if (this.session === s) this.endSession(true); }, 0); }
         return;
       }
       if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
@@ -1671,16 +1700,27 @@ class App {
         return;
       }
       if (this.mode === 'dialog') {
+        const ef = this.editFeature();
+        if ((ef?.type === 'extrude' || ef?.type === 'pushpull') && /^[0-9.\-]$/.test(e.key) && !typing) {
+          const inp = [...document.querySelectorAll('#panel .row')].find((r) => /^Distance/.test(r.querySelector('label')?.textContent || r.textContent))?.querySelector('input');
+          if (inp) {
+            // type-to-set (like SketchUp's measurements box): the digits go into Distance, Enter applies and finishes
+            e.preventDefault(); inp.focus();
+            setTimeout(() => { inp.value = e.key; inp.setSelectionRange(1, 1); inp.dispatchEvent(new Event('input', { bubbles: true })); }, 0);
+            return;
+          }
+        }
         if (e.key === 'Escape') this.endSession(false);
         if (e.key === 'Enter') this.endSession(true);
         return;
       }
       if (this.mode === 'plane') { if (e.key === 'Escape') this.endSession(false); return; }
       if (this.mode === 'measure') { if (this.measureKey(e)) { e.preventDefault(); return; } if (e.key === 'Escape' || k === 'm') this.endMeasure(); return; }
+      if (this.mode === 'pushpull') { if (this.ppKey(e)) { e.preventDefault(); return; } if (k === 'p') this.endPushPull(); return; }
       if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
       if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
       if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }
-      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => this.paramsDialog(), j: () => this.startFeature('joint') };
+      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => (e.shiftKey ? this.paramsDialog() : this.startPushPull()), j: () => this.startFeature('joint') };
       if (map[k]) { e.preventDefault(); map[k](); }
     });
   }

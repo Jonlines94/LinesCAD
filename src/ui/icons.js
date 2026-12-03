@@ -1,5 +1,6 @@
 // 24×24 stroke icons (currentColor). Kept as path data so the ribbon needs no image assets.
 const P = {
+  pushpull: 'M4 14l8 4 8-4-8-4z M12 10V3 M9 6l3-3 3 3 M4 14v3l8 4 8-4v-3',
   spline: 'M3 18c3-12 7-12 9-6s6 6 9-6 M3 18h.01 M12 12h.01 M21 6h.01',
   offset: 'M5 19V9a4 4 0 014-4h10 M9 19v-8a2 2 0 012-2h8',
   trim: 'M4 4l16 16 M20 4L4 20 M14 14l6 6',

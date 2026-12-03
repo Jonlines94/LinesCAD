@@ -716,6 +716,17 @@ export function createBuilder(R, { oc } = {}) {
         solid = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame)).extrude(dd);
       }
       body = combineChecked(body, solid, f.op || 'join', warn);
+    } else if (f.type === 'pushpull') {
+      // Push/Pull a flat face of the body along its normal: positive adds material, negative removes it.
+      if (!body) throw new Error('Nothing to push or pull — create a body first');
+      const face = f.face ? matchFace(body, f.face, true) : null;
+      if (!face) throw new Error(f.face ? 'The face is no longer on the body — pick it again' : 'Pick a flat face to push or pull');
+      const d = num(f.distance, 0);
+      if (Math.abs(d) < 1e-6) throw new Error('Distance must not be zero');
+      const n = faceNormal(face) || V.norm(f.face.n);
+      const solid = R.basicFaceExtrusion(face, new R.Vector(V.mul(n, d)));
+      const op = f.op && f.op !== 'auto' ? f.op : d > 0 ? 'join' : 'cut';
+      body = combineChecked(body, solid, op, warn);
     } else if (f.type === 'revolve') {
       const sc = st.sketchCache[f.sketch];
       if (!sc || !sc.drawing) throw new Error('Choose a sketch to revolve');

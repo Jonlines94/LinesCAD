@@ -321,7 +321,37 @@ export class SketchEditor {
       else if (s.kind !== 'offset') consider([N(s.cx), N(s.cy)]);
     }
     this.pts.forEach(consider);
+    // guides from the tape measure: guide points, guide crossings and guides piercing the plane snap here;
+    // then the nearest point on a guide line lying in the plane
+    const G = this.app.doc.annotations?.guides || [], fr = this.vp.frame;
+    const gl = [];
+    if (fr && G.length) {
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const rel = (p) => [p[0] - fr.o[0], p[1] - fr.o[1], p[2] - fr.o[2]];
+      const uvOf = (p) => { const r = rel(p); return [dot(r, fr.x), dot(r, fr.y)]; };
+      const tolN = 1e-4;
+      for (const q of G) {
+        if (q.kind === 'point') { if (Math.abs(dot(rel(q.p), fr.n)) < tolN) consider(uvOf(q.p)); continue; }
+        const dn = dot(q.d, fr.n), off = dot(rel(q.p), fr.n);
+        if (Math.abs(dn) < 1e-6) { if (Math.abs(off) < tolN) { const d2 = [dot(q.d, fr.x), dot(q.d, fr.y)], l = Math.hypot(d2[0], d2[1]); if (l > 1e-9) gl.push({ p: uvOf(q.p), d: [d2[0] / l, d2[1] / l] }); } }
+        else { const t = -off / dn; consider(uvOf(q.p.map((v, k) => v + q.d[k] * t))); }
+      }
+      const meet = (a, b) => { const den = a.d[0] * b.d[1] - a.d[1] * b.d[0]; if (Math.abs(den) < 1e-9) return null; const t = ((b.p[0] - a.p[0]) * b.d[1] - (b.p[1] - a.p[1]) * b.d[0]) / den; return [a.p[0] + a.d[0] * t, a.p[1] + a.d[1] * t]; };
+      for (let i = 0; i < gl.length; i++) {
+        for (let j = i + 1; j < gl.length; j++) { const q = meet(gl[i], gl[j]); if (q) consider(q); }
+        for (const ax of [{ p: [0, 0], d: [1, 0] }, { p: [0, 0], d: [0, 1] }]) { const q = meet(gl[i], ax); if (q) consider(q); }
+      }
+    }
     if (best) return best;
+    for (const L of gl) {
+      const t = (uv[0] - L.p[0]) * L.d[0] + (uv[1] - L.p[1]) * L.d[1];
+      let q = [L.p[0] + L.d[0] * t, L.p[1] + L.d[1] * t];
+      if (Math.hypot(q[0] - uv[0], q[1] - uv[1]) >= tol) continue;
+      // along an axis-aligned guide keep grid steps in the free direction
+      if (Math.abs(L.d[0]) > 0.999999) q = [Math.round(q[0] / g) * g, q[1]];
+      else if (Math.abs(L.d[1]) > 0.999999) q = [q[0], Math.round(q[1] / g) * g];
+      return q;
+    }
     return [Math.round(uv[0] / g) * g, Math.round(uv[1] / g) * g];
   }
 

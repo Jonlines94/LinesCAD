@@ -563,5 +563,25 @@ await test("negative extrude goes below the sketch; join inside the body warns, 
   assert.ok(Math.abs(R.measureVolume(c.body) - (2000 - Math.PI * 4 * 6)) < 1e-3, "cut volume is exact");
 });
 
+await test("push/pull a face: pull adds, push removes, pushing through a pocket, follows the face", async () => {
+  const box = { id: "b", type: "primitive", shape: "box", w: 20, d: 10, h: 10, position: [0, 0, 0], op: "join" };
+  const up = B.rebuild({ features: [box, { id: "p", type: "pushpull", face: { p: [0, 0, 10], n: [0, 0, 1], t: "PLANE" }, distance: 5 }], params: [] });
+  assert.ok(up.results.p.ok, up.results.p.error);
+  assert.ok(Math.abs(R.measureVolume(up.body) - 20 * 10 * 15) < 1e-6);
+  assert.equal(up.body.faces.length, 6, "coplanar side faces are merged");
+  const down = B.rebuild({ features: [box, { id: "p", type: "pushpull", face: { p: [10, 0, 5], n: [1, 0, 0], t: "PLANE" }, distance: -4 }], params: [] });
+  assert.ok(Math.abs(R.measureVolume(down.body) - 16 * 10 * 10) < 1e-6);
+  const bb = B.meshBody(down.body).bounds; assert.equal(Math.round(bb[1][0] * 1e6) / 1e6, 6);
+  // pull, then push the pulled face back by a different amount (a second push/pull on the moved face)
+  const two = B.rebuild({ features: [box, { id: "p", type: "pushpull", face: { p: [0, 0, 10], n: [0, 0, 1] }, distance: 5 }, { id: "q", type: "pushpull", face: { p: [0, 0, 15], n: [0, 0, 1] }, distance: -12 }], params: [] });
+  assert.ok(two.results.q.ok, two.results.q.error);
+  assert.ok(Math.abs(R.measureVolume(two.body) - 20 * 10 * 3) < 1e-6);
+  // editing the box height moves the face; the push/pull still finds it
+  const tall = B.rebuild({ features: [{ ...box, h: 30 }, { id: "p", type: "pushpull", face: { p: [0, 0, 10], n: [0, 0, 1], t: "PLANE" }, distance: 5 }], params: [] });
+  assert.ok(Math.abs(R.measureVolume(tall.body) - 20 * 10 * 35) < 1e-6);
+  const bad = B.rebuild({ features: [box, { id: "p", type: "pushpull", face: null, distance: 5 }], params: [] });
+  assert.equal(bad.results.p.ok, false);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

@@ -404,3 +404,15 @@ ul.clashes { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }
 #update-banner.busy .ubar { display: block; }
 #update-banner .ubtns { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 #update-banner .ubtns .grow { flex: 1; }
+
+/* tape: kept measurements, guides list, push/pull */
+.vlabel.meas.kept { opacity: .95; }
+.vlabel.meas.kept.hot { outline: 2px solid var(--accent); }
+.measure .mhelp { margin: 6px 0 4px 16px; padding: 0; color: var(--fg2); font-size: 12px; }
+.measure .mhelp li { margin: 2px 0; }
+.measure .mrow.anno { align-items: center; gap: 6px; }
+.measure .mrow.anno span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.measure .mrow.anno.hot { background: var(--hover); border-radius: 4px; }
+.measure .mrow.anno .x { padding: 0 7px; line-height: 18px; }
+.measure .btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.measure label.check { display: flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 12px; color: var(--fg2); }

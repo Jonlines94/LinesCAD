@@ -7,14 +7,27 @@ import { CameraController } from './camera.js';
 
 // per-theme scene colours (COL.measure etc. are updated by setTheme)
 const THEMES = {
-  light: { bgTop: '#f7f9fc', bgBottom: '#d3dbe5', fade: 0xe6ebf1, minor: 0xc9d2dd, major: 0x8f9eb2, hemiGround: 0xb8c2cd, plate: 0xffffff, plateEdge: 0x2f8cff, shadow: 0.3, measure: 0xd98200, axisDim: 0.35 },
-  dark: { bgTop: '#3a414b', bgBottom: '#1c2026', fade: 0x262b32, minor: 0x353c46, major: 0x4f5a69, hemiGround: 0x3a4450, plate: 0x2b3544, plateEdge: 0x3d8bfd, shadow: 0.45, measure: 0xffd24a, axisDim: 0.3 },
+  light: { bgTop: '#f7f9fc', bgBottom: '#d3dbe5', fade: 0xe6ebf1, minor: 0xc9d2dd, major: 0x8f9eb2, hemiGround: 0xb8c2cd, plate: 0xffffff, plateEdge: 0x2f8cff, shadow: 0.3, measure: 0xd98200, axisDim: 0.35, guide: 0x3f4d61, guideHot: 0x2f8cff },
+  dark: { bgTop: '#3a414b', bgBottom: '#1c2026', fade: 0x262b32, minor: 0x353c46, major: 0x4f5a69, hemiGround: 0x3a4450, plate: 0x2b3544, plateEdge: 0x3d8bfd, shadow: 0.45, measure: 0xffd24a, axisDim: 0.3, guide: 0xb4c0ce, guideHot: 0x5aa8ff },
 };
 const COL = {
   body: 0xb8c4d0, edge: 0x141a21, hover: 0xffb020, sel: 0x2f8cff, selFace: 0x4f9dff,
   sketch: 0x2f8cff, sketchCut: 0xff6b3d, sketchSel: 0xffb020, preview: 0x37d67a, grid: 0x3a4250, gridMajor: 0x4d5868,
   ghost: 0x8fa3b8, cap: 0xe8833a, overhang: 0xf0524f, bed: 0x2f8cff, measure: 0xffd24a,
 };
+
+// closest meeting point of two lines {p, d} when they (nearly) intersect, else null
+function lineLineMeet(a, b) {
+  const w = a.p.map((v, k) => v - b.p[k]);
+  const dot = (x, y) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+  const A = dot(a.d, a.d), B = dot(a.d, b.d), C = dot(b.d, b.d), D = dot(a.d, w), E = dot(b.d, w);
+  const den = A * C - B * B;
+  if (den < 1e-9) return null; // parallel
+  const s = (B * E - C * D) / den, t = (A * E - B * D) / den;
+  const p = a.p.map((v, k) => v + a.d[k] * s), q = b.p.map((v, k) => v + b.d[k] * t);
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-4 ? p : null;
+}
+export { lineLineMeet };
 
 export class Viewport {
   constructor(container) {
@@ -61,6 +74,8 @@ export class Viewport {
     this.sketchGroup = new THREE.Group(); this.world.add(this.sketchGroup);
     this.overlayGroup = new THREE.Group(); this.world.add(this.overlayGroup);
     this.measureGroup = new THREE.Group(); this.world.add(this.measureGroup);
+    this.annoGroup = new THREE.Group(); this.world.add(this.annoGroup);
+    this.pushGroup = new THREE.Group(); this.world.add(this.pushGroup);
 
     this.mesh = null; this.edges = null; this.meshData = null;
     this.style = 'shaded-edges';
@@ -74,6 +89,10 @@ export class Viewport {
     this.labelLayer.className = 'labels';
     container.append(this.labelLayer);
     this.labels = [];
+    this.annoLayer = document.createElement('div');
+    this.annoLayer.className = 'labels anno';
+    container.append(this.annoLayer);
+    this._annoLabels = [];
     this.viewCube = new ViewCube(container, this);
 
     this.setTheme('light');
@@ -114,6 +133,7 @@ export class Viewport {
     this._updateGrid();
     this.renderer.render(this.scene, c);
     this._placeLabels();
+    this._placeLabels(this._annoLabels);
     this._placeManipLabel();
     this.viewCube.update();
   }
@@ -181,6 +201,7 @@ export class Viewport {
     if (this._cpt) this._cpt.material.color.setHex(T.measure);
     this._gridKey = '';
     if (this.bed !== undefined) this.setBed(this.bed);
+    if (this._annoRaw) this.setAnnotations(this._annoRaw);
     this.requestRender();
   }
 
@@ -377,6 +398,131 @@ export class Viewport {
     return (e - b * d) / den;
   }
 
+  // ---------- guides + kept measurements (SketchUp-style tape measure) ----------
+  // a: { guides: [{id, kind:'line', p, d} | {id, kind:'point', p}], dims: [{id, a, b}], hot: id | null, show }
+  // Guide lines are drawn very long (they read as infinite); everything stays until deleted.
+  setAnnotations(a) {
+    this._annoRaw = a; this._anno = a && a.show !== false ? a : null;
+    for (const c of [...this.annoGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.annoGroup.remove(c); }
+    this.annoLayer.innerHTML = ''; this._annoLabels = [];
+    const A = this._anno;
+    if (!A) { this.requestRender(); return; }
+    const T = THEMES[this.theme] || THEMES.light;
+    const L = this.guideLength();
+    const lines = { n: [], h: [] }, pts = { n: [], h: [] };
+    for (const g of A.guides || []) {
+      const hot = g.id === A.hot ? 'h' : 'n';
+      if (g.kind === 'line') { const d = g.d; lines[hot].push(g.p.map((v, k) => v - d[k] * L), g.p.map((v, k) => v + d[k] * L)); }
+      else pts[hot].push(g.p);
+    }
+    for (const k of ['n', 'h']) {
+      if (lines[k].length) {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(lines[k].flat(), 3));
+        const ln = new THREE.LineSegments(geo, new THREE.LineDashedMaterial({ color: k === 'h' ? T.guideHot : T.guide, dashSize: 3, gapSize: 2, depthTest: false, transparent: true, opacity: k === 'h' ? 1 : 0.85 }));
+        ln.computeLineDistances(); ln.renderOrder = 8; ln.frustumCulled = false; ln.userData.dash = true;
+        this.annoGroup.add(ln);
+      }
+      if (pts[k].length) {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts[k].flat(), 3));
+        const pp = new THREE.Points(geo, new THREE.PointsMaterial({ color: k === 'h' ? T.guideHot : T.guide, size: 8, sizeAttenuation: false, depthTest: false, transparent: true }));
+        pp.renderOrder = 9; this.annoGroup.add(pp);
+      }
+    }
+    const dims = A.dims || [];
+    if (dims.length) {
+      const seg = [], ends = [];
+      for (const m of dims) { seg.push(m.a, m.b); ends.push(m.a, m.b); }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(seg.flat(), 3));
+      const ln = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: T.measure, depthTest: false, transparent: true }));
+      ln.renderOrder = 9; this.annoGroup.add(ln);
+      const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(ends.flat(), 3));
+      const ep = new THREE.Points(g2, new THREE.PointsMaterial({ color: T.measure, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+      ep.renderOrder = 9; this.annoGroup.add(ep);
+      for (const m of dims) {
+        const el = document.createElement('div');
+        el.className = 'vlabel meas kept' + (m.id === A.hot ? ' hot' : '');
+        el.textContent = m.text;
+        this.annoLayer.append(el);
+        this._annoLabels.push({ p: m.a.map((v, k) => (v + m.b[k]) / 2), el });
+      }
+    }
+    this._placeLabels(this._annoLabels);
+    this.requestRender();
+  }
+  guideLength() { const b = this.bed; return Math.max(2000, b ? Math.max(b.w, b.d, b.h || 0) * 4 : 0); }
+  // nearest guide / kept measurement within tol px of the pointer: id or null
+  annoHit(ev, tol = 7) {
+    const A = this._anno; if (!A) return null;
+    const r = this.dom.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    const segDist = (a, b) => {
+      const [ax, ay] = this.toScreen(a), [bx, by] = this.toScreen(b);
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / l2)) : 0;
+      return Math.hypot(ax + t * dx - mx, ay + t * dy - my);
+    };
+    let best = null, bd = tol;
+    const span = this.cam.halfH * 6;
+    for (const g of A.guides || []) {
+      const d = g.kind === 'line' ? segDist(g.p.map((v, k) => v - g.d[k] * span), g.p.map((v, k) => v + g.d[k] * span)) : (() => { const [x, y] = this.toScreen(g.p); return Math.hypot(x - mx, y - my) - 2; })();
+      if (d < bd) { bd = d; best = g.id; }
+    }
+    for (const m of A.dims || []) { const d = segDist(m.a, m.b); if (d < bd) { bd = d; best = m.id; } }
+    return best;
+  }
+
+  // ---------- push/pull preview: the picked face swept by d along its normal ----------
+  setPushPreview(pp) {
+    for (const c of [...this.pushGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.pushGroup.remove(c); }
+    const md = this.meshData;
+    if (!pp || !md || !this.mesh || !md.faceInfo[pp.face] || Math.abs(pp.d) < 1e-9) { this.requestRender(); return; }
+    const fi = md.faceInfo[pp.face], n = fi.n, d = pp.d, off = n.map((v) => v * d);
+    const pos = this.mesh.geometry.getAttribute('position').array;
+    const tri = [];
+    for (const g of md.faceGroups) if (g.face === pp.face) for (let k = g.start; k < g.start + g.count; k++) { const i = md.triangles[k] * 3; tri.push(pos[i] + off[0], pos[i + 1] + off[1], pos[i + 2] + off[2]); }
+    const outline = [], walls = [];
+    for (const e of fi.edges || []) {
+      const sg = this._edgeSegs.get(e); if (!sg) continue;
+      for (let i = 0; i < sg.length; i += 6) {
+        const a = [sg[i], sg[i + 1], sg[i + 2]], b = [sg[i + 3], sg[i + 4], sg[i + 5]];
+        const a2 = a.map((v, k) => v + off[k]), b2 = b.map((v, k) => v + off[k]);
+        outline.push(...a2, ...b2);
+        walls.push(...a, ...b, ...b2, ...a, ...b2, ...a2);
+      }
+    }
+    const col = d > 0 ? 0x2f8cff : 0xe5484d;
+    const mk = (arr, opacity) => {
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+      m.renderOrder = 6; this.pushGroup.add(m);
+    };
+    if (tri.length) mk(tri, 0.38);
+    if (walls.length) mk(walls, 0.16);
+    if (outline.length) {
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(outline, 3));
+      const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true }));
+      l.renderOrder = 7; this.pushGroup.add(l);
+    }
+    this.requestRender();
+  }
+  // signed distance along the line {o, n} closest to the pointer ray
+  axisParam(ev, o, n) {
+    this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
+    const P = this.ray.ray.origin, D = this.ray.ray.direction;
+    const O = new THREE.Vector3(...o), Nn = new THREE.Vector3(...n).normalize();
+    const w = P.clone().sub(O);
+    const b = D.dot(Nn), d = D.dot(w), e = Nn.dot(w);
+    const den = 1 - b * b;
+    if (den < 1e-6) return null; // looking straight down the axis
+    return (e - b * d) / den;
+  }
+  // world point where the pointer ray meets the plane through o with normal n
+  rayPlane(ev, o, n) {
+    this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
+    const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...n).normalize(), new THREE.Vector3(...o));
+    const out = new THREE.Vector3();
+    return this.ray.ray.intersectPlane(pl, out) ? { point: out.toArray(), dist: out.distanceTo(this.ray.ray.origin) } : null;
+  }
+
   setStyle(style) { this.style = style; this._applyMaterials(); }
   setGhost(on) { this.ghost = on; this._applyMaterials(); }
   setBodyColor(hex) { this.bodyColor = hex; this._applyMaterials(); }
@@ -546,6 +692,7 @@ export class Viewport {
       }
     }
     if (this._sketchGrid && this._sketchGrid.visible) this._updateSketchGrid();
+    for (const c of this.annoGroup.children) if (c.userData.dash) { c.material.dashSize = upp * 9; c.material.gapSize = upp * 6; }
     if (this._points) this._points.material.size = 9;
   }
 
@@ -598,8 +745,27 @@ export class Viewport {
     for (const m of markers) consider(m, 'marker');
     const md = this.meshData;
     if (md) for (const e of md.edgeInfo) { if (e.type === 'LINE') consider(e.m, 'midpoint'); if (e.c) consider(e.c, 'centre'); }
+    const G = (this._anno?.guides || []).filter((g) => g.id !== '__preview');
+    const gl = G.filter((g) => g.kind === 'line');
+    for (const g of G) if (g.kind === 'point') consider(g.p, 'guide point');
+    for (let i = 0; i < gl.length; i++) for (let j = i + 1; j < gl.length; j++) consider(lineLineMeet(gl[i], gl[j]), 'guide crossing');
+    for (const g of gl) if (Math.abs(g.d[2]) > 1e-6) { const t = -g.p[2] / g.d[2]; consider(g.p.map((v, k) => v + g.d[k] * t), 'guide on ground'); }
     if (best) return best;
     if (hit && hit.kind === 'edge') return { point: hit.point, snap: 'edge', index: hit.index };
+    // on a guide line (within 6 px)
+    {
+      const P = this.ray.ray.origin, D = this.ray.ray.direction;
+      let gb = null, gd = 6;
+      for (const g of gl) {
+        const O = new THREE.Vector3(...g.p), Nn = new THREE.Vector3(...g.d);
+        const w = P.clone().sub(O), b = D.dot(Nn), dd = D.dot(w), e = Nn.dot(w), den = 1 - b * b;
+        if (den < 1e-9) continue;
+        const q = O.addScaledVector(Nn, (e - b * dd) / den).toArray();
+        const [sx, sy] = this.toScreen(q), dist = Math.hypot(sx - mx, sy - my);
+        if (dist < gd) { gd = dist; gb = { point: q, snap: 'on guide', guide: g.id }; }
+      }
+      if (gb) return gb;
+    }
     if (hit && hit.kind === 'face') return { point: hit.point, snap: 'face', index: hit.index };
     // empty space: a horizontal plane through the previous point, or the ground
     const z = from ? from[2] : 0;
@@ -649,8 +815,8 @@ export class Viewport {
     }
     this._placeLabels();
   }
-  _placeLabels() {
-    for (const L of this.labels) {
+  _placeLabels(list = this.labels) {
+    for (const L of list) {
       if (!L.el) continue;
       const v = new THREE.Vector3(...L.p).project(this.camera);
       const hidden = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
