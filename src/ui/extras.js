@@ -60,9 +60,21 @@ export function installExtras(App, { host, VERSION }) {
         { k: 'overhangAngle', label: 'Overhang limit', type: 'num', unit: '°', min: 1, max: 89, help: 'Faces leaning further than this from vertical are shown red by Overhangs.' },
         { k: 'perspective', label: 'Perspective camera', type: 'check' },
         { k: 'style', label: 'Visual style', type: 'select', options: STYLES },
+        { k: 'filament.density', label: 'Filament density', type: 'num', unit: 'g/cm³', min: 0.5, max: 3, help: 'PLA 1.24 · PETG 1.27 · ABS 1.04 · ASA 1.07 · TPU 1.21' },
+        { k: 'filament.price', label: 'Filament price per kg', type: 'num', min: 0 },
+        { k: 'filament.currency', label: 'Currency symbol', type: 'text' },
+        { k: 'filament.walls', label: 'Wall lines', type: 'num', int: true, min: 1, max: 10 },
+        { k: 'filament.infill', label: 'Infill', type: 'num', unit: '%', min: 0, max: 100 },
+        { k: 'filament.flow', label: 'Printing speed', type: 'num', unit: 'mm³/s', min: 1, max: 60, help: 'Average volumetric flow for the time estimate: ~8 for a stock bed-slinger, 15–25 for a fast CoreXY.' },
+        { k: 'slicerPath', label: 'Slicer program', type: 'text', help: 'Leave empty to use the program Windows opens .3mf files with. Or paste the path to e.g. bambu-studio.exe, prusa-slicer.exe, orca-slicer.exe.' },
         { k: 'autosave', label: 'Autosave for crash recovery', type: 'check' },
         { k: 'showWelcome', label: 'Show welcome screen at startup', type: 'check' },
       ], () => {}, { numbersOnly: true });
+      if (host.chooseProgram) {
+        const pick = el('button', { class: 'mini', text: 'Browse for slicer…' });
+        pick.addEventListener('click', async () => { const f = await host.chooseProgram(); if (f) { s.slicerPath = f; const inp = [...box.querySelectorAll('.row')].find((r) => /Slicer program/.test(r.textContent))?.querySelector('input'); if (inp) inp.value = f; } });
+        box.append(el('div', { class: 'btnrow' }, pick));
+      }
       const ok = await this.modal('Settings', box, [{ label: 'Cancel', value: false, cancel: true }, { label: 'Save', value: true, primary: true }]);
       if (!ok) return;
       this.settings = s;
@@ -221,6 +233,8 @@ export function installExtras(App, { host, VERSION }) {
         C('Fillet', () => this.startFeature('fillet'), 'F', m, 'Modify'), C('Chamfer', () => this.startFeature('chamfer'), '', m, 'Modify'), C('Shell', () => this.startFeature('shell'), '', m, 'Modify'),
         C('Pattern (linear / circular)', () => this.startFeature('pattern'), '', m, 'Modify'), C('Mirror', () => this.startFeature('mirror'), '', m, 'Modify'), C('Move / rotate / scale', () => this.startFeature('move'), '', m, 'Modify'),
         C('Import STEP or STL…', () => this.importFile(), '', m, 'Insert'),
+        C('Hole (clearance, counterbore, countersink, insert, tapped)', () => this.startFeature('hole'), 'H', m, 'Modify'), C('Split body with a plane', () => this.startFeature('split'), '', m, 'Modify'),
+        C('Lay flat on bed', () => this.startFeature('place'), '', m, 'Print'), C('Open in slicer', () => this.sendToSlicer(), '', m, 'Print'), C('Versions…', () => this.versionsDialog(), '', m, 'Manage'),
         C('Measure', () => this.startMeasure(), 'M', m, 'Inspect'), C('Section view', () => this.toggleSection(), '', m || this.mode === 'measure', 'Inspect'), C('Overhang analysis', () => this.toggleOverhang(), '', true, 'Inspect'),
         C('Parameters…', () => this.paramsDialog(), 'P', m, 'Manage'), C('Appearance / colour…', () => this.appearanceDialog(), '', m, 'Manage'),
         C('Export STL', () => this.exportAs('stl'), '', m, 'Export'), C('Export 3MF', () => this.exportAs('3mf'), '', m, 'Export'), C('Export STEP', () => this.exportAs('step'), '', m, 'Export'), C('Save image (PNG)', () => this.saveImage(), '', true, 'Export'),
@@ -285,7 +299,7 @@ export function installExtras(App, { host, VERSION }) {
     shortcuts() {
       const rows = [
         ['General', [['Ctrl+K', 'Command search'], ['Ctrl+N / O / S', 'New / open / save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['F6', 'Fit all'], ['?', 'This sheet'], ['F12', 'Developer tools']]],
-        ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['F', 'Fillet'], ['M', 'Measure'], ['P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
+        ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['F', 'Fillet'], ['M', 'Measure'], ['H', 'Hole'], ['P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
         ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
         ['Mouse', [['Left drag', 'Rotate (pan in sketches)'], ['Right / middle drag', 'Pan'], ['Shift + right drag', 'Rotate'], ['Wheel', 'Zoom at cursor']]],
         ['Fields', [['Expressions', 'Any number field: 20/2+3, 1in, W*2, sqrt(…)'], ['Up / Down', 'Step value (Shift ×10, Alt ×0.1)']]],
@@ -688,6 +702,108 @@ export function installExtras(App, { host, VERSION }) {
       this.doc.features = order;
       this.commit();
       this.toast(`Moved “${f.name}” — everything after it was rebuilt`);
+    },
+
+    // ======================================================== hole placement
+    pickHolePoint(ft, p, e) {
+      const md = this.vp.meshData;
+      const fi = md.faceInfo[p.index];
+      if (!fi?.planar) return;
+      // snap to full-circle edge centres on this face, then the face centre, within 14 px
+      const rect = this.vp.dom.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const onPlane = (q) => Math.abs(V.dot(V.sub(q, fi.c), fi.n)) < 1e-3;
+      const cands = [];
+      for (const ed of md.edgeInfo) if (ed.r && ed.a && ed.b && V.dist(ed.a, ed.b) < 1e-6) { const c = V.mul(V.add(ed.a, ed.m), 0.5); if (onPlane(c)) cands.push(c); }
+      cands.push(fi.c);
+      let pt = p.point, bd = 14;
+      for (const c of cands) { const [sx, sy] = this.vp.toScreen(c); const d = Math.hypot(sx - mx, sy - my); if (d < bd) { bd = d; pt = c; } }
+      const r3 = (x) => Math.round(x * 1000) / 1000;
+      pt = pt.map(r3);
+      const list = ft.points || (ft.points = []);
+      const tol = this.vp.cam.unitsPerPixel * 10;
+      const i = list.findIndex((q) => V.dist(q.p, pt) < tol);
+      if (i >= 0) list.splice(i, 1); else list.push({ p: pt, n: fi.n.map(r3) });
+      this.sessionChanged(); this.renderDialog(); this.updateHighlight();
+    },
+
+    // ======================================================== print estimate
+    renderEstimate(md) {
+      const F = this.settings.filament;
+      const area = md.faceInfo.reduce((a, f) => a + (f.area || 0), 0);
+      const vol = md.volume;
+      // walls/top/bottom ≈ area × shell thickness, the rest is infill
+      const shellT = Math.max(F.walls * 0.45, 0.8);
+      const shell = Math.min(vol, area * shellT);
+      const printed = shell + (vol - shell) * (F.infill / 100);
+      const grams = (printed / 1000) * F.density;
+      const cost = (grams / 1000) * F.price;
+      const secs = (printed / F.flow) * 1.3 + 120; // travel/accel overhead + warm-up
+      const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
+      const el2 = $('#st-mass');
+      el2.textContent = `≈ ${fmt(grams, 1)} g · ${F.currency}${cost.toFixed(2)} · ${h ? `${h} h ${m} min` : `${m} min`}`;
+      el2.title = `Rough print estimate: ${F.walls} walls, ${F.infill}% infill, ${F.density} g/cm³, ${F.currency}${F.price}/kg, ${F.flow} mm³/s. Solid: ${fmt((vol / 1000) * F.density, 1)} g. Your slicer has the final word — change these in Settings.`;
+    },
+
+    // ======================================================== send to slicer
+    async sendToSlicer() {
+      if (this.mode !== 'model') { this.toast('Finish the current command first', 'warn'); return; }
+      if (!this.vp.meshData) { this.toast('Nothing to print — create a body first'); return; }
+      $('#busy').hidden = false; $('#busy-text').textContent = 'Preparing 3MF…';
+      try {
+        const r = await this.kernel.call({ type: 'export', doc: clone(this.doc), format: '3mf' });
+        if (host.openInSlicer) {
+          const res = await host.openInSlicer({ name: this.docName, data: r.data, slicerPath: this.settings.slicerPath || '' });
+          this.toast(res.how === 'program' ? 'Opened in your slicer' : 'Opened with the program set for .3mf files — choose a slicer in Settings if that is not right');
+        } else {
+          await host.exportFile({ suggestedName: `${this.docName}.3mf`, ext: '3mf', data: r.data });
+          this.toast('Downloaded a 3MF — open it in your slicer (the desktop app opens it directly)');
+        }
+      } catch (e) {
+        this.toast('Could not open the slicer: ' + e.message + ' — check the slicer path in Settings', 'error');
+      } finally { $('#busy').hidden = true; $('#busy-text').textContent = 'Rebuilding…'; }
+    },
+
+    // ======================================================== named versions
+    async versionsDialog() {
+      if (this.mode !== 'model') return;
+      this.versions = this.versions || [];
+      const box = el('div', { class: 'versions' });
+      let close;
+      const draw = () => {
+        box.innerHTML = '';
+        box.append(el('p', { class: 'note', text: 'Snapshots of the whole design, stored inside the .lcad file. Restoring is undoable.' }));
+        const row = el('div', { class: 'vsave' });
+        const name = el('input', { type: 'text', placeholder: `Version ${this.versions.length + 1}`, spellcheck: 'false' });
+        const save = el('button', { class: 'primary', text: 'Save version' });
+        const doSave = () => {
+          this.versions.unshift({ name: name.value.trim() || `Version ${this.versions.length + 1}`, time: Date.now(), features: this.doc.features.length, doc: clone(this.doc) });
+          this._versionsDirty = true; this.updateTitle(); draw();
+          this.toast('Version saved — it is kept in the file when you save');
+        };
+        save.addEventListener('click', doSave);
+        name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); doSave(); } });
+        row.append(name, save);
+        box.append(row);
+        const list = el('div', { class: 'vlist' });
+        if (!this.versions.length) list.append(el('div', { class: 'empty', text: 'No versions yet.' }));
+        this.versions.forEach((v, i) => {
+          const restore = el('button', { class: 'mini', text: 'Restore' });
+          restore.addEventListener('click', () => {
+            this.doc = clone(v.doc); this.clearSel(); this.commit(); close?.();
+            this.toast(`Restored “${v.name}” — Ctrl+Z to go back`);
+          });
+          const del = el('button', { class: 'mini', text: 'Delete' });
+          del.addEventListener('click', () => { this.versions.splice(i, 1); this._versionsDirty = true; this.updateTitle(); draw(); });
+          list.append(el('div', { class: 'vitem' }, el('div', { class: 'grow' }, el('b', { text: v.name }), el('small', { text: `${new Date(v.time).toLocaleString()} · ${v.features} features` })), restore, del));
+        });
+        box.append(list);
+      };
+      draw();
+      const p = this.modal('Versions', box, [{ label: 'Close', value: true, cancel: true }]);
+      close = () => document.querySelector('.modal-back .modal .foot button')?.click();
+      setTimeout(() => box.querySelector('input')?.focus(), 0);
+      await p;
     },
   });
 }

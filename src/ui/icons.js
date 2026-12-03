@@ -56,6 +56,11 @@ const P = {
   camera: 'M4 8h4l2-3h4l2 3h4v11H4z M12 10a3.5 3.5 0 110 7a3.5 3.5 0 110-7',
   warn: 'M12 3l10 18H2z M12 10v5 M12 18v.5',
   file: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 13h6 M9 17h4',
+  holefeat: 'M4 7h16v12H4z M12 9.5a3.5 3.5 0 110 7a3.5 3.5 0 110-7 M9 4h6 M12 4v3',
+  layflat: 'M3 20h18 M6 17h12v-5H6z M14 4l-4 4 M10 4v4h4',
+  split: 'M4 6h16v13H4z M3 12.5h18 M7 9.5h0 M17 15.5h0',
+  print: 'M6 9V3h12v6 M6 18H4v-8h16v8h-2 M7 14h10v7H7z',
+  versions: 'M12 4a8 8 0 11-8 8 M4 5v4h4 M12 8v4l3 2',
 };
 
 export function icon(name, size = 22) {

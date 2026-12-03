@@ -2,6 +2,8 @@
 import { app, BrowserWindow, protocol, ipcMain, dialog, Menu, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -141,6 +143,30 @@ ipcMain.handle('lcad:export', async (_e, { suggestedName, ext, data }) => {
   if (r.canceled || !r.filePath) return null;
   await fs.writeFile(r.filePath, Buffer.from(data));
   return r.filePath;
+});
+
+// Open an exported 3MF in the user's slicer: their chosen program, else whatever Windows
+// associates with .3mf (Bambu Studio, PrusaSlicer, OrcaSlicer, Cura all register it).
+ipcMain.handle('lcad:open-in-slicer', async (_e, { name, data, slicerPath }) => {
+  const dir = path.join(os.tmpdir(), 'LinesCAD');
+  await fs.mkdir(dir, { recursive: true });
+  const safe = String(name || 'part').replace(/[^\w\- .]+/g, '_').slice(0, 80) || 'part';
+  const file = path.join(dir, safe + '.3mf');
+  await fs.writeFile(file, Buffer.from(data));
+  if (slicerPath) {
+    await fs.access(slicerPath);
+    const child = spawn(slicerPath, [file], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return { file, how: 'program' };
+  }
+  const err = await shell.openPath(file);
+  if (err) throw new Error(err);
+  return { file, how: 'default' };
+});
+ipcMain.handle('lcad:choose-program', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose your slicer program', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Programs', extensions: ['exe'] }] : [] });
+  return r.canceled ? null : r.filePaths[0];
 });
 
 ipcMain.on('lcad:set-dirty', (_e, v) => { dirty = !!v; });

@@ -252,6 +252,40 @@ await test("mesh carries measurement info (edge length/radius, face area)", () =
   assert.ok(Math.abs(top.area - Math.PI * 25) < 1e-3);
 });
 
+await test("hole feature: clearance, counterbore, countersink, insert, through", () => {
+  const base = [{ id: "b", type: "primitive", shape: "box", w: 40, d: 40, h: 10, position: [0, 0, 0] }];
+  const top = { n: [0, 0, 1] };
+  const v0 = vol(B.rebuild({ features: base }, { cache: false }).body);
+  const run = (h) => B.rebuild({ features: [...base, { id: "h", type: "hole", size: "M3", points: [{ ...top, p: [0, 0, 10] }, { ...top, p: [10, 10, 10] }], ...h }] }, { cache: false });
+  const simple = run({ kind: "simple", depth: 6 });
+  assert.ok(simple.results.h.ok, JSON.stringify(simple.results.h));
+  const exp = 2 * Math.PI * 1.7 * 1.7 * 6;
+  assert.ok(Math.abs(v0 - vol(simple.body) - exp) / exp < 0.03, `simple ${v0 - vol(simple.body)} vs ${exp}`);
+  const through = run({ kind: "simple", through: true });
+  const expT = 2 * Math.PI * 1.7 * 1.7 * 10;
+  assert.ok(Math.abs(v0 - vol(through.body) - expT) / expT < 0.03, "through");
+  for (const kind of ["counterbore", "countersink", "insert", "tap"]) {
+    const r = run({ kind, depth: 6 });
+    assert.ok(r.results.h.ok, kind + " " + JSON.stringify(r.results.h));
+  }
+  assert.ok(vol(run({ kind: "counterbore", depth: 6 }).body) < vol(simple.body), "counterbore removes more");
+});
+
+await test("lay flat on a face, centred on the bed; split by plane", () => {
+  const base = [{ id: "b", type: "primitive", shape: "box", w: 10, d: 20, h: 30, position: [50, 50, 5] }];
+  const r = B.rebuild({ features: [...base, { id: "p", type: "place", face: { p: [55, 50, 20], n: [1, 0, 0] }, center: true }] }, { cache: false });
+  assert.ok(r.results.p.ok, JSON.stringify(r.results.p));
+  const bb = r.body.boundingBox.bounds;
+  assert.ok(Math.abs(bb[0][2]) < 1e-6 && Math.abs(bb[1][2] - 10) < 1e-6, "lies on the +X face: height is the old X width " + JSON.stringify(bb));
+  assert.ok(Math.abs(bb[0][0] + bb[1][0]) < 1e-6 && Math.abs(bb[0][1] + bb[1][1]) < 1e-6, "centred");
+  const s = B.rebuild({ features: [...base, { id: "s", type: "split", axis: "z", offset: 20, keep: "below" }] }, { cache: false });
+  assert.ok(Math.abs(vol(s.body) - 10 * 20 * 15) < 1e-3, "below half");
+  const both = B.rebuild({ features: [...base, { id: "s", type: "split", axis: "z", offset: 20, keep: "both", gap: 5 }] }, { cache: false });
+  assert.ok(Math.abs(vol(both.body) - 6000) < 1e-3 && Math.abs(both.body.boundingBox.bounds[1][2] - 20) < 1e-6 && Math.abs(both.body.boundingBox.bounds[1][0] - 70) < 1e-6, "both, side by side on the bed " + JSON.stringify(both.body.boundingBox.bounds));
+  const miss = B.rebuild({ features: [...base, { id: "s", type: "split", axis: "z", offset: 99 }] }, { cache: false });
+  assert.equal(miss.results.s.ok, false);
+});
+
 await test("built-in example designs build without errors", async () => {
   const { EXAMPLES } = await import("../src/ui/examples.js");
   for (const ex of EXAMPLES) {

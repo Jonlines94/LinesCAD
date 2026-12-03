@@ -41,11 +41,12 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 - `npm test` — core assertions (shell regression cases, text outlines, cache correctness vs clean rebuild, exports).
 - The UI was exercised with Playwright in Chromium (static server over `app/`; without `window.lcad` the renderer falls back to downloads/file picker) and in Electron via Playwright `_electron` under `xvfb-run`, including the packaged `app.asar`.
 
+- v0.3 print tools: `hole` (presets in `HOLE_PRESETS`/`holeSpec` in build.js: clearance, counterbore, countersink, heat-set insert, tapped; positions are `{p,n}` clicked on planar faces, snapped to circle/face centres), `place` (lay a face on the bed + centre), `split` (plane cut; keep lower/upper/both — a Z cut lays the halves side by side). Status-bar print estimate (grams/cost/time from area × shell + infill; Settings → filament). Send to slicer: IPC `lcad:open-in-slicer` writes a temp 3MF and opens it with the configured program or the OS .3mf association. Named versions live in the .lcad file's top-level `versions` array (not in `doc`, so undo stays light).
 - Main process keeps `recent.json` and `autosave.json` in userData (IPC `lcad:recent`, `lcad:autosave`, `lcad:recovery`).
 
 ## Not done / next
 - Real sketch constraint solver (e.g. port SolveSpace); arcs/splines/trim/offset in sketches; sketch-on-sketch snapping beyond centres/vertices.
-- Sweep, draft, hole/thread features, split body, sheet metal; timeline-style history with drag-to-rollback.
+- Sweep, draft, modelled threads, sheet metal; timeline-style history with drag-to-rollback.
 - Assemblies / multiple bodies; persistent topological naming.
 - Code signing (portable EXE is unsigned → SmartScreen warning on first run).
 - LGPL note: OpenCascade is LGPL-2.1; the wasm ships as a separate file inside app.asar and its licence is shown in About. Get a proper review before commercial release.

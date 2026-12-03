@@ -58,6 +58,39 @@ export function hashStr(str, seed = 0) {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
+const D2R = Math.PI / 180;
+// Hole presets for 3D printing (mm). Clearance sizes are slightly generous for FDM;
+// inserts follow common heat-set brass insert sizes (e.g. M3 = 4.0 × 5.7).
+export const HOLE_PRESETS = {
+  M2: { clear: 2.4, tap: 1.7, cb: [4.0, 2.2], cs: 4.2, insert: [3.2, 4.0] },
+  'M2.5': { clear: 2.9, tap: 2.1, cb: [5.0, 2.7], cs: 5.2, insert: [3.6, 5.0] },
+  M3: { clear: 3.4, tap: 2.5, cb: [6.0, 3.2], cs: 6.5, insert: [4.0, 5.7] },
+  M4: { clear: 4.5, tap: 3.4, cb: [7.6, 4.2], cs: 8.6, insert: [5.6, 8.1] },
+  M5: { clear: 5.5, tap: 4.3, cb: [9.2, 5.2], cs: 10.6, insert: [6.4, 9.5] },
+  M6: { clear: 6.6, tap: 5.1, cb: [11.0, 6.2], cs: 12.6, insert: [8.0, 12.7] },
+  M8: { clear: 9.0, tap: 6.9, cb: [14.5, 8.2], cs: 16.6, insert: [9.7, 12.7] },
+};
+// Resolve a hole feature to diameters/depths. kind: simple | counterbore | countersink | insert | tap
+export function holeSpec(f, num) {
+  const n = num || ((v, d) => { const x = typeof v === 'number' ? v : Number(v); return Number.isFinite(x) ? x : d; });
+  const P = HOLE_PRESETS[f.size];
+  const kind = f.kind || 'simple';
+  const out = { kind, dia: n(f.dia, 3.4), depth: n(f.depth, 10), cbDia: 0, cbDepth: 0, csDia: 0, csAngle: 90 };
+  if (P && f.size !== 'custom') {
+    if (kind === 'insert') { out.dia = P.insert[0]; out.depth = f.depthAuto === false ? out.depth : P.insert[1] + 0.5; }
+    else if (kind === 'tap') out.dia = P.tap;
+    else out.dia = P.clear;
+    if (kind === 'counterbore') { out.cbDia = P.cb[0]; out.cbDepth = P.cb[1]; }
+    if (kind === 'countersink') out.csDia = P.cs;
+  } else {
+    if (kind === 'counterbore') { out.cbDia = n(f.cbDia, out.dia * 1.8); out.cbDepth = n(f.cbDepth, 3); }
+    if (kind === 'countersink') { out.csDia = n(f.csDia, out.dia * 2); }
+  }
+  if (out.dia <= 0) throw new Error('Hole diameter must be greater than zero');
+  if (out.depth <= 0) throw new Error('Hole depth must be greater than zero');
+  return out;
+}
+
 export function createBuilder(R, { oc } = {}) {
   const { Plane } = R;
 
@@ -388,6 +421,69 @@ export function createBuilder(R, { oc } = {}) {
         for (let i = 1; i < n; i++) out = out.fuse(body.clone().translate(V.mul(ax, d * i)));
       }
       body = out;
+    } else if (f.type === 'hole') {
+      if (!body) throw new Error('Create a body first, then click flat faces to place holes');
+      const pts = (f.points || []).filter((q) => q && q.p && q.n);
+      if (!pts.length) throw new Error('Click a flat face to place a hole');
+      const spec = holeSpec(f, num);
+      const deep = diag(body) * 2 + 10;
+      let tools = null;
+      for (const q of pts) {
+        const n = V.norm(q.n), d = V.mul(n, -1);
+        const P = q.p.map((x) => num(x));
+        const top = V.add(P, V.mul(n, 0.05));
+        const add = (t) => { tools = tools ? tools.fuse(t) : t; };
+        const depth = f.through ? deep : spec.depth;
+        add(R.makeCylinder(spec.dia / 2, depth + 0.05, top, d));
+        if (spec.cbDia > spec.dia && spec.cbDepth > 0) add(R.makeCylinder(spec.cbDia / 2, spec.cbDepth + 0.05, top, d));
+        if (spec.csDia > spec.dia) {
+          const h = (spec.csDia - spec.dia) / 2 / Math.tan((spec.csAngle / 2) * D2R);
+          const w1 = R.assembleWire([R.makeCircle(spec.csDia / 2 + 0.05, top, d)]);
+          const w2 = R.assembleWire([R.makeCircle(spec.dia / 2, V.add(top, V.mul(d, h + 0.05)), d)]);
+          add(R.loft([w1, w2], { ruled: true }));
+        }
+      }
+      body = body.cut(tools);
+      st.holeInfo = spec;
+    } else if (f.type === 'place') {
+      if (!body) throw new Error('No body to place');
+      let b = body.clone();
+      if (f.face && f.face.n) {
+        const face = matchFace(body, f.face, true);
+        if (!face) throw new Error('The chosen face no longer exists — pick it again');
+        const n = V.norm(faceNormal(face)), down = [0, 0, -1];
+        const c = V.dot(n, down);
+        if (c < 0.999999) {
+          const axis = c < -0.999999 ? [1, 0, 0] : V.norm(V.cross(n, down));
+          b = b.rotate(Math.acos(Math.max(-1, Math.min(1, c))) / D2R, [0, 0, 0], axis);
+        }
+      }
+      const bb = b.boundingBox.bounds;
+      const t = [f.center === false ? 0 : -(bb[0][0] + bb[1][0]) / 2, f.center === false ? 0 : -(bb[0][1] + bb[1][1]) / 2, -bb[0][2]];
+      body = b.translate(t);
+    } else if (f.type === 'split') {
+      if (!body) throw new Error('No body to split');
+      const k = { x: 0, y: 1, z: 2 }[f.axis] ?? 2;
+      const off = num(f.offset, 0);
+      const bb = body.boundingBox.bounds;
+      if (off <= bb[0][k] + 1e-6 || off >= bb[1][k] - 1e-6) throw new Error(`The split plane misses the body — use an offset between ${bb[0][k].toFixed(1)} and ${bb[1][k].toFixed(1)} mm`);
+      const big = diag(body) * 2 + 20;
+      const half = (lo) => {
+        const mn = [-big, -big, -big], mx = [big, big, big];
+        if (lo) mx[k] = off; else mn[k] = off;
+        return R.makeBox(mn, mx);
+      };
+      const keep = f.keep || 'both';
+      if (keep === 'below') body = body.intersect(half(true));
+      else if (keep === 'above') body = body.intersect(half(false));
+      else {
+        // both halves ready to print: a horizontal cut puts the upper half beside the lower one,
+        // on the same bed level; a vertical cut just opens a gap
+        const gap = num(f.gap, 10);
+        const t = [0, 0, 0];
+        if (k === 2) { t[0] = bb[1][0] - bb[0][0] + gap; t[2] = -(off - bb[0][2]); } else t[k] = gap;
+        body = body.intersect(half(true)).fuse(body.intersect(half(false)).translate(t));
+      }
     } else if (f.type === 'import') {
       const imp = imports.get(f.blob);
       if (!imp) throw new Error('Imported data is missing');

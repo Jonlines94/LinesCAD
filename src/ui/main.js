@@ -4,13 +4,12 @@ import { SketchEditor, TOOLS, newId, setSketchScope, N } from './sketch.js';
 import { renderForm, el } from './forms.js';
 import { icon } from './icons.js';
 import { fmt } from './expr.js';
-import { STD_PLANES, frameFromNormal, V } from '../core/build.js';
+import { STD_PLANES, frameFromNormal, V, holeSpec } from '../core/build.js';
 import { resolveParams } from '../core/expr.js';
 import { installExtras } from './extras.js';
 
 /* global __APP_VERSION__ */
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
-const PLA_DENSITY = 1.24; // g/cm³
 const $ = (s) => document.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -66,10 +65,12 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import' };
-const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import' };
+const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split' };
+const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split' };
 const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect']];
-const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces' };
+const PICKER_TYPES = { fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face' };
+const pickCount = (f, key) => (key === 'face' ? (f.face ? 1 : 0) : (f[key] || []).length);
+const HOLE_SIZES = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'];
 
 function featureFields(f) {
   switch (f.type) {
@@ -120,6 +121,30 @@ function featureFields(f) {
       { k: 'count', label: 'Count', type: 'num', int: true, min: 2, max: 200 },
       { k: 'spacing', label: 'Spacing', type: 'num', unit: 'mm', show: (o) => o.kind !== 'circular' },
       { k: 'angle', label: 'Total angle', type: 'num', unit: '°', show: (o) => o.kind === 'circular' },
+    ];
+    case 'hole': {
+      const custom = (o) => o.size === 'custom';
+      return [
+        { k: 'points', label: 'Positions', type: 'picker' },
+        { k: 'kind', label: 'Type', type: 'select', options: [['simple', 'Clearance (bolt passes through)'], ['counterbore', 'Counterbore (socket head)'], ['countersink', 'Countersink (flat head)'], ['insert', 'Heat-set insert'], ['tap', 'Tapped / self-tapping pilot']] },
+        { k: 'size', label: 'Size', type: 'select', options: [...HOLE_SIZES.map((x) => [x, x]), ['custom', 'Custom']] },
+        { k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.1, show: custom },
+        { k: 'through', label: 'Through all', type: 'check', show: (o) => o.kind !== 'insert' },
+        { k: 'depth', label: 'Depth', type: 'num', unit: 'mm', min: 0.1, show: (o) => !o.through || o.kind === 'insert' },
+        { k: 'cbDia', label: 'Counterbore Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'counterbore' },
+        { k: 'cbDepth', label: 'Counterbore depth', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'counterbore' },
+        { k: 'csDia', label: 'Countersink Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'countersink', help: '90° countersink' },
+      ];
+    }
+    case 'place': return [
+      { k: 'face', label: 'Face to put on the bed', type: 'picker', help: 'Pick the flat face that should touch the print bed. Leave empty to just drop the part onto the bed.' },
+      { k: 'center', label: 'Centre on the bed', type: 'check' },
+    ];
+    case 'split': return [
+      { k: 'axis', label: 'Cut across', type: 'seg', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']] },
+      { k: 'offset', label: 'At', type: 'num', unit: 'mm' },
+      { k: 'keep', label: 'Keep', type: 'seg', options: [['below', 'Lower'], ['above', 'Upper'], ['both', 'Both']] },
+      { k: 'gap', label: 'Gap between halves', type: 'num', unit: 'mm', min: 0, show: (o) => o.keep === 'both', help: 'A Z cut places the upper half beside the lower one, both on the bed. Use Split for parts larger than your bed, or to get a flat face to print on.' },
     ];
     case 'import': return [
       { k: 'op', label: 'Operation', type: 'seg', options: OPS, help: 'The imported solid is combined with the body. Use Move to place it.' },
@@ -214,7 +239,7 @@ class App {
   feat(id) { return this.doc.features.find((f) => f.id === id); }
   idx(id) { return this.doc.features.findIndex((f) => f.id === id); }
   editFeature() { return this.session ? this.feat(this.session.id) : null; }
-  get dirty() { return JSON.stringify(this.doc) !== this.savedJSON; }
+  get dirty() { return JSON.stringify(this.doc) !== this.savedJSON || !!this._versionsDirty; }
 
   nextName(type, shape) {
     const base = type === 'primitive' ? { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere' }[shape] : TYPE_NAMES[type];
@@ -295,6 +320,7 @@ class App {
     this.vp.setGhost(false);
     this.vp.showGrid(!this._gridOff);
     this.vp.setLabels([]);
+    if (!this.measure) this.vp.setMeasure(null);
     this.vp.setSketchFrame(null);
     this.vp.setPreview(null);
     this.vp.setCursor(null);
@@ -361,7 +387,7 @@ class App {
       const b = md.bounds, sz = [0, 1, 2].map((k) => b[1][k] - b[0][k]);
       $('#st-size').textContent = `${fmt(sz[0])} × ${fmt(sz[1])} × ${fmt(sz[2])} mm`;
       $('#st-vol').textContent = `${fmt(md.volume / 1000, 2)} cm³`;
-      $('#st-mass').textContent = `≈ ${fmt((md.volume / 1000) * PLA_DENSITY, 1)} g PLA (solid)`;
+      this.renderEstimate(md);
       const bed = this.settings.bed;
       const fits = sz[0] <= bed.w + 1e-6 && sz[1] <= bed.d + 1e-6 && sz[2] <= bed.h + 1e-6;
       const fitsRot = sz[1] <= bed.w + 1e-6 && sz[0] <= bed.d + 1e-6 && sz[2] <= bed.h + 1e-6;
@@ -423,7 +449,7 @@ class App {
     if (this.mode === 'dialog') {
       const t = PICKER_TYPES[this.editFeature()?.type];
       if (!t) return null;
-      return t === 'edges' ? { faces: false } : { edges: false };
+      return t === 'edges' ? { faces: false } : { edges: false, planarOnly: t === 'points' || t === 'face' };
     }
     return {};
   }
@@ -455,6 +481,12 @@ class App {
       }
       if (!p) return;
       const key = PICKER_TYPES[ft.type];
+      if (key === 'points') { this.pickHolePoint(ft, p, e); return; }
+      if (key === 'face') {
+        const fi = md.faceInfo[p.index];
+        ft.face = ft.face && this.refIndex('faces', ft.face) === p.index ? null : { p: fi.c, n: fi.n };
+        this.sessionChanged(); this.renderDialog(); return;
+      }
       if (ft.target === 'all') { ft.target = 'edges'; }
       const list = ft[key] || (ft[key] = []);
       const ref = key === 'edges' ? { p: md.edgeInfo[p.index].m } : { p: md.faceInfo[p.index].c, n: md.faceInfo[p.index].n };
@@ -510,7 +542,9 @@ class App {
     if (this.mode === 'dialog') {
       const ft = this.editFeature(), key = PICKER_TYPES[ft?.type];
       faces = []; edges = [];
-      if (key && !this.session.preview && ft.target !== 'all') {
+      if (key === 'points') this.vp.setMeasure({ points: (ft.points || []).map((q) => q.p) });
+      else if (key === 'face') { if (!this.session.preview && ft.face) faces = [this.refIndex('faces', ft.face)].filter((i) => i >= 0); }
+      else if (key && !this.session.preview && ft.target !== 'all') {
         const idx = (ft[key] || []).map((r) => this.refIndex(key, r)).filter((i) => i >= 0);
         if (key === 'edges') edges = idx; else faces = idx;
       }
@@ -579,14 +613,20 @@ class App {
       qa,
       group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: 'New sketch (S)' }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: 'Extrude (E)' }),
         btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches' }),
+        btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a STEP or STL file' }),
         btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: 'Fillet (F)' }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
-        btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body' }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy }), btn('move', 'Move/Scale', () => this.startFeature('move'), { disabled: busy })),
-      group('Insert', btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a STEP or STL file' })),
+        btn('holefeat', 'Hole', () => this.startFeature('hole'), { disabled: busy, title: 'Hole: clearance, counterbore, countersink, heat-set insert or tapped (H)' }),
+        btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body' }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy }), btn('move', 'Move', () => this.startFeature('move'), { disabled: busy, title: 'Move, rotate or scale the body' }),
+        btn('split', 'Split', () => this.startFeature('split'), { disabled: busy, title: 'Cut the body with a plane — for parts bigger than the bed' })),
       group('Inspect', btn('measure', 'Measure', () => (meas ? this.endMeasure() : this.startMeasure()), { disabled: nb, on: meas, title: 'Measure distances, lengths, areas (M)' }),
-        btn('section', 'Section', () => this.toggleSection(), { disabled: nb, on: !!this.sectionState, title: 'Section view' }), btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Highlight overhangs that need support' })),
-      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Appearance', () => this.appearanceDialog(), { disabled: busy })),
-      group('Export', btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: 'Export STL, 3MF, STEP or an image' })),
+        btn('section', 'Section', () => this.toggleSection(), { disabled: nb, on: !!this.sectionState, title: 'Section view' })),
+      group('Print', btn('layflat', 'Lay flat', () => this.startFeature('place'), { disabled: busy, title: 'Put a chosen face down on the bed and centre the part' }),
+        btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Highlight overhangs that need support' }),
+        btn('print', 'Slicer', () => this.sendToSlicer(), { disabled: busy, title: 'Open the part in your slicer (3MF)' }),
+        btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: 'Export STL, 3MF, STEP or an image' })),
+      group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Colour', () => this.appearanceDialog(), { disabled: busy, title: 'Body colour' }),
+        btn('versions', 'Versions', () => this.versionsDialog(), { disabled: busy, title: 'Save and restore named versions of this design' })),
       el('div', { class: 'grow' }),
       group('Help', btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))),
     );
@@ -758,6 +798,18 @@ class App {
       Object.assign(f, { ruled: false, op: 'join' });
     } else if (type === 'import') {
       f.op = 'join';
+    } else if (type === 'hole') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      Object.assign(f, { kind: 'simple', size: 'M3', dia: 3.4, depth: 10, through: true, cbDia: 6, cbDepth: 3, csDia: 6.5 });
+      f.points = this.sel.faces.filter((i) => md.faceInfo[i].planar).map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
+    } else if (type === 'place') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      const fi = this.sel.faces.length === 1 && md.faceInfo[this.sel.faces[0]];
+      Object.assign(f, { face: fi && fi.planar ? { p: fi.c, n: fi.n } : null, center: true });
+    } else if (type === 'split') {
+      if (!hasBody) { this.toast('Create a body first'); return; }
+      const b = md.bounds;
+      Object.assign(f, { axis: 'z', offset: Math.round(((b[0][2] + b[1][2]) / 2) * 100) / 100, keep: 'both', gap: 10 });
     }
     this.insertFeature(f);
     this.openDialog(f.id, true, orig);
@@ -774,13 +826,13 @@ class App {
   openDialog(id, isNew, orig) {
     this.beginSession('dialog', id, isNew, orig);
     const f = this.feat(id);
-    this.session.preview = !PICKER_TYPES[f.type] || ((f[PICKER_TYPES[f.type]] || []).length > 0 && !isNew);
+    this.session.preview = !PICKER_TYPES[f.type] || (pickCount(f, PICKER_TYPES[f.type]) > 0 && !isNew);
     this.clearSel();
     this.renderRibbon();
     this.renderDialog();
     this.sessionChanged(true);
     const key = PICKER_TYPES[f.type];
-    if (key) this.setHint(`Click ${key} in the view to add or remove them${key === 'faces' ? ' (the opened faces)' : ''}`);
+    if (key) this.setHint({ points: 'Click flat faces to place holes — snaps to circle centres and face centres · click a hole again to remove it', face: 'Click the flat face that should sit on the print bed' }[key] || `Click ${key} in the view to add or remove them${key === 'faces' ? ' (the opened faces)' : ''}`);
   }
 
   renderDialog() {
@@ -788,16 +840,17 @@ class App {
     const p = this.showPanel(`${this.session.isNew ? 'New ' : 'Edit '}${f.type === 'primitive' ? { box: 'box', cylinder: 'cylinder', sphere: 'sphere' }[f.shape] : TYPE_NAMES[f.type].toLowerCase()}`, f.name);
     const body = el('div', { class: 'form' });
     const key = PICKER_TYPES[f.type];
-    const count = key ? (f[key] || []).length : 0;
+    const count = key ? pickCount(f, key) : 0;
+    const noun = { points: 'hole', face: 'face' }[key] || key?.slice(0, -1);
     const ctx = {
       scope: this.scope,
       sketches: this.availableSketches(f.id),
       pickers: key ? {
         [key]: {
-          label: count ? `${count} ${key.slice(0, -1)}${count > 1 ? 's' : ''} selected` : `Click ${key} in the view`,
+          label: count ? `${count} ${noun}${count > 1 ? 's' : ''}${key === 'points' ? '' : ' selected'}` : { points: 'Click faces to place holes', face: 'Click a flat face' }[key] || `Click ${key} in the view`,
           active: !this.session.preview,
           onActivate: () => { if (this.session.preview) { this.session.preview = false; this.renderDialog(); this.requestRebuild(); } },
-          onClear: () => { f[key] = []; this.sessionChanged(); this.renderDialog(); },
+          onClear: () => { if (key === 'face') f.face = null; else f[key] = []; this.sessionChanged(); this.renderDialog(); this.updateHighlight(); },
         },
       } : {},
     };
@@ -824,6 +877,13 @@ class App {
     const r = this.results[this.session.id];
     s.className = 'status' + (r ? (r.ok === false ? ' err' : r.warning ? ' warn' : ' ok') : '');
     s.textContent = !r ? '' : r.ok === false ? r.error : r.warning ? r.warning : this.session.preview ? 'Preview' : 'OK — tick “Preview result” to see it';
+    const f = this.editFeature();
+    if (f?.type === 'hole' && r?.ok !== false) {
+      try {
+        const h = holeSpec(f, (v, d) => { const x = N(v, NaN); return Number.isFinite(x) ? x : d; });
+        s.textContent = `Ø ${fmt(h.dia, 2)} ${f.through && h.kind !== 'insert' ? 'through' : `× ${fmt(h.depth, 2)} deep`}${h.cbDia ? ` · counterbore Ø ${fmt(h.cbDia, 2)} × ${fmt(h.cbDepth, 2)}` : ''}${h.csDia ? ` · countersink Ø ${fmt(h.csDia, 2)}` : ''} — ${s.textContent}`;
+      } catch { /* shown by the kernel */ }
+    }
   }
 
   // ============================================================ sketch
@@ -1118,7 +1178,7 @@ class App {
   loadDoc(doc, path) {
     this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {} };
     this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
-    this.filePath = path; this._exampleName = null; this.treeSel = null; this.results = {}; this.sketchData = {};
+    this.filePath = path; this._exampleName = null; this.treeSel = null; this.versions = []; this.results = {}; this.sketchData = {};
     this.clearSel(); this._fitNext = true;
     this.hideWelcome();
     if (this.measure) this.endMeasure();
@@ -1143,6 +1203,7 @@ class App {
       const doc = j.doc || j;
       if (!Array.isArray(doc.features)) throw new Error('Not a LinesCAD design');
       this.loadDoc(doc, r.path);
+      this.versions = Array.isArray(j.versions) ? j.versions : [];
       this.toast(`Opened ${this.docName}`);
     } catch (e) {
       this.toast('Could not open: ' + (e.code === 'ENOENT' || /ENOENT|no such file/i.test(e.message) ? 'the file was moved or deleted' : e.message), 'error');
@@ -1152,11 +1213,11 @@ class App {
 
   async save(saveAs = false) {
     if (this.session) { this.toast('Finish or cancel the current command first', 'warn'); return null; }
-    const text = JSON.stringify({ app: 'LinesCAD', format: 1, version: VERSION, saved: new Date().toISOString(), doc: this.doc }, null, 1);
+    const text = JSON.stringify({ app: 'LinesCAD', format: 1, version: VERSION, saved: new Date().toISOString(), doc: this.doc, versions: this.versions || [] }, null, 1);
     try {
       const p = await host.save({ path: saveAs ? null : this.filePath, text, saveAs, suggestedName: this.docName + '.lcad' });
       if (!p) return null;
-      this.filePath = p; this.savedJSON = JSON.stringify(this.doc); this.updateTitle();
+      this.filePath = p; this.savedJSON = JSON.stringify(this.doc); this._versionsDirty = false; this.updateTitle();
       host.autosave(null);
       this.toast(`Saved ${this.docName}`);
       return p;
@@ -1241,7 +1302,7 @@ class App {
       if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
       if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
       if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }
-      const map = { s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => this.paramsDialog() };
+      const map = { h: () => this.startFeature('hole'), s: () => this.startSketch(), e: () => this.startFeature('extrude'), f: () => this.startFeature('fillet'), m: () => this.startMeasure(), p: () => this.paramsDialog() };
       if (map[k]) { e.preventDefault(); map[k](); }
     });
   }
@@ -1250,11 +1311,11 @@ class App {
 installExtras(App, { host, Kernel, EXAMPLES: null, VERSION, TYPE_NAMES, clone, featureFields });
 
 // ---------------------------------------------------------------- settings (per user, this PC)
-const DEFAULT_SETTINGS = { bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', autosave: true, recentShown: true };
+const DEFAULT_SETTINGS = { filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', autosave: true, recentShown: true };
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem('lcad.settings') || '{}') || {}; } catch { /* private mode etc. */ }
-  return { ...DEFAULT_SETTINGS, ...s, bed: { ...DEFAULT_SETTINGS.bed, ...(s.bed || {}) } };
+  return { ...DEFAULT_SETTINGS, ...s, bed: { ...DEFAULT_SETTINGS.bed, ...(s.bed || {}) }, filament: { ...DEFAULT_SETTINGS.filament, ...(s.filament || {}) } };
 }
 
 // renderer.js is loaded at the end of <body>, so the DOM is ready

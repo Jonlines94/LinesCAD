@@ -16,5 +16,7 @@ contextBridge.exposeInMainWorld('lcad', {
   recentRemove: (p) => ipcRenderer.invoke('lcad:recent-remove', p),
   autosave: (data) => ipcRenderer.invoke('lcad:autosave', data),
   recovery: () => ipcRenderer.invoke('lcad:recovery'),
+  openInSlicer: (opts) => ipcRenderer.invoke('lcad:open-in-slicer', opts),
+  chooseProgram: () => ipcRenderer.invoke('lcad:choose-program'),
   onOpenPath: (fn) => ipcRenderer.on('lcad:open-path', (_e, p) => fn(p)),
 });

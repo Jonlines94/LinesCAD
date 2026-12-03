@@ -169,7 +169,7 @@ button.link { background: none; border: 0; color: #7fb5ff; cursor: pointer; padd
 @media (max-width: 1720px) {
   .brand small { display: none; }
   .brand { padding-right: 8px; }
-  .rb { min-width: 40px; padding: 4px 2px; }
+  .rb { min-width: 37px; padding: 4px 2px; }
   .rb .lb { font-size: 11px; }
   .rg { padding: 0 3px; }
 }
@@ -189,7 +189,7 @@ button.link { background: none; border: 0; color: #7fb5ff; cursor: pointer; padd
 
 /* quick-access file group */
 .rg.qa { justify-content: space-between; }
-.qa-grid { display: grid; grid-template-columns: repeat(3, 30px); gap: 2px; padding-top: 3px; }
+.qa-grid { display: grid; grid-template-columns: repeat(3, 28px); gap: 2px; padding-top: 3px; }
 .qb { background: none; border: 1px solid transparent; border-radius: 5px; height: 26px; display: grid; place-items: center; color: #9fc6ff; cursor: pointer; }
 .qb:hover { background: var(--bg3); border-color: var(--line); }
 
@@ -323,3 +323,14 @@ kbd { font: 11px Consolas, monospace; background: #1a1d22; border: 1px solid var
 #tree li.feat.dragging { opacity: .5; }
 #tree li.dropline { height: 0; border-top: 2px solid var(--accent); margin: 0 8px; list-style: none; }
 body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
+
+/* versions */
+.versions { min-width: 440px; }
+.vsave { display: flex; gap: 6px; }
+.vsave input { flex: 1; }
+.vsave button { border-radius: 5px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--line); }
+.vlist { margin-top: 10px; display: grid; gap: 4px; max-height: 300px; overflow-y: auto; }
+.vlist .empty { color: var(--fg3); padding: 8px 0; }
+.vitem { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg3); }
+.vitem b { display: block; } .vitem small { color: var(--fg3); }
+.settings { max-height: 70vh; overflow-y: auto; }
