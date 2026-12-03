@@ -1,13 +1,14 @@
 {
   "name": "linescad",
-  "version": "0.3.0",
-  "description": "LinesCAD — Fusion-style parametric CAD for 3D printing (Lines Dev Ltd)",
+  "version": "0.4.0",
+  "description": "LinesCAD \u2014 Fusion-style parametric CAD for 3D printing (Lines Dev Ltd)",
   "main": "main.js",
   "scripts": {
     "bundle": "node scripts/bundle.mjs",
     "test": "node test/core.test.mjs",
     "start": "node scripts/bundle.mjs --dev && electron .",
-    "dist": "node scripts/bundle.mjs && electron-builder --win portable"
+    "dist": "node scripts/bundle.mjs && electron-builder --win portable",
+    "dist:signed": "node scripts/check-signing.mjs && npm run dist"
   },
   "keywords": [],
   "author": "Lines Dev Ltd",
@@ -24,7 +25,7 @@
   "build": {
     "appId": "uk.co.linesdevltd.linescad",
     "productName": "LinesCAD",
-    "copyright": "© Lines Dev Ltd",
+    "copyright": "\u00a9 Lines Dev Ltd",
     "files": [
       "main.js",
       "preload.cjs",
@@ -42,7 +43,15 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "signtoolOptions": {
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com",
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "publisherName": "Lines Dev Ltd"
+      },
+      "signAndEditExecutable": true
     },
     "portable": {
       "artifactName": "LinesCAD-${version}-portable.exe"

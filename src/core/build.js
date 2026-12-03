@@ -425,7 +425,8 @@ export function createBuilder(R, { oc } = {}) {
     pts.push([tip, hwTip]);
     const hwR = Math.max(...pts.map((q) => q[1]));
     const faceLen = cy.v2 - cy.v1;
-    const lenRaw = f.length === 'full' || f.length == null || f.length === '' ? faceLen : Math.min(num(f.length, faceLen), faceLen);
+    const full = f.full === true || f.length === 'full' || f.length == null || f.length === '';
+    const lenRaw = full ? faceLen : Math.min(num(f.length, faceLen), faceLen);
     if (lenRaw <= 2 * hwR + 1e-3) throw new Error('The thread length is shorter than one thread');
     const L = lenRaw - 2 * hwR; // keep the groove inside the face
     if (L / P > 400) throw new Error('Too many turns (max 400) — shorten the thread or use a bigger pitch');
@@ -435,7 +436,7 @@ export function createBuilder(R, { oc } = {}) {
     const helix = R.makeHelix(P, L, cy.r, [0, 0, 0], [0, 0, 1], f.hand === 'left');
     let tool = R.genericSweep(prof.wire, helix, { frenet: true }, false);
     // move from the local frame (helix along +Z from the origin) to the face
-    const fromEnd = f.start === 'top';
+    const fromEnd = !full && f.start === 'top';
     const dir = fromEnd ? V.mul(cy.dir, -1) : cy.dir;
     const start = V.add(cy.loc, V.mul(cy.dir, (fromEnd ? cy.v2 : cy.v1)));
     const z = [0, 0, 1], cs = V.dot(z, dir);
@@ -697,7 +698,7 @@ export function createBuilder(R, { oc } = {}) {
       throw new Error('Unknown feature type ' + f.type);
     }
     st.body = body;
-    return { ok: true, warning: warn.join('; ') || undefined };
+    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'thread' ? st.threadInfo : undefined };
   }
 
   // opts.cache (default true) reuses unchanged leading features from the previous rebuild.

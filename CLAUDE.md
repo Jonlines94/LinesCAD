@@ -44,9 +44,12 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 - v0.3 print tools: `hole` (presets in `HOLE_PRESETS`/`holeSpec` in build.js: clearance, counterbore, countersink, heat-set insert, tapped; positions are `{p,n}` clicked on planar faces, snapped to circle/face centres), `place` (lay a face on the bed + centre), `split` (plane cut; keep lower/upper/both — a Z cut lays the halves side by side). Status-bar print estimate (grams/cost/time from area × shell + infill; Settings → filament). Send to slicer: IPC `lcad:open-in-slicer` writes a temp 3MF and opens it with the configured program or the OS .3mf association. Named versions live in the .lcad file's top-level `versions` array (not in `doc`, so undo stays light).
 - Main process keeps `recent.json` and `autosave.json` in userData (IPC `lcad:recent`, `lcad:autosave`, `lcad:recovery`).
 
+- v0.4: sketch polylines carry `bulges` {segIndex: tan(sweep/4)} for arcs and `radii` {vertexIndex: r} for rounded corners; `open: true` makes a path (never a region; used by Sweep). Constraint solver `src/core/solver.js` (min-norm Gauss–Newton, refs `{s, p|'c'}` / `{s, e}` / `{s}`), stored in `sketch.constraints`; the editor solves into the doc live and the kernel re-solves a copy on rebuild (so parameter-driven dimensions update). `sweep` (profile sketch origin placed on the path start; hollow profiles = outer sweep minus inner sweeps — the profile X axis must run along the path-sketch normal or OpenCascade's boolean fails), `thread` (ISO coarse table `THREAD_SIZES`; helical groove cut by genericSweep along makeHelix; groove vertices must not sit exactly on the cylinder or the cut silently does nothing), op `new` → compound of separate solids (`solidsOf`), `move.body` index, split 'both' → two bodies, per-body export (`opts.body`) and multi-object 3MF named from `doc.bodyNames`.
+- Code signing: `npm run dist:signed` (see SIGNING.md) — electron-builder signs when CSC_LINK/CSC_KEY_PASSWORD or Azure Trusted Signing env vars are set.
+
 ## Not done / next
-- Real sketch constraint solver (e.g. port SolveSpace); arcs/splines/trim/offset in sketches; sketch-on-sketch snapping beyond centres/vertices.
-- Sweep, draft, modelled threads, sheet metal; timeline-style history with drag-to-rollback.
-- Assemblies / multiple bodies; persistent topological naming.
-- Code signing (portable EXE is unsigned → SmartScreen warning on first run).
+- Sketch: splines, trim/extend, offset, projecting body edges into a sketch; tangent/concentric constraints.
+- Draft, sheet metal, timeline-style history with drag-to-rollback.
+- Assembly joints/motion between bodies; persistent topological naming (faces/edges are still matched by position).
+- The shipped EXE is unsigned until a certificate is bought (SmartScreen warning on first run).
 - LGPL note: OpenCascade is LGPL-2.1; the wasm ships as a separate file inside app.asar and its licence is shown in About. Get a proper review before commercial release.

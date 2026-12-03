@@ -40,6 +40,7 @@ async function rebuildMsg(msg) {
         transfer.push(lines.buffer);
         return { id: x.id, lines, error: x.error };
       }),
+      dof: s.dof,
     };
   }
   let mesh = null, meshSame = false;
@@ -63,9 +64,10 @@ async function exportMsg(msg) {
   const { body } = B.rebuild(msg.doc);
   if (!body) throw new Error('There is no body to export');
   let data;
-  if (msg.format === 'stl') data = B.exportSTL(body);
-  else if (msg.format === '3mf') data = B.export3MF(body);
-  else if (msg.format === 'step') data = await B.exportSTEP(body);
+  const o = { body: msg.body, names: msg.names };
+  if (msg.format === 'stl') data = B.exportSTL(body, o);
+  else if (msg.format === '3mf') data = B.export3MF(body, o);
+  else if (msg.format === 'step') data = await B.exportSTEP(body, o);
   else throw new Error('Unknown export format ' + msg.format);
   self.postMessage({ type: 'exported', id: msg.id, data }, [data]);
 }

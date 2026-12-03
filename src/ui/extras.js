@@ -4,7 +4,8 @@
 import { el, renderForm } from './forms.js';
 import { icon } from './icons.js';
 import { fmt } from './expr.js';
-import { newId, N } from './sketch.js';
+import { newId, N, arcPoints } from './sketch.js';
+import { CONSTRAINT_INFO } from '../core/solver.js';
 import { EXAMPLES } from './examples.js';
 import { V } from '../core/build.js';
 import { evaluate, isPlainNumber, resolveParams, NAME_RE, isReservedName } from '../core/expr.js';
@@ -206,9 +207,11 @@ export function installExtras(App, { host, VERSION }) {
       this.contextMenu(r.left, r.bottom + 2, items);
     },
     exportMenu(anchor) {
+      const nb = this.vp.meshData?.bodies?.length || 1;
       this.dropMenu(anchor, [
         ['STL — mesh for any slicer', () => this.exportAs('stl')],
-        ['3MF — best for modern slicers', () => this.exportAs('3mf')],
+        ...(nb > 1 ? [[`STL — each of the ${nb} bodies as its own file`, async () => { for (let i = 0; i < nb; i++) await this.exportAs('stl', { body: i }); }]] : []),
+        [nb > 1 ? `3MF — ${nb} bodies as separate parts` : '3MF — best for modern slicers', () => this.exportAs('3mf')],
         ['STEP — exact geometry for other CAD', () => this.exportAs('step')],
         ['PNG image of the view', () => this.saveImage()],
       ]);
@@ -234,6 +237,7 @@ export function installExtras(App, { host, VERSION }) {
         C('Pattern (linear / circular)', () => this.startFeature('pattern'), '', m, 'Modify'), C('Mirror', () => this.startFeature('mirror'), '', m, 'Modify'), C('Move / rotate / scale', () => this.startFeature('move'), '', m, 'Modify'),
         C('Import STEP or STL…', () => this.importFile(), '', m, 'Insert'),
         C('Hole (clearance, counterbore, countersink, insert, tapped)', () => this.startFeature('hole'), 'H', m, 'Modify'), C('Split body with a plane', () => this.startFeature('split'), '', m, 'Modify'),
+        C('Sweep a profile along a path', () => this.startFeature('sweep'), '', m, 'Create'), C('Thread (modelled ISO metric)', () => this.startFeature('thread'), '', m, 'Modify'),
         C('Lay flat on bed', () => this.startFeature('place'), '', m, 'Print'), C('Open in slicer', () => this.sendToSlicer(), '', m, 'Print'), C('Versions…', () => this.versionsDialog(), '', m, 'Manage'),
         C('Measure', () => this.startMeasure(), 'M', m, 'Inspect'), C('Section view', () => this.toggleSection(), '', m || this.mode === 'measure', 'Inspect'), C('Overhang analysis', () => this.toggleOverhang(), '', true, 'Inspect'),
         C('Parameters…', () => this.paramsDialog(), 'P', m, 'Manage'), C('Appearance / colour…', () => this.appearanceDialog(), '', m, 'Manage'),
@@ -300,7 +304,7 @@ export function installExtras(App, { host, VERSION }) {
       const rows = [
         ['General', [['Ctrl+K', 'Command search'], ['Ctrl+N / O / S', 'New / open / save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['F6', 'Fit all'], ['?', 'This sheet'], ['F12', 'Developer tools']]],
         ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['F', 'Fillet'], ['M', 'Measure'], ['H', 'Hole'], ['P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
-        ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
+        ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['O', 'Path (open, for sweeps)'], ['A', 'Line / tangent arc while drawing'], ['D', 'Dimension constraint'], ['Drag a vertex', 'Reshape (respects constraints)'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
         ['Mouse', [['Left drag', 'Rotate (pan in sketches)'], ['Right / middle drag', 'Pan'], ['Shift + right drag', 'Rotate'], ['Wheel', 'Zoom at cursor']]],
         ['Fields', [['Expressions', 'Any number field: 20/2+3, 1in, W*2, sqrt(…)'], ['Up / Down', 'Step value (Shift ×10, Alt ×0.1)']]],
       ];
@@ -571,7 +575,9 @@ export function installExtras(App, { host, VERSION }) {
       if (this.mode !== 'sketch' || this._dimEditing) { if (this.mode !== 'sketch') this.vp.setLabels([]); return; }
       const f = this.editFeature();
       const s = f?.shapes.find((x) => x.id === this.editor.selected);
-      if (!s || !this.frame) { this.vp.setLabels([]); return; }
+      if (!this.frame || !f) { this.vp.setLabels([]); return; }
+      const CL = this.constraintLabels(f);
+      if (!s) { this.vp.setLabels(CL); return; }
       const off = this.vp.cam.unitsPerPixel * 16;
       const a = N(s.angle) * D2R, c = [N(s.cx), N(s.cy)];
       const at = (x, y) => { const q = [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; return this.vp.toWorld(c[0] + q[0], c[1] + q[1]); };
@@ -591,6 +597,7 @@ export function installExtras(App, { host, VERSION }) {
         case 'poly': {
           const pts = (s.points || []).map((q) => [N(q[0]), N(q[1])]);
           pts.forEach((q, i) => {
+            if (s.open && i === pts.length - 1) return;
             const r = pts[(i + 1) % pts.length];
             const len = Math.hypot(r[0] - q[0], r[1] - q[1]);
             if (len > 0) L.push({ p: this.vp.toWorld((q[0] + r[0]) / 2, (q[1] + r[1]) / 2), text: fmt(len, 2), cls: 'dim ro' });
@@ -599,7 +606,77 @@ export function installExtras(App, { host, VERSION }) {
         }
       }
       if (s.kind !== 'poly') L.push({ p: s.kind === 'rect' || s.kind === 'slot' ? at(-(N(s.kind === 'rect' ? s.w : s.len) / 2) - off * 2.6, 0) : at(0, -(N(s.d ?? s.size) || 0) / 2 - off), text: `${fmt(c[0], 2)}, ${fmt(c[1], 2)}`, cls: 'dim pos', title: 'Centre — click to type a position', onClick: (e, node) => this.editPos(s, node) });
-      this.vp.setLabels(L);
+      this.vp.setLabels([...L, ...CL]);
+    },
+    // glyphs for geometric constraints (click removes) and values for dimensional ones (click edits)
+    constraintLabels(f) {
+      const cons = f.constraints || [];
+      if (!cons.length) return [];
+      const shapes = new Map(f.shapes.map((x) => [x.id, x]));
+      const upp = this.vp.cam.unitsPerPixel;
+      const pt = (r) => { const sh = r && shapes.get(r.s); if (!sh) return null; if (r.p === 'c') return [N(sh.cx), N(sh.cy)]; const q = sh.points?.[r.p]; return q ? [N(q[0]), N(q[1])] : null; };
+      const mid = (r) => {
+        const sh = r && shapes.get(r.s); if (!sh || !sh.points) return null;
+        const P = sh.points.map((q) => [N(q[0]), N(q[1])]), a = P[r.e], b = P[(r.e + 1) % P.length];
+        if (!a || !b) return null;
+        const arc = arcPoints(a, b, N((sh.bulges || {})[r.e], 0), 2);
+        return arc.length > 1 ? arc[0] : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      };
+      const size = (r) => { const sh = r && shapes.get(r.s); return sh ? [N(sh.cx), N(sh.cy) + N(sh.d) / 2] : null; };
+      const used = new Map(); // stack labels that share an anchor
+      const out = [];
+      cons.forEach((c, i) => {
+        let at = null;
+        if (c.e) at = mid(c.e); else if (c.e1) at = mid(c.e1); else if (c.s) at = size(c.s); else if (c.s1) at = size(c.s1);
+        else if (c.a && c.b) { const A = pt(c.a), B = pt(c.b); at = A && B ? [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2] : A || B; } else if (c.a) at = pt(c.a);
+        if (!at) return;
+        const k = `${Math.round(at[0] / (upp * 14))},${Math.round(at[1] / (upp * 14))}`;
+        const n = used.get(k) || 0; used.set(k, n + 1);
+        const p = this.vp.toWorld(at[0] + upp * (12 + n * 20), at[1] + upp * 12);
+        const info = CONSTRAINT_INFO[c.type] || { glyph: '?', label: c.type };
+        if ('value' in c) {
+          const expr = typeof c.value === 'string';
+          const pv = this.vp.toWorld(at[0], at[1] - upp * (16 + n * 18));
+          out.push({ p: pv, text: `${expr ? c.value + ' = ' : ''}${fmt(N(c.value), 2)}${c.type === 'angle' ? '°' : ''}`, cls: 'cdim', ci: i, title: `${info.label} — click to edit`, onClick: (e, node) => this.editConstraintValue(i, node) });
+          // also allow removing a dimension by its glyph
+          out.push({ p: this.vp.toWorld(at[0] - upp * 30, at[1] - upp * (16 + n * 18)), text: info.glyph, cls: 'cglyph', title: `${info.label} — click to remove`, onClick: () => this.editor.removeConstraint(i) });
+        } else out.push({ p, text: info.glyph, cls: 'cglyph', title: `${info.label} — click to remove`, onClick: () => this.editor.removeConstraint(i) });
+      });
+      return out;
+    },
+    editConstraintValue(i, node) {
+      const f = this.editFeature(); const c = f?.constraints?.[i]; if (!c) return;
+      if (!node) {
+        // find its label (or the list entry) to edit in place
+        this.renderSketchDims();
+        const L = (this.vp.labels || []).find((x) => x.ci === i && x.el);
+        node = L?.el || document.querySelector(`#panel ul.cons li[data-ci="${i}"] span:nth-child(2)`);
+        if (!node) return;
+      }
+      this._dimEditing = true;
+      const raw = c.value;
+      const input = el('input', { type: 'text', value: typeof raw === 'string' ? raw : fmt(N(raw), 3), spellcheck: 'false', class: 'dimedit' });
+      node.replaceChildren(input); node.classList?.add('editing');
+      input.focus(); input.select();
+      let done = false;
+      const finish = (ok) => {
+        if (done) return; done = true; this._dimEditing = false;
+        if (ok) {
+          let v;
+          try { v = evaluate(input.value, this.scope); } catch (err) { this.toast(err.message, 'error'); this.sketchChanged(); return; }
+          if (c.type !== 'angle' && v <= 0) { this.toast('Must be greater than zero', 'error'); this.sketchChanged(); return; }
+          const before = JSON.stringify(f.shapes), old = c.value;
+          c.value = isPlainNumber(input.value) ? v : input.value.trim();
+          const r = this.editor.solve();
+          if (!r.ok) { c.value = old; f.shapes = JSON.parse(before); this.editor.solve(); this.toast('That value cannot be satisfied with the other constraints', 'warn'); }
+        }
+        this.sketchChanged();
+        this.renderSketchDims();
+      };
+      input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+      input.addEventListener('blur', () => finish(true));
+      input.addEventListener('pointerdown', (e) => e.stopPropagation());
+      input.addEventListener('click', (e) => e.stopPropagation());
     },
     editDim(s, key, node) {
       this._dimEditing = true;

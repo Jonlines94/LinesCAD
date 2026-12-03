@@ -4,7 +4,10 @@
 
 export const TOOLS = {
   select: { label: 'Select', hint: 'Click a shape to edit it · drag to move · Ctrl+D duplicates · arrows nudge · Delete removes · middle/right drag pans' },
-  poly: { label: 'Polyline', hint: 'Click points · click the first point, double-click or press Enter to close · Esc cancels' },
+  poly: { label: 'Polyline', hint: 'Click points · A switches the next segment between line and tangent arc · click the first point, double-click or Enter closes · Esc cancels' },
+  path: { label: 'Path', hint: 'Open path for sweeps: click points · A toggles tangent arcs · double-click or Enter finishes · Esc cancels' },
+  corner: { label: 'Round corner', hint: 'Click a polyline corner to round it with the radius set in the panel (click again to remove)' },
+  constrain: { label: 'Constrain', hint: 'Pick the geometry for the constraint' },
   rect2: { label: '2-point rect', hint: 'Click the first corner, then the opposite corner' },
   rectc: { label: 'Centre rect', hint: 'Click the centre, then a corner' },
   circle: { label: 'Circle', hint: 'Click the centre, then a point on the circle' },
@@ -14,6 +17,21 @@ export const TOOLS = {
 };
 
 import { evaluate } from '../core/expr.js';
+import { solveSketch, CONSTRAINT_INFO } from '../core/solver.js';
+
+// constraint buttons in the ribbon (the smart "Dimension" picks length / distance / diameter)
+export const CONSTRAINT_TOOLS = {
+  coincident: { label: 'Coincident', hint: 'Click two points (vertices or centres) to join them' },
+  horizontal: { label: 'Horizontal', hint: 'Click a line, or two points, to make it horizontal' },
+  vertical: { label: 'Vertical', hint: 'Click a line, or two points, to make it vertical' },
+  parallel: { label: 'Parallel', hint: 'Click two lines' },
+  perpendicular: { label: 'Perpendicular', hint: 'Click two lines' },
+  equal: { label: 'Equal', hint: 'Click two lines (equal length) or two circles/polygons (equal size)' },
+  midpoint: { label: 'Midpoint', hint: 'Click a point, then the line it should sit in the middle of' },
+  fix: { label: 'Fix', hint: 'Click a point to lock it where it is' },
+  dimension: { label: 'Dimension', hint: 'Click a line (length), a circle (diameter) or two points (distance) — then type the value' },
+  angle: { label: 'Angle', hint: 'Click two lines — then type the angle' },
+};
 
 // Shape values may be parameter expressions; the app keeps this scope current.
 let SCOPE = {};
@@ -26,6 +44,42 @@ export const newId = (p = 's') => p + Date.now().toString(36).slice(-4) + (idSeq
 
 const D2R = Math.PI / 180;
 const rot = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+
+// Points along a bulge arc from a to b (excluding a). Bulge = tan(sweep/4); positive turns left
+// (the arc lies to the right of the chord), matching replicad's bulgeArcTo.
+export function arcPoints(a, b, bulge, n = 24) {
+  if (!bulge || Math.abs(bulge) < 1e-6) return [b];
+  const th = 4 * Math.atan(bulge); // signed sweep
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+  if (L < 1e-12) return [b];
+  const r = L / (2 * Math.sin(Math.abs(th) / 2));
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const nl = [-dy / L, dx / L];
+  const dc = r * Math.cos(th / 2) * Math.sign(th); // centre lies to the left for a left turn
+  const c = [m[0] + nl[0] * dc, m[1] + nl[1] * dc];
+  const a0 = Math.atan2(a[1] - c[1], a[0] - c[0]);
+  const out = [];
+  for (let i = 1; i <= n; i++) { const t = a0 + (th * i) / n; out.push([c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)]); }
+  out[out.length - 1] = [b[0], b[1]];
+  return out;
+}
+// polyline / path outline including arc segments
+export function polyOutline(s) {
+  const pts = (s.points || []).map((p) => [N(p[0]), N(p[1])]);
+  if (!pts.length) return [];
+  const out = [pts[0]], segs = s.open ? pts.length - 1 : pts.length;
+  for (let i = 0; i < segs; i++) out.push(...arcPoints(pts[i], pts[(i + 1) % pts.length], N((s.bulges || {})[i], 0), 16));
+  if (!s.open) out.pop();
+  return out;
+}
+// tangent-arc bulge from a start point with incoming direction t to an end point
+export function tangentBulge(a, t, b) {
+  const c = [b[0] - a[0], b[1] - a[1]];
+  if (!t || Math.hypot(...t) < 1e-9) return 1;
+  const phi = Math.atan2(t[0] * c[1] - t[1] * c[0], t[0] * c[0] + t[1] * c[1]);
+  if (Math.abs(phi) < 1e-4 || Math.abs(Math.abs(phi) - Math.PI) < 1e-4) return Math.abs(phi) < 1e-4 ? 0 : 1;
+  return Math.tan(phi / 2);
+}
 
 // Approximate outline of a shape in local coords (used for rubber-band previews).
 export function shapeOutline(s) {
@@ -49,7 +103,7 @@ export function shapeOutline(s) {
       const L = N(s.len), w = N(s.w), r = w / 2, h = Math.max(0, (L - w) / 2);
       return tr([...circ(r, 24, h, 0, -Math.PI / 2, Math.PI / 2), ...circ(r, 24, -h, 0, Math.PI / 2, 1.5 * Math.PI)]);
     }
-    case 'poly': return (s.points || []).map((p) => [N(p[0]), N(p[1])]);
+    case 'poly': return polyOutline(s);
     case 'text': { const w = (String(s.text || '').length || 1) * (N(s.size) || 10) * 0.35, h = (N(s.size) || 10) * 0.37; return tr([[-w, -h], [w, -h], [w, h], [-w, h]]); }
   }
   return [];
@@ -66,6 +120,141 @@ export class SketchEditor {
     this.hole = false;
     this.gridStep = 1;
     this.snapOn = true;
+    this.arcMode = false; // next polyline/path segment is a tangent arc
+    this.bulges = {}; // bulges of the polyline being drawn
+    this.cornerR = 2;
+    this.ctype = 'dimension';
+    this.cpicks = [];
+    this.dof = null;
+  }
+
+  // ---- constraints
+  get constraints() { const f = this.feature; if (!f.constraints) f.constraints = []; return f.constraints; }
+  // Solve the edited sketch in place; returns the solver report (kept for the status line).
+  solve(opts) {
+    const f = this.feature;
+    if (!f || !(f.constraints || []).length) { this.dof = null; return { ok: true }; }
+    const r = solveSketch(f.shapes, f.constraints, N, opts);
+    this.dof = r.dof;
+    this.lastSolve = r;
+    return r;
+  }
+  setConstraintTool(type) {
+    this.ctype = type;
+    this.cpicks = [];
+    this.tool = 'constrain';
+    this.pts = [];
+    this.vp.setPreview(null);
+    this.app.setHint(CONSTRAINT_TOOLS[type].hint);
+    this.app.renderRibbon();
+  }
+  // add a constraint; rejected (with a message) when it conflicts with the existing ones
+  addConstraint(c) {
+    const f = this.feature;
+    const before = JSON.stringify(f.shapes);
+    this.constraints.push(c);
+    const r = this.solve();
+    if (!r.ok) {
+      f.constraints.pop();
+      f.shapes = JSON.parse(before);
+      this.solve();
+      this.app.toast(r.bad?.length ? 'That constraint does not apply to this geometry' : 'That would conflict with the existing constraints (over-constrained)', 'warn');
+      return false;
+    }
+    this.app.sketchChanged();
+    return true;
+  }
+  removeConstraint(i) {
+    this.constraints.splice(i, 1);
+    this.solve();
+    this.app.sketchChanged();
+  }
+  // geometry under the cursor for constraint picking: {kind:'point'|'edge'|'size', ref, at}
+  pickGeom(uv) {
+    const tol = this.vp.cam.unitsPerPixel * 9;
+    let best = null, bd = tol;
+    const shapes = this.feature.shapes || [];
+    for (const s of shapes) {
+      if (s.kind === 'poly') (s.points || []).forEach((p, i) => { const d = Math.hypot(N(p[0]) - uv[0], N(p[1]) - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: i }, at: [N(p[0]), N(p[1])] }; } });
+      else if (s.kind !== 'text') { const c = [N(s.cx), N(s.cy)]; const d = Math.hypot(c[0] - uv[0], c[1] - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: 'c' }, at: c }; } }
+    }
+    if (best) return best;
+    bd = tol * 0.8;
+    for (const s of shapes) {
+      if (s.kind === 'poly') {
+        const pts = (s.points || []).map((p) => [N(p[0]), N(p[1])]);
+        const segs = s.open ? pts.length - 1 : pts.length;
+        for (let i = 0; i < segs; i++) {
+          let prev = pts[i];
+          for (const q of arcPoints(pts[i], pts[(i + 1) % pts.length], N((s.bulges || {})[i], 0), 12)) {
+            const d = segDist(uv, prev[0], prev[1], q[0], q[1]);
+            if (d < bd) { bd = d; best = { kind: 'edge', ref: { s: s.id, e: i }, at: uv }; }
+            prev = q;
+          }
+        }
+      } else if (s.kind === 'circle' || s.kind === 'polygon') {
+        const d = Math.abs(Math.hypot(uv[0] - N(s.cx), uv[1] - N(s.cy)) - N(s.d) / 2);
+        if (d < bd) { bd = d; best = { kind: 'size', ref: { s: s.id }, at: uv }; }
+      }
+    }
+    return best;
+  }
+  _measureRef(g) {
+    const f = this.feature;
+    const sh = f.shapes.find((x) => x.id === g.ref.s);
+    if (g.kind === 'size') return N(sh.d);
+    if (g.kind === 'edge') { const P = sh.points, n = P.length, a = P[g.ref.e], b = P[(g.ref.e + 1) % n]; return Math.hypot(N(b[0]) - N(a[0]), N(b[1]) - N(a[1])); }
+    return 0;
+  }
+  _edgeDir(ref) {
+    const sh = this.feature.shapes.find((x) => x.id === ref.s), P = sh.points, n = P.length;
+    const a = P[ref.e], b = P[(ref.e + 1) % n];
+    return [N(b[0]) - N(a[0]), N(b[1]) - N(a[1])];
+  }
+  _constrainClick(uv) {
+    const g = this.pickGeom(uv);
+    if (!g) { this.app.toast('Nothing there — click a vertex, a centre, a line or a circle'); return; }
+    const t = this.ctype, P = this.cpicks;
+    const want = (...kinds) => { if (!kinds.includes(g.kind)) { this.app.toast(`Pick a ${kinds.map((k) => (k === 'size' ? 'circle' : k === 'edge' ? 'line' : 'point')).join(' or ')}`); return false; } return true; };
+    const done = (c, edit) => { this.cpicks = []; if (this.addConstraint(c) && edit) this.app.editConstraintValue?.(this.constraints.length - 1); this._preview(); };
+    switch (t) {
+      case 'horizontal': case 'vertical':
+        if (!P.length && g.kind === 'edge') return done({ type: t, e: g.ref });
+        if (!want('point')) return;
+        if (!P.length) { P.push(g); break; }
+        return done({ type: t, a: P[0].ref, b: g.ref });
+      case 'fix': if (!want('point')) return; return done({ type: 'fix', a: g.ref, x: +g.at[0].toFixed(4), y: +g.at[1].toFixed(4) });
+      case 'coincident':
+        if (!want('point')) return;
+        if (!P.length) { P.push(g); break; }
+        return done({ type: 'coincident', a: P[0].ref, b: g.ref });
+      case 'parallel': case 'perpendicular': case 'angle':
+        if (!want('edge')) return;
+        if (!P.length) { P.push(g); break; }
+        if (P[0].ref.s === g.ref.s && P[0].ref.e === g.ref.e) return;
+        if (t === 'angle') {
+          const d1 = this._edgeDir(P[0].ref), d2 = this._edgeDir(g.ref);
+          const a = Math.abs(Math.atan2(d1[0] * d2[1] - d1[1] * d2[0], d1[0] * d2[0] + d1[1] * d2[1])) * 180 / Math.PI;
+          return done({ type: 'angle', e1: P[0].ref, e2: g.ref, value: +a.toFixed(2) }, true);
+        }
+        return done({ type: t, e1: P[0].ref, e2: g.ref });
+      case 'equal':
+        if (!P.length) { if (!want('edge', 'size')) return; P.push(g); break; }
+        if (!want(P[0].kind)) return;
+        return done(g.kind === 'edge' ? { type: 'equal', e1: P[0].ref, e2: g.ref } : { type: 'equal', s1: P[0].ref, s2: g.ref });
+      case 'midpoint':
+        if (!P.length) { if (!want('point')) return; P.push(g); break; }
+        if (!want('edge')) return;
+        return done({ type: 'midpoint', a: P[0].ref, e: g.ref });
+      case 'dimension':
+        if (!P.length && g.kind === 'edge') return done({ type: 'length', e: g.ref, value: +this._measureRef(g).toFixed(3) }, true);
+        if (!P.length && g.kind === 'size') return done({ type: 'diameter', s: g.ref, value: +this._measureRef(g).toFixed(3) }, true);
+        if (!want('point')) return;
+        if (!P.length) { P.push(g); break; }
+        return done({ type: 'distance', a: P[0].ref, b: g.ref, value: +Math.hypot(g.at[0] - P[0].at[0], g.at[1] - P[0].at[1]).toFixed(3) }, true);
+    }
+    this._preview();
+    this.app.setHint(`${CONSTRAINT_TOOLS[t].label}: now pick the second item`);
   }
 
   get feature() { return this.app.editFeature(); }
@@ -73,6 +262,8 @@ export class SketchEditor {
   setTool(t) {
     this.tool = t;
     this.pts = [];
+    this.bulges = {};
+    this.cpicks = [];
     this.vp.setPreview(null);
     this.app.setHint(TOOLS[t].hint);
     this.app.renderRibbon();
@@ -147,11 +338,35 @@ export class SketchEditor {
     return null;
   }
 
+  // incoming direction at the last drawn point (for tangent arcs)
+  _lastTangent() {
+    const p = this.pts, n = p.length;
+    if (n < 2) return null;
+    const a = p[n - 2], b = p[n - 1], bu = this.bulges[n - 2] || 0;
+    const d = [b[0] - a[0], b[1] - a[1]];
+    if (!bu) return d;
+    // tangent at the end of an arc = chord direction rotated by half the sweep
+    const h = 2 * Math.atan(bu);
+    return [d[0] * Math.cos(h) - d[1] * Math.sin(h), d[0] * Math.sin(h) + d[1] * Math.cos(h)];
+  }
+  _segBulge(end) {
+    if (!this.arcMode || !this.pts.length) return 0;
+    return tangentBulge(this.pts[this.pts.length - 1], this._lastTangent(), end);
+  }
   _preview() {
-    if (this.tool === 'poly') {
+    if (this.tool === 'constrain') {
+      this.vp.setCursorPoint?.(null);
+      const k = this.vp.cam.unitsPerPixel * 5;
+      const m = this.cpicks.map((g) => ({ pts: [[g.at[0] - k, g.at[1] - k], [g.at[0] + k, g.at[1] - k], [g.at[0] + k, g.at[1] + k], [g.at[0] - k, g.at[1] + k]], closed: true }));
+      this.vp.setPreview(m.length ? m : null);
+      return;
+    }
+    if (this.tool === 'poly' || this.tool === 'path') {
       if (!this.pts.length) { this.vp.setPreview(null); return; }
-      const pts = [...this.pts, ...(this.cursor ? [this.cursor] : [])];
-      this.vp.setPreview([{ pts, closed: false }]);
+      const out = [this.pts[0]];
+      for (let i = 1; i < this.pts.length; i++) out.push(...arcPoints(this.pts[i - 1], this.pts[i], this.bulges[i - 1] || 0, 16));
+      if (this.cursor) out.push(...arcPoints(this.pts[this.pts.length - 1], this.cursor, this._segBulge(this.cursor), 16));
+      this.vp.setPreview([{ pts: out, closed: false }]);
       return;
     }
     const d = this._draft();
@@ -172,15 +387,20 @@ export class SketchEditor {
     const raw = this.vp.planePoint(ev);
     if (!raw) return;
     if (this.tool === 'select') { if (this._justDragged) return; this.select(this.hitTest(raw)); return; }
-    const uv = this.snap(raw, ev);
     const t = this.tool;
-    if (t === 'poly') {
-      if (this.pts.length >= 3) {
+    if (t === 'constrain') { this._constrainClick(raw); return; }
+    if (t === 'corner') { this._cornerClick(raw); return; }
+    const uv = this.snap(raw, ev);
+    if (t === 'poly' || t === 'path') {
+      if (t === 'poly' && this.pts.length >= 3) {
         const f = this.pts[0];
-        if (Math.hypot(uv[0] - f[0], uv[1] - f[1]) < this.vp.cam.unitsPerPixel * 8) { this.closePoly(); return; }
+        if (Math.hypot(uv[0] - f[0], uv[1] - f[1]) < this.vp.cam.unitsPerPixel * 8) { if (this.arcMode) this.bulges[this.pts.length - 1] = this._segBulge(f); this.closePoly(); return; }
       }
       const last = this.pts[this.pts.length - 1];
-      if (!last || last[0] !== uv[0] || last[1] !== uv[1]) this.pts.push(uv);
+      if (!last || last[0] !== uv[0] || last[1] !== uv[1]) {
+        if (last && this.arcMode) { const b = this._segBulge(uv); if (b) this.bulges[this.pts.length - 1] = +b.toFixed(6); }
+        this.pts.push(uv);
+      }
       this._preview();
       return;
     }
@@ -196,21 +416,78 @@ export class SketchEditor {
     } else this._preview();
   }
 
-  onDblClick() { if (this.tool === 'poly') this.closePoly(); }
+  onDblClick() { if (this.tool === 'poly') this.closePoly(); else if (this.tool === 'path') this.finishPath(); }
+
+  _cornerClick(uv) {
+    const g = this.pickGeom(uv);
+    if (!g || g.kind !== 'point' || g.ref.p === 'c') { this.app.toast('Click a corner of a polyline'); return; }
+    const s = this.feature.shapes.find((x) => x.id === g.ref.s);
+    const n = s.points.length;
+    if (s.open && (g.ref.p === 0 || g.ref.p === n - 1)) { this.app.toast('The ends of an open path have no corner to round'); return; }
+    s.radii = s.radii || {};
+    if (s.radii[g.ref.p]) delete s.radii[g.ref.p]; else s.radii[g.ref.p] = N(this.cornerR, 2);
+    if (!Object.keys(s.radii).length) delete s.radii;
+    this.select(s.id);
+    this.app.sketchChanged();
+  }
+  toggleArc() {
+    this.arcMode = !this.arcMode;
+    this.app.toast(this.arcMode ? 'Arc: the next segments are tangent arcs (A for lines)' : 'Line segments');
+    this._preview();
+    this.app.renderRibbon();
+  }
+  finishPath() {
+    const pts = this.pts;
+    if (pts.length < 2) { this.app.toast('A path needs at least 2 points'); return; }
+    const bul = {}; for (const [k, v] of Object.entries(this.bulges)) if (+k < pts.length - 1 && v) bul[k] = v;
+    this._add({ kind: 'poly', open: true, op: 'add', points: pts.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]), ...(Object.keys(bul).length ? { bulges: bul } : {}) });
+    this.bulges = {};
+  }
 
   // ---- drag to move (select tool)
   onDown(ev) {
     if (this.tool !== 'select' || ev.button !== 0) return;
     const raw = this.vp.planePoint(ev); if (!raw) return;
+    const snap = JSON.parse(JSON.stringify(this.feature.shapes));
+    // a polyline vertex (or, in a constrained sketch, a centre) is dragged on its own
+    const g = this.pickGeom(raw);
+    if (g && g.kind === 'point' && (g.ref.p !== 'c' || (this.feature.constraints || []).length)) {
+      this._drag = { vertex: g.ref, id: g.ref.s, start: raw, snap, moved: false, x: ev.clientX, y: ev.clientY };
+      return;
+    }
     const id = this.hitTest(raw);
     if (!id) return;
     const s = this.feature.shapes.find((x) => x.id === id);
-    this._drag = { id, start: raw, orig: JSON.parse(JSON.stringify(s)), moved: false, x: ev.clientX, y: ev.clientY };
+    this._drag = { id, start: raw, orig: JSON.parse(JSON.stringify(s)), snap, moved: false, x: ev.clientX, y: ev.clientY };
+  }
+  _vertexDrag(g, ev) {
+    const f = this.feature;
+    const raw = this.vp.planePoint(ev); if (!raw) return;
+    let to = raw;
+    if (this.snapOn && !ev.altKey) { const st = this.gridStep || 1; to = raw.map((x) => Math.round(x / st) * st); }
+    const sh0 = g.snap.find((x) => x.id === g.vertex.s);
+    const ptRaw = g.vertex.p === 'c' ? [sh0.cx, sh0.cy] : sh0.points[g.vertex.p];
+    if (isExpr(ptRaw[0]) || isExpr(ptRaw[1])) { this._drag = null; this.app.toast('This point is set by a parameter expression', 'warn'); return; }
+    f.shapes = JSON.parse(JSON.stringify(g.snap));
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    if ((f.constraints || []).length) {
+      const r = this.solve({ drag: { ...g.vertex, to } });
+      if (!r.ok) { f.shapes = JSON.parse(JSON.stringify(g.lastGood || g.snap)); return; }
+      g.lastGood = JSON.parse(JSON.stringify(f.shapes));
+    } else {
+      const sh = f.shapes.find((x) => x.id === g.vertex.s);
+      sh.points[g.vertex.p] = [r3(to[0]), r3(to[1])];
+    }
+    const sh = f.shapes.find((x) => x.id === g.vertex.s);
+    this.vp.setPreview(f.shapes.filter((x) => x.kind === 'poly' || x.id === sh.id).map((x) => ({ pts: shapeOutline(x), closed: !(x.kind === 'poly' && x.open) })));
+    this.app.setCoords(to, `${to[0].toFixed(2)}, ${to[1].toFixed(2)} mm`);
+    this.app.sessionChanged(true);
   }
   onDragMove(ev) {
     const g = this._drag; if (!g) return false;
     if (!g.moved && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < 4) return true;
     const s = this.feature.shapes.find((x) => x.id === g.id); if (!s) { this._drag = null; return false; }
+    if (g.vertex) { g.moved = true; this._vertexDrag(g, ev); return true; }
     if (!g.moved) {
       if (this._locked(g.orig)) { this._drag = null; this.app.toast('This shape’s position is set by a parameter expression — edit it in the panel', 'warn'); return false; }
       g.moved = true;
@@ -220,7 +497,11 @@ export class SketchEditor {
     let d = [raw[0] - g.start[0], raw[1] - g.start[1]];
     if (this.snapOn && !ev.altKey) { const st = this.gridStep || 1; d = d.map((x) => Math.round(x / st) * st); }
     this._applyOffset(s, g.orig, d);
-    this.vp.setPreview([{ pts: shapeOutline(s), closed: true }]);
+    if ((this.feature.constraints || []).length) {
+      const r = this.solve({ drag: s.kind === 'poly' ? { s: s.id, p: 0, to: s.points[0].map(N) } : { s: s.id, p: 'c', to: [N(s.cx), N(s.cy)] } });
+      if (!r.ok) { this.feature.shapes = JSON.parse(JSON.stringify(g.snap)); this._drag = null; this.app.toast('The constraints do not allow that move', 'warn'); this.app.sketchChanged(); return true; }
+    }
+    this.vp.setPreview([{ pts: shapeOutline(s), closed: !(s.kind === 'poly' && s.open) }]);
     this.app.setCoords(raw, `move ${d[0].toFixed(2)}, ${d[1].toFixed(2)} mm`);
     this.app.sessionChanged(true);
     return true;
@@ -262,12 +543,15 @@ export class SketchEditor {
     const pts = this.pts.filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
     if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
     if (pts.length < 3) { this.app.toast('A polyline needs at least 3 points'); return; }
-    this._add({ kind: 'poly', points: pts.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]) });
+    const bul = {}; for (const [k, v] of Object.entries(this.bulges)) if (+k < pts.length && v) bul[k] = v;
+    this._add({ kind: 'poly', points: pts.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]), ...(Object.keys(bul).length ? { bulges: bul } : {}) });
+    this.bulges = {};
   }
 
   // Esc: cancel current tool input; returns true if something was cancelled
   cancel() {
-    if (this.pts.length) { this.pts = []; this.vp.setPreview(null); return true; }
+    if (this.cpicks.length) { this.cpicks = []; this.vp.setPreview(null); return true; }
+    if (this.pts.length) { this.pts = []; this.bulges = {}; this.vp.setPreview(null); return true; }
     if (this.tool !== 'select') { this.setTool('select'); return true; }
     if (this.selected) { this.select(null); return true; }
     return false;
@@ -275,8 +559,10 @@ export class SketchEditor {
 
   onKey(e) {
     if (e.key === 'Enter' && this.tool === 'poly' && this.pts.length >= 3) { this.closePoly(); return true; }
+    if (e.key === 'Enter' && this.tool === 'path' && this.pts.length >= 2) { this.finishPath(); return true; }
+    if ((e.key === 'a' || e.key === 'A') && (this.tool === 'poly' || this.tool === 'path')) { this.toggleArc(); return true; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected && this.tool === 'select') { this.deleteSelected(); return true; }
-    if (e.key === 'Backspace' && this.tool === 'poly' && this.pts.length) { this.pts.pop(); this._preview(); return true; }
+    if (e.key === 'Backspace' && (this.tool === 'poly' || this.tool === 'path') && this.pts.length) { this.pts.pop(); delete this.bulges[this.pts.length - 1]; this._preview(); return true; }
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
     if (arrows[e.key] && this.selected && this.tool === 'select') {
       const st = (this.gridStep || 1) * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1);
@@ -287,8 +573,13 @@ export class SketchEditor {
 
   deleteSelected() {
     const f = this.feature;
-    f.shapes = f.shapes.filter((s) => s.id !== this.selected);
+    const gone = this.selected;
+    f.shapes = f.shapes.filter((s) => s.id !== gone);
+    // drop constraints that referred to the deleted shape
+    const refs = (c) => JSON.stringify(c).includes(`"s":"${gone}"`);
+    if (f.constraints) f.constraints = f.constraints.filter((c) => !refs(c));
     this.selected = null;
+    this.solve();
     this.app.sketchChanged();
   }
 
