@@ -90,8 +90,10 @@ export class Viewport {
     this.key.target.position.copy(this.cam.target);
     this.key.target.updateMatrixWorld();
     this._scaleOverlays();
+    this._scaleManip();
     this.renderer.render(this.scene, c);
     this._placeLabels();
+    this._placeManipLabel();
     this.viewCube.update();
   }
 
@@ -101,10 +103,13 @@ export class Viewport {
       const pts = [];
       for (let v = -size; v <= size + 1e-9; v += step) { pts.push(-size, v, 0, size, v, 0, v, -size, 0, v, size, 0); }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-      return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+      // drawn first, opaque, without writing depth: bodies always cover the ground grid (also parts below Z=0)
+      const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthWrite: false }));
+      l.renderOrder = -2;
+      return l;
     };
-    g.add(mk(300, 10, COL.grid, 0.5));
-    g.add(mk(300, 50, COL.gridMajor, 0.75));
+    g.add(mk(300, 10, 0x343a44));
+    g.add(mk(300, 50, 0x46505e));
     const axis = (to, color) => {
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...to)]);
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, depthTest: false }));
@@ -211,6 +216,67 @@ export class Viewport {
       m.makeTranslation(x, y, z).multiply(new THREE.Matrix4().makeRotationAxis(n, delta * Math.PI / 180)).multiply(new THREE.Matrix4().makeTranslation(-x, -y, -z));
     }
     this.setBodyMotion(body, m);
+  }
+
+  // ---------- drag arrow (extrude distance etc.) ----------
+  // m: { o: [x,y,z] start point, n: unit direction, value: signed distance, sym: symmetric about o, label }
+  setManipulator(m) {
+    if (this._manip) { this.overlayGroup.remove(this._manip); this._manip.traverse((c) => { if (c.geometry) c.geometry.dispose(); if (c.material) c.material.dispose(); }); this._manip = null; }
+    this.manip = m || null;
+    if (!this._manipLabel) { this._manipLabel = document.createElement('div'); this._manipLabel.className = 'vlabel manip'; this.container.append(this._manipLabel); }
+    this._manipLabel.style.display = m ? '' : 'none';
+    if (!m) { this.requestRender(); return; }
+    const n = new THREE.Vector3(...m.n).normalize(), o = new THREE.Vector3(...m.o);
+    const v = m.value || 0;
+    const base = m.sym ? o.clone().addScaledVector(n, -Math.abs(v) / 2) : o.clone();
+    const tip = m.sym ? o.clone().addScaledVector(n, Math.abs(v) / 2) : o.clone().addScaledVector(n, v);
+    const dir = m.sym || v >= 0 ? n.clone() : n.clone().negate();
+    const col = m.hot ? 0xffd24a : 0x2f8cff;
+    const g = new THREE.Group();
+    const shaft = new THREE.Line(new THREE.BufferGeometry().setFromPoints([base, tip]), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true }));
+    shaft.renderOrder = 12; g.add(shaft);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1, 18).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true }));
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    cone.position.copy(tip); cone.renderOrder = 13; g.add(cone);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true }));
+    dot.position.copy(base); dot.renderOrder = 13; g.add(dot);
+    g.userData = { cone, dot };
+    this._manip = g; this._manipTip = tip.toArray();
+    this.overlayGroup.add(g);
+    this._manipLabel.textContent = m.label || '';
+    this.requestRender();
+  }
+  _scaleManip() {
+    if (!this._manip) return;
+    const k = this.cam.unitsPerPixel * 22;
+    this._manip.userData.cone.scale.setScalar(k);
+    this._manip.userData.dot.scale.setScalar(k);
+  }
+  _placeManipLabel() {
+    if (!this._manip || !this._manipLabel) return;
+    const v = new THREE.Vector3(...this._manipTip).project(this.camera);
+    const x = (v.x + 1) / 2 * this.container.clientWidth, y = (1 - v.y) / 2 * this.container.clientHeight;
+    this._manipLabel.style.transform = `translate(${Math.round(x + 18)}px, ${Math.round(y - 12)}px)`;
+  }
+  // is the pointer on the arrow head?
+  manipHit(ev) {
+    if (!this._manip) return false;
+    const r = this.dom.getBoundingClientRect();
+    const v = new THREE.Vector3(...this._manipTip).project(this.camera);
+    const x = (v.x + 1) / 2 * r.width + r.left, y = (1 - v.y) / 2 * r.height + r.top;
+    return Math.hypot(ev.clientX - x, ev.clientY - y) < 18;
+  }
+  // signed distance along the arrow axis closest to the pointer ray
+  manipParam(ev) {
+    const m = this.manip; if (!m) return 0;
+    this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
+    const P = this.ray.ray.origin, D = this.ray.ray.direction;
+    const O = new THREE.Vector3(...m.o), Nn = new THREE.Vector3(...m.n).normalize();
+    const w = P.clone().sub(O);
+    const b = D.dot(Nn), d = D.dot(w), e = Nn.dot(w);
+    const den = 1 - b * b;
+    if (den < 1e-6) return m.sym ? Math.abs(m.value) / 2 : m.value; // looking straight down the axis
+    return (e - b * d) / den;
   }
 
   setStyle(style) { this.style = style; this._applyMaterials(); }

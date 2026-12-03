@@ -394,6 +394,23 @@ export function createBuilder(R, { oc } = {}) {
     return body ? body.fuse(solid) : solid;
   }
 
+  // Join/cut that leaves the body unchanged (the new solid lies inside it / misses it): say so,
+  // so an extrude that went the "wrong" way is not silently invisible.
+  function combineChecked(body, solid, op, warn) {
+    const out = combine(body, solid, op);
+    if (body && (op === 'join' || op === 'cut' || !op)) {
+      try {
+        const v0 = R.measureVolume(body), v1 = R.measureVolume(out);
+        if (Math.abs(v1 - v0) <= Math.max(1e-6, v0 * 1e-7)) {
+          warn.push(op === 'cut'
+            ? 'Cut does not touch the body — nothing was removed. Try the other direction (negative distance or Flip).'
+            : 'Join added nothing — the new shape lies inside the body. To remove material choose Cut, or extrude the other way.');
+        }
+      } catch { /* volume not measurable: skip the hint */ }
+    }
+    return out;
+  }
+
   function kernelDetail(e) {
     try {
       if (oc && typeof oc.getExceptionMessage === 'function') {
@@ -698,7 +715,7 @@ export function createBuilder(R, { oc } = {}) {
         if (Math.abs(dd) < 1e-6) throw new Error('Distance must not be zero');
         solid = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame)).extrude(dd);
       }
-      body = combine(body, solid, f.op || 'join');
+      body = combineChecked(body, solid, f.op || 'join', warn);
     } else if (f.type === 'revolve') {
       const sc = st.sketchCache[f.sketch];
       if (!sc || !sc.drawing) throw new Error('Choose a sketch to revolve');
@@ -706,7 +723,7 @@ export function createBuilder(R, { oc } = {}) {
       const ang = num(f.angle, 360);
       if (Math.abs(ang) < 1e-6) throw new Error('Angle must not be zero');
       const solid = sc.drawing.clone().sketchOnPlane(makePlane(sc.frame)).revolve(axis, { origin: sc.frame.o, angle: ang });
-      body = combine(body, solid, f.op || 'join');
+      body = combineChecked(body, solid, f.op || 'join', warn);
     } else if (f.type === 'fillet' || f.type === 'chamfer') {
       if (!body) throw new Error('No body to modify');
       const r = num(f.radius, 1);
@@ -987,9 +1004,10 @@ export function createBuilder(R, { oc } = {}) {
   // ---------- meshing for display ----------
   function meshBody(body) {
     const s = Math.max(diag(body), 1);
-    const tol = Math.min(Math.max(s * 0.0004, 0.005), 0.2);
-    const m = body.mesh({ tolerance: tol, angularTolerance: 0.15 });
-    const e = body.meshEdges({ tolerance: tol, angularTolerance: 0.15 });
+    // display tessellation: fine enough that round parts read as round (≈4.6° per facet)
+    const tol = Math.min(Math.max(s * 0.0002, 0.002), 0.1);
+    const m = body.mesh({ tolerance: tol, angularTolerance: 0.08 });
+    const e = body.meshEdges({ tolerance: tol, angularTolerance: 0.08 });
     const faces = body.faces, edges = body.edges;
     const fIdx = new Map(faces.map((f, i) => [f.hashCode, i]));
     const eIdx = new Map(edges.map((x, i) => [x.hashCode, i]));

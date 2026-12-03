@@ -333,6 +333,7 @@ class App {
       if (j !== s.last) { s.stack.push(s.last); s.redo = []; s.last = j; }
     }
     this.renderTree();
+    this.updateManipulator();
     this.requestRebuild();
   }
   sessionUndo() {
@@ -358,6 +359,7 @@ class App {
   endSession(ok) {
     const s = this.session; if (!s) return;
     this.stopJointAnim();
+    this.vp.setManipulator(null);
     if (!ok) this.doc = JSON.parse(s.orig);
     this.session = null;
     this.mode = 'model';
@@ -425,7 +427,18 @@ class App {
     else if (m.empty) this.vp.setMesh(null);
     const md = this.vp.meshData;
     if (this._fitNext && md && !m.empty) { this._fitNext = false; this.vp.cam.fit(md.bounds, false); }
-    else if (m.mesh && this.mode !== 'sketch' && !this.vp.inView(m.mesh.bounds)) this.vp.cam.fit(m.mesh.bounds);
+    // keep the camera still while a dialog is open so changes (e.g. a negative extrude) are visible as movement;
+    // only re-frame when the result has left the view almost entirely
+    else if (m.mesh && this.mode === 'dialog') {
+      // frame the new result together with what was there before (body / sketch plane), so the change reads as movement
+      const pts = [m.mesh.bounds[0], m.mesh.bounds[1]];
+      if (this._dlgBounds) pts.push(...this._dlgBounds);
+      const ef = this.editFeature(), inf = ef?.type === 'extrude' ? this.extrudeInfo(ef) : null;
+      if (inf) pts.push(inf.o);
+      const u = [[0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])))];
+      if (!this._manipDrag && !this.vp.inView(u, 0.9)) this.vp.cam.fit(u);
+    } else if (m.mesh && this.mode !== 'sketch' && !this.vp.inView(m.mesh.bounds)) this.vp.cam.fit(m.mesh.bounds);
+    this.updateManipulator();
     // status bar
     if (md && !m.empty) {
       const b = md.bounds, sz = [0, 1, 2].map((k) => b[1][k] - b[0][k]);
@@ -464,9 +477,13 @@ class App {
     d.addEventListener('pointermove', (e) => {
       lastMove = e;
       if (this.mode === 'sketch') { if (!this.editor.onDragMove(e)) this.editor.onMove(e); return; }
+      if (this.mode === 'dialog' && !this._manipDrag) d.style.cursor = this.vp.manipHit(e) ? 'grab' : '';
       if (hoverRaf) return;
       hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; this.onHover(lastMove); });
     });
+    d.addEventListener('pointerdown', (e) => {
+      if (this.mode === 'dialog' && e.button === 0 && this.vp.manipHit(e)) { e.stopImmediatePropagation(); e.preventDefault(); this.startManipDrag(e); }
+    }, true);
     d.addEventListener('pointerdown', (e) => { if (this.mode === 'sketch') this.editor.onDown(e); });
     d.addEventListener('pointerup', (e) => { if (this.mode === 'sketch') this.editor.onUp(e); });
     d.addEventListener('pointerleave', () => { this.hover = { face: -1, edge: -1 }; this.updateHighlight(); this.vp.setCursor(null); });
@@ -619,6 +636,74 @@ class App {
     return r;
   }
   faceEdges(i) { return this.vp.meshData?.faceInfo[i]?.edges || []; }
+
+  // ---- extrude: drag arrow + automatic Join/Cut (Fusion-style)
+  extrudeInfo(f) {
+    const sk = this.feat(f.sketch); if (!sk) return null;
+    const fr = this.sketchFrame(sk);
+    const sd = this.sketchData[sk.id];
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const sh of sd?.shapes || []) {
+      const shape = sk.shapes.find((x) => x.id === sh.id);
+      if (!sh.lines || shape?.op === 'cut' || shape?.construction) continue;
+      for (let i = 0; i < sh.lines.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], sh.lines[i + k]); hi[k] = Math.max(hi[k], sh.lines[i + k]); }
+    }
+    const o = Number.isFinite(lo[0]) ? lo.map((v, k) => (v + hi[k]) / 2) : fr.o;
+    return { o, n: fr.n, onFace: sk.plane?.type === 'face' };
+  }
+  // signed distance along the sketch normal (negative = below the sketch / into the face it sits on)
+  extrudeSigned(f) { const d = N(f.distance, 0); return f.direction === 'reverse' ? -d : d; }
+  updateManipulator() {
+    const f = this.mode === 'dialog' ? this.editFeature() : null;
+    if (!f || f.type !== 'extrude' || f.extent === 'all') { this.vp.setManipulator(null); return; }
+    const inf = this.extrudeInfo(f); if (!inf) { this.vp.setManipulator(null); return; }
+    const sym = f.direction === 'symmetric', v = this.extrudeSigned(f);
+    this.vp.setManipulator({ o: inf.o, n: inf.n, value: sym ? Math.abs(N(f.distance, 0)) : v, sym, hot: !!this._manipDrag,
+      label: `${fmt(sym ? Math.abs(N(f.distance, 0)) : v, 2)} mm${sym ? ' (symmetric)' : ''}${(f.op || 'join') === 'cut' ? ' · Cut' : ''}` });
+  }
+  // Extruding a face sketch into its body joins nothing: switch to Cut automatically (and back), unless the user chose the operation.
+  extrudeAutoOp(f) {
+    const s = this.session; if (!s) return false;
+    if (s.lastOp !== undefined && f.op !== s.lastOp) s.opTouched = true;
+    s.lastOp = f.op;
+    if (s.opTouched || f.extent === 'all' || f.direction === 'symmetric') return false;
+    const inf = this.extrudeInfo(f); if (!inf || !inf.onFace) return false;
+    const into = this.extrudeSigned(f) < 0;
+    if (into && (f.op || 'join') === 'join') { f.op = 'cut'; s.lastOp = 'cut'; s.autoCut = true; this.toast('Extruding into the body — switched to Cut (choose Join to override)'); return true; }
+    if (!into && s.autoCut && f.op === 'cut') { f.op = 'join'; s.lastOp = 'join'; s.autoCut = false; return true; }
+    return false;
+  }
+  startManipDrag(e) {
+    const f = this.editFeature(); if (!f) return;
+    const d = this.vp.dom;
+    const sym = f.direction === 'symmetric';
+    const t0 = this.vp.manipParam(e);
+    const start = sym ? Math.abs(N(f.distance, 0)) / 2 : this.extrudeSigned(f);
+    const off = start - t0; // keep the grab point under the cursor
+    this._manipDrag = { id: e.pointerId };
+    d.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      let t = this.vp.manipParam(ev) + off;
+      const step = ev.shiftKey ? 0.1 : ev.altKey ? 0.001 : 0.5;
+      t = Math.round(t / step) * step;
+      if (sym) f.distance = Math.max(step, Math.round(Math.abs(t) * 2 * 1000) / 1000);
+      else {
+        if (Math.abs(t) < 1e-9) t = t < 0 ? -step : step;
+        f.direction = 'normal'; f.distance = Math.round(t * 1000) / 1000;
+        this.extrudeAutoOp(f);
+      }
+      this.sessionChanged(true);
+    };
+    const up = () => {
+      d.removeEventListener('pointermove', move); d.removeEventListener('pointerup', up); d.removeEventListener('pointercancel', up);
+      try { d.releasePointerCapture(e.pointerId); } catch { /* */ }
+      this._manipDrag = null;
+      this.vp.cam._suppressClick = true; setTimeout(() => (this.vp.cam._suppressClick = false), 0);
+      this.sessionChanged(false); this.renderDialog();
+    };
+    d.addEventListener('pointermove', move); d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
+    this.updateManipulator();
+  }
 
   // ---- joints
   jointFaceIndex(r) { return r.t && /CYLI/.test(r.t) ? this.cylFaceIndex(r.p) : this.refIndex('faces', r); }
@@ -1063,6 +1148,7 @@ class App {
 
   openDialog(id, isNew, orig) {
     this.beginSession('dialog', id, isNew, orig);
+    this._dlgBounds = this.vp.meshData?.bounds ? [this.vp.meshData.bounds[0], this.vp.meshData.bounds[1]] : null;
     const f = this.feat(id);
     this.session.preview = !PICKER_TYPES[f.type] || (pickCount(f, PICKER_TYPES[f.type]) > 0 && !isNew);
     this.clearSel();
@@ -1107,6 +1193,7 @@ class App {
         if (f.kind === 'revolute' && N(f.max) === 20) f.max = 360;
         f.value = 0; this.sessionChanged(false); this.renderDialog(); return;
       }
+      if (f.type === 'extrude' && this.extrudeAutoOp(f)) { this.sessionChanged(live); this.renderDialog(); return; }
       this.sessionChanged(live); if (!live && key) this.updateHighlight(); }, ctx);
     p.append(body);
     if (key === 'joint') p.append(this.jointDrive(f));

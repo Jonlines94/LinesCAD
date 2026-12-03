@@ -546,5 +546,22 @@ await test("joints: rigid, revolute and slider between two bodies; interference"
   assert.ok(ic.clashes.length === 1 && Math.abs(ic.clashes[0].volume - 400) < 1e-3, JSON.stringify(ic));
 });
 
+
+await test("negative extrude goes below the sketch; join inside the body warns, cut removes exactly", () => {
+  const sk = (id, plane) => ({ id, type: "sketch", plane, shapes: [{ id: id + "r", kind: "rect", cx: 0, cy: 0, w: 20, h: 10, op: "add" }] });
+  const neg = B.rebuild({ features: [sk("s", { type: "std", name: "XY", offset: 0 }), { id: "e", type: "extrude", sketch: "s", distance: -10, direction: "normal", extent: "distance", op: "join" }], params: [] });
+  const bb = B.meshBody(neg.body).bounds;
+  assert.deepEqual(bb.map((p) => p.map((v) => Math.round(v * 1e6) / 1e6)), [[-10, -5, -10], [10, 5, 0]]);
+  // a second sketch on the top face (z = 0 after the negative extrude is the top), extruded down into the body
+  const face = { type: "face", ref: { p: [0, 0, 0], n: [0, 0, 1] } };
+  const base = [sk("s", { type: "std", name: "XY", offset: 0 }), { id: "e", type: "extrude", sketch: "s", distance: -10, direction: "normal", extent: "distance", op: "join" },
+    { id: "s2", type: "sketch", plane: face, shapes: [{ id: "c", kind: "circle", cx: 0, cy: 0, d: 4, op: "add" }] }];
+  const j = B.rebuild({ features: [...base, { id: "e2", type: "extrude", sketch: "s2", distance: -6, direction: "normal", extent: "distance", op: "join" }], params: [] });
+  assert.match(j.results.e2.warning || "", /Join added nothing/);
+  const c = B.rebuild({ features: [...base, { id: "e2", type: "extrude", sketch: "s2", distance: -6, direction: "normal", extent: "distance", op: "cut" }], params: [] });
+  assert.equal(c.results.e2.warning, undefined);
+  assert.ok(Math.abs(R.measureVolume(c.body) - (2000 - Math.PI * 4 * 6)) < 1e-3, "cut volume is exact");
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

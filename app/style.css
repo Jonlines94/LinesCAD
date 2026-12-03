@@ -365,3 +365,4 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 .drive-val { min-width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
 ul.clashes { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }
 #panel > * { flex-shrink: 0; }
+.vlabel.manip { background: #12213a; color: #9cc6ff; border-color: #2f8cff99; pointer-events: none; z-index: 3; }
