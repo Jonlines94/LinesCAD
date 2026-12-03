@@ -272,6 +272,7 @@ class App {
       const f = await host.initialFile();
       if (f) await this.open(f);
       else { this.requestRebuild(); await this.startup(); }
+      this.scheduleUpdateChecks();
     }, (e) => {
       $('#loading').innerHTML = '';
       $('#loading').append(el('div', { class: 'fatal' }, el('b', { text: 'The geometry kernel failed to start.' }), el('div', { text: e.message })));
@@ -1688,7 +1689,7 @@ class App {
 installExtras(App, { host, Kernel, EXAMPLES: null, VERSION, TYPE_NAMES, clone, featureFields });
 
 // ---------------------------------------------------------------- settings (per user, this PC)
-const DEFAULT_SETTINGS = { filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', autosave: true, recentShown: true };
+const DEFAULT_SETTINGS = { theme: 'light', autoUpdate: true, filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', autosave: true, recentShown: true };
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem('lcad.settings') || '{}') || {}; } catch { /* private mode etc. */ }

@@ -40,9 +40,18 @@ export function installExtras(App, { host, VERSION }) {
     // ======================================================== settings
     applySettings() {
       const s = this.settings;
+      this.applyTheme();
       this.vp.setBed(s.showBed ? s.bed : null);
       this.vp.setPerspective(!!s.perspective);
       this.vp.setStyle(s.style || 'shaded-edges');
+    },
+    applyTheme() {
+      const pref = this.settings.theme || 'light';
+      const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      if (mq && !this._themeMq) { this._themeMq = mq; mq.addEventListener?.('change', () => { if ((this.settings.theme || 'light') === 'system') this.applyTheme(); }); }
+      const t = pref === 'system' ? (mq && mq.matches ? 'dark' : 'light') : pref;
+      document.documentElement.dataset.theme = t;
+      this.vp.setTheme(t);
     },
     saveSettings() {
       try { localStorage.setItem('lcad.settings', JSON.stringify(this.settings)); } catch { /* not persisted */ }
@@ -54,7 +63,8 @@ export function installExtras(App, { host, VERSION }) {
       const box = el('div', { class: 'form settings' });
       if (s.showWelcome == null) s.showWelcome = true;
       renderForm(box, s, [
-        { k: 'bed.w', label: 'Bed width (X)', type: 'num', unit: 'mm', min: 10 },
+        { k: 'theme', label: 'Theme', type: 'seg', options: [['light', 'Light'], ['dark', 'Dark'], ['system', 'Follow Windows']] },
+                { k: 'bed.w', label: 'Bed width (X)', type: 'num', unit: 'mm', min: 10 },
         { k: 'bed.d', label: 'Bed depth (Y)', type: 'num', unit: 'mm', min: 10 },
         { k: 'bed.h', label: 'Max height (Z)', type: 'num', unit: 'mm', min: 10, help: 'Used for the bed outline and the “fits bed” check in the status bar. Common: 220×220×250 (Ender 3), 256×256×256 (Bambu X1/P1), 180×180×180 (A1 mini), 250×210×220 (Prusa MK4).' },
         { k: 'showBed', label: 'Show print bed', type: 'check' },
@@ -70,6 +80,7 @@ export function installExtras(App, { host, VERSION }) {
         { k: 'slicerPath', label: 'Slicer program', type: 'text', help: 'Leave empty to use the program Windows opens .3mf files with. Or paste the path to e.g. bambu-studio.exe, prusa-slicer.exe, orca-slicer.exe.' },
         { k: 'autosave', label: 'Autosave for crash recovery', type: 'check' },
         { k: 'showWelcome', label: 'Show welcome screen at startup', type: 'check' },
+        { k: 'autoUpdate', label: 'Check for updates automatically', type: 'check', help: 'Looks for a newer LinesCAD at startup and every few hours; nothing is installed until you click Install & restart.' },
       ], () => {}, { numbersOnly: true });
       if (host.chooseProgram) {
         const pick = el('button', { class: 'mini', text: 'Browse for slicer…' });
@@ -201,6 +212,57 @@ export function installExtras(App, { host, VERSION }) {
       }, 2000);
     },
 
+    // ======================================================== updates
+    // Checks the published feed (main process) at startup and from Help; downloads, verifies and
+    // swaps the portable EXE, then restarts into the new version.
+    async checkForUpdates(manual = false) {
+      if (!host.updateCheck) { if (manual) this.toast('Updates are checked by the desktop app'); return; }
+      if (this._updBusy) return;
+      let info;
+      try { info = await host.updateCheck(); } catch (e) { if (manual) this.toast('Could not check for updates: ' + (e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'warn'); return; }
+      if (!info.available) { if (manual) this.toast(`You have the latest version (${info.current})`); return; }
+      if (!manual && this.settings.skipVersion === info.version) return;
+      this.showUpdateBanner(info);
+    },
+    showUpdateBanner(info) {
+      $('#update-banner')?.remove();
+      const msg = el('div', { class: 'umsg' }, el('b', { text: `LinesCAD ${info.version} is available` }), el('span', { text: ` — you have ${info.current}` }));
+      const notes = info.notes ? el('div', { class: 'unotes', text: info.notes }) : null;
+      const bar = el('div', { class: 'ubar' }, el('i'));
+      const go = el('button', { class: 'primary', text: info.canInstall ? 'Install & restart' : 'Download page' });
+      const later = el('button', { text: 'Later' });
+      const skip = el('button', { class: 'link', text: 'Skip this version' });
+      const box = el('div', { id: 'update-banner' }, msg, ...(notes ? [notes] : []), bar, el('div', { class: 'ubtns' }, skip, el('div', { class: 'grow' }), later, go));
+      document.body.append(box);
+      later.addEventListener('click', () => box.remove());
+      skip.addEventListener('click', () => { this.settings.skipVersion = info.version; this.saveSettings(); box.remove(); });
+      go.addEventListener('click', async () => {
+        if (!info.canInstall) { host.openExternal?.(info.page || 'https://github.com/Jonlines94/LinesCAD/tree/main/download'); box.remove(); return; }
+        if (this.mode !== 'model' || this.session) { this.toast('Finish or cancel the current command first', 'warn'); return; }
+        if (!(await this.confirmDiscard())) return;
+        this._updBusy = true; go.disabled = later.disabled = skip.disabled = true;
+        box.classList.add('busy'); go.textContent = 'Downloading…';
+        const off = host.onUpdateProgress?.((p) => { const k = p.total ? p.got / p.total : 0; bar.firstChild.style.width = (k * 100).toFixed(1) + '%'; go.textContent = p.total ? `Downloading ${Math.round(k * 100)}%` : `Downloading ${(p.got / 1e6).toFixed(1)} MB`; });
+        try {
+          await host.updateDownload();
+          go.textContent = 'Restarting…';
+          host.autosave?.(null);
+          await host.updateInstall();
+        } catch (e) {
+          this._updBusy = false; go.disabled = later.disabled = skip.disabled = false; box.classList.remove('busy');
+          go.textContent = 'Try again';
+          this.toast('Update failed: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error');
+        }
+        if (typeof off === 'function') off();
+      });
+    },
+    scheduleUpdateChecks() {
+      if (!host.updateCheck) return;
+      const run = () => { if (this.settings.autoUpdate !== false) this.checkForUpdates(false); };
+      setTimeout(run, 5000);
+      setInterval(run, 6 * 3600 * 1000);
+    },
+
     // ======================================================== menus, palette, shortcuts
     dropMenu(anchor, items) {
       const r = anchor.getBoundingClientRect();
@@ -221,6 +283,7 @@ export function installExtras(App, { host, VERSION }) {
         ['Command search…   Ctrl+K', () => this.palette()],
         ['Keyboard shortcuts   ?', () => this.shortcuts()],
         ['Welcome screen and examples', () => this.showWelcome()],
+        ['Check for updates…', () => this.checkForUpdates(true)],
         ['About LinesCAD', () => this.about()],
       ]);
     },
@@ -249,7 +312,7 @@ export function installExtras(App, { host, VERSION }) {
         C('Top view', () => this.vp.cam.viewFrom([0, 0, 1], [0, 1, 0]), '', true, 'View'), C('Front view', () => this.vp.cam.viewFrom([0, -1, 0]), '', true, 'View'), C('Right view', () => this.vp.cam.viewFrom([1, 0, 0]), '', true, 'View'),
         C('Toggle perspective / orthographic', () => { this.settings.perspective = !this.settings.perspective; this.saveSettings(); this.renderViewButtons(); }, '', true, 'View'),
         ...STYLES.map(([k, l]) => C(`Visual style: ${l}`, () => { this.settings.style = k; this.saveSettings(); this.renderViewButtons(); }, '', true, 'View')),
-        C('Settings…', () => this.settingsDialog(), '', true, 'App'), C('Keyboard shortcuts', () => this.shortcuts(), '?', true, 'App'), C('Welcome screen and examples', () => this.showWelcome(), '', true, 'App'), C('About LinesCAD', () => this.about(), '', true, 'App'),
+        C('Settings…', () => this.settingsDialog(), '', true, 'App'), C('Keyboard shortcuts', () => this.shortcuts(), '?', true, 'App'), C('Welcome screen and examples', () => this.showWelcome(), '', true, 'App'), C('About LinesCAD', () => this.about(), '', true, 'App'), C('Check for updates', () => this.checkForUpdates(true), '', true, 'App'),
         ...EXAMPLES.map((ex) => C(`Open example: ${ex.name}`, () => this.openExample(ex), '', true, 'Examples')),
       ];
     },

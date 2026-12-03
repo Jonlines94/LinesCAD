@@ -5,6 +5,11 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CameraController } from './camera.js';
 
+// per-theme scene colours (COL.measure etc. are updated by setTheme)
+const THEMES = {
+  light: { bgTop: '#f7f9fc', bgBottom: '#d3dbe5', fade: 0xe6ebf1, minor: 0xc9d2dd, major: 0x8f9eb2, hemiGround: 0xb8c2cd, plate: 0xffffff, plateEdge: 0x2f8cff, shadow: 0.3, measure: 0xd98200, axisDim: 0.35 },
+  dark: { bgTop: '#3a414b', bgBottom: '#1c2026', fade: 0x262b32, minor: 0x353c46, major: 0x4f5a69, hemiGround: 0x3a4450, plate: 0x2b3544, plateEdge: 0x3d8bfd, shadow: 0.45, measure: 0xffd24a, axisDim: 0.3 },
+};
 const COL = {
   body: 0xb8c4d0, edge: 0x141a21, hover: 0xffb020, sel: 0x2f8cff, selFace: 0x4f9dff,
   sketch: 0x2f8cff, sketchCut: 0xff6b3d, sketchSel: 0xffb020, preview: 0x37d67a, grid: 0x3a4250, gridMajor: 0x4d5868,
@@ -19,18 +24,32 @@ export class Viewport {
     this.renderer.localClippingEnabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    // soft contact shadow on the floor (rendered only when the body changes)
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.VSMShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     container.prepend(this.renderer.domElement);
     this.dom = this.renderer.domElement;
     this.dom.tabIndex = 0;
 
     this.scene = new THREE.Scene();
-    this.scene.background = gradientTexture('#3a414b', '#1c2026');
+    this.theme = 'light';
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.cam = new CameraController(this.dom, () => this.requestRender());
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4450, 0.6));
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x3a4450, 0.6);
+    this.scene.add(this.hemi);
+    // shadow-only light straight above (intensity 0: it darkens the floor, not the part)
+    this.shadowLight = new THREE.DirectionalLight(0xffffff, 1e-6);
+    this.shadowLight.castShadow = true;
+    this.shadowLight.shadow.mapSize.set(2048, 2048);
+    this.shadowLight.shadow.radius = 12; this.shadowLight.shadow.blurSamples = 20; this.shadowLight.shadow.bias = -0.0005;
+    this.scene.add(this.shadowLight, this.shadowLight.target);
+    this.shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.2, depthWrite: false }));
+    this.shadowCatcher.receiveShadow = true; this.shadowCatcher.visible = false; this.shadowCatcher.renderOrder = -1;
+    this.scene.add(this.shadowCatcher);
     this.key = new THREE.DirectionalLight(0xffffff, 1.2);
     this.scene.add(this.key, this.key.target);
 
@@ -57,6 +76,7 @@ export class Viewport {
     this.labels = [];
     this.viewCube = new ViewCube(container, this);
 
+    this.setTheme('light');
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
   }
@@ -91,6 +111,7 @@ export class Viewport {
     this.key.target.updateMatrixWorld();
     this._scaleOverlays();
     this._scaleManip();
+    this._updateGrid();
     this.renderer.render(this.scene, c);
     this._placeLabels();
     this._placeManipLabel();
@@ -98,27 +119,89 @@ export class Viewport {
   }
 
   _buildGrid() {
-    const g = new THREE.Group();
-    const mk = (size, step, color, opacity) => {
-      const pts = [];
-      for (let v = -size; v <= size + 1e-9; v += step) { pts.push(-size, v, 0, size, v, 0, v, -size, 0, v, size, 0); }
-      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-      // drawn first, opaque, without writing depth: bodies always cover the ground grid (also parts below Z=0)
-      const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthWrite: false }));
-      l.renderOrder = -2;
-      return l;
+    // adaptive floor grid: rebuilt in _updateGrid() when the zoom step or the view centre changes
+    this.grid = new THREE.Group();
+    this._gridLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, depthWrite: false }));
+    this._gridLines.renderOrder = -2; this._gridLines.frustumCulled = false;
+    this._axes = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, depthWrite: false }));
+    this._axes.renderOrder = -1; this._axes.frustumCulled = false;
+    this.grid.add(this._gridLines, this._axes);
+    this._gridKey = '';
+    this.world.add(this.grid);
+  }
+  _updateGrid() {
+    if (!this.grid.visible) return;
+    const upp = this.cam.unitsPerPixel;
+    const minor = [0.1, 1, 10, 100, 1000].find((x) => x / upp >= 7) || 1000, major = minor * 10;
+    let R = Math.max(this.cam.halfH * this.cam.aspect, this.cam.halfH) * 3;
+    R = Math.ceil(Math.min(R, minor * 240) / major) * major;
+    const t = this.cam.target, cx = Math.round(t.x / major) * major, cy = Math.round(t.y / major) * major;
+    const key = `${minor}|${R}|${cx}|${cy}|${this.theme}`;
+    if (key === this._gridKey) return;
+    this._gridKey = key;
+    this.gridStepShown = minor;
+    const T = THEMES[this.theme];
+    const cMin = new THREE.Color(T.minor), cMaj = new THREE.Color(T.major), cFade = new THREE.Color(T.fade), tmp = new THREE.Color();
+    const pos = [], col = [];
+    const vtx = (x, y, c) => { const d = Math.min(1, Math.hypot(x - cx, y - cy) / R); tmp.copy(c).lerp(cFade, d * d); pos.push(x, y, 0); col.push(tmp.r, tmp.g, tmp.b); };
+    const n = Math.round(R / minor);
+    for (let i = -n; i <= n; i++) {
+      const v = i * minor, isMaj = Math.abs(Math.round(v / major) * major - v) < minor * 1e-3, c = isMaj ? cMaj : cMin;
+      const x = cx + v, y = cy + v;
+      if (Math.abs(x) > 1e-9) { vtx(x, cy - R, c); vtx(x, cy, c); vtx(x, cy, c); vtx(x, cy + R, c); }
+      if (Math.abs(y) > 1e-9) { vtx(cx - R, y, c); vtx(cx, y, c); vtx(cx, y, c); vtx(cx + R, y, c); }
+    }
+    const g = this._gridLines.geometry;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.computeBoundingSphere();
+    // axes through the origin: positive half strong, negative half faint
+    const ap = [], ac = [];
+    const bg = new THREE.Color(T.fade);
+    const axis = (dir, hex, len) => {
+      const c = new THREE.Color(hex), dim = c.clone().lerp(bg, 1 - T.axisDim);
+      ap.push(0, 0, 0, ...dir.map((d) => d * len)); ac.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      if (dir[2] === 0) { ap.push(0, 0, 0, ...dir.map((d) => -d * len)); ac.push(dim.r, dim.g, dim.b, dim.r, dim.g, dim.b); }
     };
-    g.add(mk(300, 10, 0x343a44));
-    g.add(mk(300, 50, 0x46505e));
-    const axis = (to, color) => {
-      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...to)]);
-      const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, depthTest: false }));
-      l.renderOrder = 2;
-      return l;
-    };
-    g.add(axis([60, 0, 0], 0xe5484d), axis([0, 60, 0], 0x3fb950), axis([0, 0, 60], 0x3d8bfd));
-    this.grid = g;
-    this.world.add(g);
+    const L = Math.max(R, Math.abs(cx) + R, Math.abs(cy) + R);
+    axis([1, 0, 0], 0xe5484d, L); axis([0, 1, 0], 0x2e9d44, L); axis([0, 0, 1], 0x3d8bfd, Math.max(major * 2, R * 0.25));
+    const a = this._axes.geometry;
+    a.setAttribute('position', new THREE.Float32BufferAttribute(ap, 3)); a.setAttribute('color', new THREE.Float32BufferAttribute(ac, 3));
+    a.computeBoundingSphere();
+  }
+
+  setTheme(name) {
+    const t = THEMES[name] ? name : 'light';
+    this.theme = t;
+    const T = THEMES[t];
+    if (this.scene.background && this.scene.background.dispose) this.scene.background.dispose();
+    this.scene.background = gradientTexture(T.bgTop, T.bgBottom);
+    this.hemi.groundColor.setHex(T.hemiGround);
+    this.shadowCatcher.material.opacity = T.shadow;
+    COL.measure = T.measure;
+    if (this._cpt) this._cpt.material.color.setHex(T.measure);
+    this._gridKey = '';
+    if (this.bed !== undefined) this.setBed(this.bed);
+    this.requestRender();
+  }
+
+  // floor shadow under the current body
+  _updateShadow() {
+    const md = this.meshData;
+    if (!md || !this.mesh || md.empty) { this.shadowCatcher.visible = false; this.renderer.shadowMap.needsUpdate = true; return; }
+    this.mesh.castShadow = true;
+    const b = md.bounds, c = [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2], h = b[1][2] - b[0][2];
+    const half = Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], 1) / 2 * 1.6 + h * 0.75;
+    const z0 = Math.min(0, b[0][2]) - 0.02;
+    const L = this.shadowLight, sc = L.shadow.camera;
+    // light from slightly back-left so the shadow falls towards the default view
+    const up = b[1][2] - z0 + half + 10;
+    L.position.set(c[0] - up * 0.22, c[1] + up * 0.32, z0 + up);
+    L.target.position.set(c[0], c[1], z0); L.target.updateMatrixWorld();
+    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 0.1; sc.far = b[1][2] - z0 + half + 20; sc.updateProjectionMatrix();
+    this.shadowCatcher.scale.set(half * 2.4, half * 2.4, 1);
+    this.shadowCatcher.position.set(c[0], c[1], z0);
+    this.shadowCatcher.visible = true;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   // ---------- print bed ----------
@@ -126,15 +209,28 @@ export class Viewport {
     for (const c of [...this.bedGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.bedGroup.remove(c); }
     this.bed = bed;
     if (bed && bed.w > 0 && bed.d > 0) {
-      const w = bed.w / 2, d = bed.d / 2;
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(bed.w, bed.d), new THREE.MeshBasicMaterial({ color: COL.bed, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide }));
-      plate.position.z = -0.02;
-      const og = new THREE.BufferGeometry().setFromPoints([[-w, -d], [w, -d], [w, d], [-w, d], [-w, -d]].map(([x, y]) => new THREE.Vector3(x, y, 0)));
-      const outline = new THREE.Line(og, new THREE.LineBasicMaterial({ color: COL.bed, transparent: true, opacity: 0.7 }));
+      const T = THEMES[this.theme] || THEMES.light;
+      const w = bed.w / 2, d = bed.d / 2, hgt = bed.h || 0;
+      // solid build plate under the grid (does not hide anything: no depth write)
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(bed.w, bed.d), new THREE.MeshBasicMaterial({ color: T.plate, depthWrite: false, side: THREE.DoubleSide }));
+      plate.renderOrder = -3; plate.position.z = -0.05;
+      const ring = (z) => new THREE.BufferGeometry().setFromPoints([[-w, -d], [w, -d], [w, d], [-w, d], [-w, -d]].map(([x, y]) => new THREE.Vector3(x, y, z)));
+      const outline = new THREE.Line(ring(0), new THREE.LineBasicMaterial({ color: T.plateEdge, depthWrite: false }));
+      outline.renderOrder = -1;
       this.bedGroup.add(plate, outline);
+      if (hgt > 0) {
+        // faint build-volume frame
+        const pts = [];
+        for (const [x, y] of [[-w, -d], [w, -d], [w, d], [-w, d]]) pts.push(new THREE.Vector3(x, y, 0), new THREE.Vector3(x, y, hgt));
+        const top = ring(hgt).getAttribute('position');
+        for (let i = 0; i < 4; i++) pts.push(new THREE.Vector3().fromBufferAttribute(top, i), new THREE.Vector3().fromBufferAttribute(top, i + 1));
+        const vol = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.plateEdge, transparent: true, opacity: 0.18, depthWrite: false }));
+        this.bedGroup.add(vol);
+      }
     }
     this.requestRender();
   }
+
 
   // ---------- body ----------
   setMesh(m) {
@@ -174,6 +270,7 @@ export class Viewport {
       this._verts = [...vs.values()];
     }
     this._applyMaterials();
+    this._updateShadow();
     this.requestRender();
   }
 
@@ -200,6 +297,7 @@ export class Viewport {
     });
     M.lines.forEach((i, k) => { v.set(...M.L[k]); if (m) v.applyMatrix4(m); lp.setXYZ(i, v.x, v.y, v.z); });
     pos.needsUpdate = nor.needsUpdate = lp.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
     this.mesh.geometry.computeBoundingSphere();
     if (!m) this._motion = null;
     this.requestRender();
@@ -338,7 +436,7 @@ export class Viewport {
     this.requestRender();
   }
 
-  showGrid(on) { this.grid.visible = on; this.bedGroup.visible = on; this.requestRender(); }
+  showGrid(on) { this.grid.visible = on; this.bedGroup.visible = on; this._gridKey = ''; this.requestRender(); }
 
   // ---------- picking ----------
   _clipped(p) { return this.section && this.section.distanceToPoint(p) < -1e-6; }

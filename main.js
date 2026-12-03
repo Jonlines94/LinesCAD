@@ -1,9 +1,11 @@
 // LinesCAD — Electron main process.
-import { app, BrowserWindow, protocol, ipcMain, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, protocol, ipcMain, dialog, Menu, shell, net } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { createWriteStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,7 +52,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 900, minHeight: 600,
     title: 'LinesCAD',
-    backgroundColor: '#1e2126',
+    backgroundColor: '#eef2f6',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -173,7 +175,92 @@ ipcMain.on('lcad:set-dirty', (_e, v) => { dirty = !!v; });
 ipcMain.on('lcad:set-title', (_e, t) => { if (win) win.setTitle(String(t)); });
 ipcMain.on('lcad:close-now', () => { forceClose = true; if (win) win.close(); });
 ipcMain.on('lcad:toggle-devtools', () => { if (win) win.webContents.toggleDevTools(); });
+ipcMain.on('lcad:open-external', (_e, url) => { if (/^https:\/\/(github\.com|raw\.githubusercontent\.com)\//.test(String(url))) shell.openExternal(String(url)); });
 ipcMain.handle('lcad:initial-file', () => { const p = pendingOpenPath; pendingOpenPath = null; return p; });
+
+// ---- updates
+// The feed is a small JSON file published next to the EXE in the GitHub repo:
+//   { "version": "0.6.0", "url": "https://…/LinesCAD-0.6.0-portable.exe", "sha256": "…", "size": 123, "notes": "…" }
+// LCAD_UPDATE_FEED overrides it (testing / a different download host).
+const UPDATE_FEED = process.env.LCAD_UPDATE_FEED || 'https://raw.githubusercontent.com/Jonlines94/LinesCAD/main/download/latest.json';
+let update = null; // { info, file } once downloaded
+
+function newerThan(a, b) {
+  const pa = String(a).split(/[.-]/).map((x) => parseInt(x, 10) || 0), pb = String(b).split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0; }
+  return false;
+}
+const portableExe = () => process.env.PORTABLE_EXECUTABLE_FILE || null;
+
+ipcMain.handle('lcad:update-check', async () => {
+  const current = app.getVersion();
+  const res = await net.fetch(UPDATE_FEED + (UPDATE_FEED.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+  if (!res.ok) throw new Error(`update server answered ${res.status}`);
+  const info = await res.json();
+  if (!info || typeof info.version !== 'string' || typeof info.url !== 'string' || !/^https?:\/\//.test(info.url)) throw new Error('the update feed is not valid');
+  return { current, version: info.version, notes: info.notes || '', available: newerThan(info.version, current), canInstall: !!portableExe(), page: info.page || null };
+});
+
+ipcMain.handle('lcad:update-download', async (e) => {
+  const res0 = await net.fetch(UPDATE_FEED + (UPDATE_FEED.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+  if (!res0.ok) throw new Error(`update server answered ${res0.status}`);
+  const info = await res0.json();
+  if (!/^[0-9a-f]{64}$/i.test(info.sha256 || '')) throw new Error('the update feed has no checksum');
+  const res = await net.fetch(info.url, { cache: 'no-store' });
+  if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
+  const total = Number(info.size) || Number(res.headers.get('content-length')) || 0;
+  const dir = path.join(app.getPath('temp'), 'linescad-update');
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `LinesCAD-${String(info.version).replace(/[^\w.-]/g, '')}.exe.part`);
+  const hash = crypto.createHash('sha256');
+  const out = createWriteStream(file);
+  let got = 0, lastSent = 0;
+  try {
+    for await (const chunk of res.body) {
+      const buf = Buffer.from(chunk);
+      hash.update(buf); got += buf.length;
+      if (!out.write(buf)) await new Promise((r) => out.once('drain', r));
+      const now = Date.now();
+      if (now - lastSent > 150) { lastSent = now; e.sender.send('lcad:update-progress', { got, total }); }
+    }
+  } finally { await new Promise((r) => out.end(r)); }
+  e.sender.send('lcad:update-progress', { got, total: total || got });
+  const sum = hash.digest('hex');
+  if (sum.toLowerCase() !== info.sha256.toLowerCase()) { await fs.rm(file, { force: true }); throw new Error('the download was damaged (checksum mismatch) — try again'); }
+  if (info.size && got !== Number(info.size)) { await fs.rm(file, { force: true }); throw new Error('the download is incomplete — try again'); }
+  update = { info, file };
+  return { ok: true, version: info.version, bytes: got };
+});
+
+// Swap the portable EXE: the running one is locked until this process and the portable launcher exit,
+// so a small detached script waits for the lock, puts the new EXE in place and starts it.
+ipcMain.handle('lcad:update-install', async () => {
+  const exe = portableExe();
+  if (!update) throw new Error('nothing downloaded yet');
+  if (!exe || process.platform !== 'win32') throw new Error('automatic install only works in the portable Windows EXE');
+  const dir = path.dirname(exe), base = path.basename(exe);
+  // versioned name (as downloaded) → new versioned name next to it; renamed by the user → replaced in place
+  const versioned = /^LinesCAD-[\d.]+-portable\.exe$/i.test(base);
+  const target = versioned ? path.join(dir, `LinesCAD-${update.info.version}-portable.exe`) : exe;
+  const q = (p) => '"' + p.replace(/%/g, '%%') + '"';
+  const script = path.join(path.dirname(update.file), 'apply-update.cmd');
+  const lines = ['@echo off', 'setlocal', 'set n=0', ':wait', 'ping -n 2 127.0.0.1 >nul', 'set /a n+=1'];
+  if (versioned) {
+    lines.push(`copy /Y ${q(update.file)} ${q(target)} >nul 2>&1 || goto retry`);
+    lines.push(`del /F /Q ${q(exe)} >nul 2>&1`, `if exist ${q(exe)} goto retry`);
+  } else {
+    lines.push(`copy /Y ${q(update.file)} ${q(target)} >nul 2>&1 || goto retry`);
+  }
+  lines.push('goto done', ':retry', 'if %n% lss 90 goto wait', ':done', `if exist ${q(target)} start "" ${q(target)}`, `del /F /Q ${q(update.file)} >nul 2>&1`, '(goto) 2>nul & del "%~f0"');
+  await fs.writeFile(script, lines.join('\r\n') + '\r\n', 'utf8');
+  // check we can write next to the EXE before quitting
+  const probe = path.join(dir, `.linescad-write-test-${process.pid}`);
+  try { await fs.writeFile(probe, ''); await fs.rm(probe, { force: true }); } catch { throw new Error(`cannot write to ${dir} — move LinesCAD to a folder you own (e.g. Documents) or download the new version manually`); }
+  spawn('cmd.exe', ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  forceClose = true;
+  setTimeout(() => app.quit(), 100);
+  return { ok: true, target };
+});
 
 function fileFromArgv(argv) {
   return argv.slice(1).find((a) => a.toLowerCase().endsWith('.lcad')) || null;
