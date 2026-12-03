@@ -698,14 +698,9 @@ export function installTools(App) {
       // a sketch on that face holding the outline and an offset of it (SketchUp's offset leaves a ring area and an inner area)
       this.createSketchOnFace(face, { keepView: true });
       if (!this.session || !this.frame) return;
-      const fr = this.frame;
-      const md = this.vp.meshData;
-      const loop = faceOutline(md, face) || [];
-      const uv = loop.map((q) => this.uvOf(fr, q)).map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
+      // exact: the kernel offsets the face's real edges (arcs stay arcs) and it follows the face
       const f = this.editFeature();
-      const src = newId();
-      f.shapes.push({ id: src, kind: 'poly', op: 'add', points: uv });
-      f.shapes.push({ id: newId(), kind: 'offset', src, dist: r6(-d), op: 'add' });
+      f.shapes.push({ id: newId(), kind: 'faceoff', face: this.faceRef(face), dist: r6(d), op: 'add' });
       this.session.quick = true;
       this.editor.setTool('select');
       this.editor.solve?.();

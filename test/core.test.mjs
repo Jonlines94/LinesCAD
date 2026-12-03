@@ -733,5 +733,34 @@ await test("move: pivot rotation, scale, copies; delete removes components", () 
   assert.match(r.results.d.error, /no component 4/);
 });
 
+
+await test("faceoff: SketchUp Offset of a face outline is exact (circle, rounded box, bottom face) and splits it into ring + inside", () => {
+  const top = (z, n = 1) => ({ type: "face", ref: { p: [0, 0, z], n: [0, 0, n], t: "PLANE" } });
+  const areas = (r) => r.sketches.s.cells.map((c) => c.area).sort((a, b) => a - b);
+  // cylinder Ø40: offset 5 → Ø30 disc + ring, nothing else
+  const cyl = { id: "c", type: "primitive", shape: "cylinder", dia: 40, h: 30, position: [0, 0, 0] };
+  let r = B.rebuild({ features: [cyl, { id: "s", type: "sketch", plane: top(30), shapes: [{ id: "o", kind: "faceoff", face: { p: [0, 0, 30], n: [0, 0, 1], t: "PLANE" }, dist: 5, op: "add" }] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[0, 0]], distance: 10, op: "auto" }] }, { cache: false });
+  assert.ok(r.results.s.ok, r.results.s.error);
+  let A = areas(r);
+  assert.equal(A.length, 2, JSON.stringify(A));
+  assert.ok(Math.abs(A[1] - Math.PI * 225) < 0.5 && Math.abs(A[0] - Math.PI * (400 - 225)) < 0.5, JSON.stringify(A));
+  assert.ok(Math.abs(vol(r.body) - Math.PI * (400 * 30 + 225 * 10)) < 1, "boss Ø30 × 10: " + vol(r.body));
+  // bottom face (normal −Z), pushed in: a Ø30 pocket 5 deep
+  r = B.rebuild({ features: [cyl, { id: "s", type: "sketch", plane: top(0, -1), shapes: [{ id: "o", kind: "faceoff", face: { p: [0, 0, 0], n: [0, 0, -1], t: "PLANE" }, dist: 5, op: "add" }] },
+    { id: "e", type: "extrude", sketch: "s", regions: [[0, 0]], distance: -5, op: "auto" }] }, { cache: false });
+  assert.equal(areas(r).length, 2);
+  assert.ok(Math.abs(vol(r.body) - Math.PI * (400 * 30 - 225 * 5)) < 1, "pocket: " + vol(r.body));
+  // a box with filleted vertical edges: outline has lines + arcs; offset 2 inwards
+  const box = { id: "b", type: "primitive", shape: "box", w: 40, d: 20, h: 10, position: [0, 0, 0] };
+  const fil = { id: "f", type: "fillet", edges: [[20, 10, 5], [-20, 10, 5], [20, -10, 5], [-20, -10, 5]].map((p) => ({ p })), radius: 4 };
+  r = B.rebuild({ features: [box, fil, { id: "s", type: "sketch", plane: top(10), shapes: [{ id: "o", kind: "faceoff", face: { p: [0, 0, 10], n: [0, 0, 1], t: "PLANE" }, dist: 2, op: "add" }] }] }, { cache: false });
+  assert.ok(r.results.f.ok, r.results.f.error);
+  A = areas(r);
+  assert.equal(A.length, 2, JSON.stringify(A));
+  const inner = 36 * 16 - (4 - Math.PI) * 2 * 2; // rounded rect 36×16, corner r 2
+  assert.ok(Math.abs(A[1] - inner) < 0.05, `inner ${A[1]} vs ${inner}`);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

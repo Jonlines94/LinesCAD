@@ -218,11 +218,12 @@ function shapeFields(s) {
     case 'text': f = [{ k: 'text', label: 'Text', type: 'text' }, { k: 'size', label: 'Height', type: 'num', unit: 'mm', min: 0.5 }, ...pos, ang]; break;
     case 'spline': f = [{ k: 'points', label: 'Through points (x, y per line)', type: 'points', help: 'A smooth curve through these points. Drag the points in the view to reshape it.' }, { k: 'open', label: 'Open curve (for sweep paths)', type: 'check' }]; break;
     case 'offset': f = [{ k: 'dist', label: 'Offset distance', type: 'num', unit: 'mm', help: 'Positive = outwards, negative = inwards. Follows the original shape.' }]; break;
+    case 'faceoff': f = [{ k: 'dist', label: 'Offset inwards', type: 'num', unit: 'mm', help: 'Distance in from the face’s edge (negative = outwards). It follows the face when the part changes.' }]; break;
     case 'proj': f = []; break;
     default: f = [];
   }
   const cons = { k: 'construction', label: 'Construction (reference only, not part of the profile)', type: 'check' };
-  if (s.kind === 'proj' || s.kind === 'offset') return [{ k: 'op', label: 'Type', type: 'seg', options: [['add', 'Profile'], ['cut', 'Hole']] }, ...f, cons];
+  if (s.kind === 'proj' || s.kind === 'offset' || s.kind === 'faceoff') return [{ k: 'op', label: 'Type', type: 'seg', options: [['add', 'Profile'], ['cut', 'Hole']] }, ...f, cons];
   const lin = (o) => o.pattern && o.pattern.type === 'linear';
   const cir = (o) => o.pattern && o.pattern.type === 'circular';
   return [
@@ -241,7 +242,7 @@ function shapeFields(s) {
   ];
 }
 const PATTERN_DEFAULTS = { linear: { nx: 3, ny: 1, dx: 10, dy: 10 }, circular: { count: 6, angle: 360, ox: 0, oy: 0 } };
-const KIND_NAMES = { rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', slot: 'Slot', poly: 'Polyline', text: 'Text', path: 'Path', spline: 'Spline', offset: 'Offset', proj: 'Projected' };
+const KIND_NAMES = { rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', slot: 'Slot', poly: 'Polyline', text: 'Text', path: 'Path', spline: 'Spline', offset: 'Offset', faceoff: 'Offset of the face edge', proj: 'Projected' };
 const kindName = (s) => (s.kind === 'poly' && s.open ? 'Path' : s.kind === 'spline' && s.open ? 'Spline path' : KIND_NAMES[s.kind] || s.kind);
 
 // ---------------------------------------------------------------- app
@@ -918,7 +919,15 @@ class App {
   }
   // sketches fully used up by a feature (an extrude of picked areas leaves the rest available)
   consumedSketches() {
-    return new Set(this.doc.features.filter((f) => !f.suppressed && !(f.type === 'extrude' && f.regions?.length)).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
+    const used = new Set(this.doc.features.filter((f) => !f.suppressed && !(f.type === 'extrude' && f.regions?.length)).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
+    // a sketch whose every area has been pushed or pulled is used up too (SketchUp: its lines are now the solid's edges)
+    const regional = new Set(this.doc.features.filter((f) => !f.suppressed && f.type === 'extrude' && f.regions?.length).map((f) => f.sketch));
+    for (const id of regional) {
+      if (used.has(id)) continue;
+      const sd = this.sketchData?.[id];
+      if (sd?.cells?.length && sd.cells.every((c, ci) => this.cellUsed(id, sd, ci))) used.add(id);
+    }
+    return used;
   }
 
   // ============================================================ ribbon

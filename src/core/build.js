@@ -234,9 +234,56 @@ export function createBuilder(R, { oc } = {}) {
     return { ...base, kind: 'spline', open: !closed, points: pts };
   }
 
+  // The outer edge of a planar body face in sketch coordinates, exactly: a circle, or a closed
+  // polyline whose arcs are true arcs (bulges); other curves are sampled.
+  function faceOutlineShape(face, fr, id) {
+    const loc = (p) => { const d = V.sub(arr(p), fr.o); return [V.dot(d, fr.x), V.dot(d, fr.y)]; };
+    const w = face.outerWire();
+    const edges = w.edges;
+    if (edges.length === 1 && edges[0].geomType === 'CIRCLE') {
+      const e = edges[0], a = loc(e.pointAt(0)), b = loc(e.pointAt(0.25)), c = loc(e.pointAt(0.5));
+      const ctr = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+      void b;
+      return { id, kind: 'circle', cx: ctr[0], cy: ctr[1], d: Math.hypot(a[0] - c[0], a[1] - c[1]) };
+    }
+    // edges as 2D segments, then chained end to end (the wire's edge list is not in order)
+    const segs = edges.map((e) => {
+      const n = e.geomType === 'LINE' ? 1 : e.geomType === 'CIRCLE' ? 2 : 16;
+      return { arc: e.geomType === 'CIRCLE', pts: Array.from({ length: n + 1 }, (_, i) => loc(e.pointAt(i / n))) };
+    });
+    const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5;
+    const chain = [segs.shift()];
+    while (segs.length) {
+      const end = chain[chain.length - 1].pts.at(-1);
+      let i = segs.findIndex((g) => near(g.pts[0], end));
+      if (i < 0) { i = segs.findIndex((g) => near(g.pts.at(-1), end)); if (i >= 0) segs[i].pts.reverse(); }
+      if (i < 0) break; // not one closed loop: use what chains
+      chain.push(segs.splice(i, 1)[0]);
+    }
+    const pts = [], bul = {};
+    for (const g of chain) {
+      if (g.arc) {
+        const [a, m, b] = g.pts, h = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
+        pts.push(a);
+        if (h > 1e-9) { const nl = [-(b[1] - a[1]) / (2 * h), (b[0] - a[0]) / (2 * h)]; const sl = (m[0] - (a[0] + b[0]) / 2) * nl[0] + (m[1] - (a[1] + b[1]) / 2) * nl[1]; bul[pts.length - 1] = -sl / h; }
+      } else pts.push(...g.pts.slice(0, -1));
+    }
+    return { id, kind: 'poly', points: pts, bulges: bul };
+  }
+  // `faceoff` {face: ref, dist}: the face's outline offset inwards by dist (SketchUp Offset);
+  // it follows the face. Expands to a hidden outline + an offset of it.
+  function resolveFaceOffset(s, body, fr) {
+    const base = { id: s.id, op: s.op, construction: s.construction };
+    let face = null;
+    try { face = body && s.face ? matchFace(body, s.face, true) : null; } catch { face = null; }
+    if (!face) return [{ ...base, kind: 'proj', projected: true, error: 'The offset face no longer exists' }];
+    const src = { ...faceOutlineShape(face, fr, s.id + '~o'), construction: true, hidden: true };
+    return [src, { ...base, kind: 'offset', src: src.id, dist: -num(s.dist, 2) }];
+  }
+
   // constraint-solved copy of a sketch's shapes (the doc itself is not modified)
   function solvedShapes(feat, body, fr) {
-    const shapes = JSON.parse(JSON.stringify(feat.shapes || [])).map((x) => (x.kind === 'proj' ? resolveProjection(x, body, fr) : x));
+    const shapes = JSON.parse(JSON.stringify(feat.shapes || [])).flatMap((x) => (x.kind === 'proj' ? [resolveProjection(x, body, fr)] : x.kind === 'faceoff' ? resolveFaceOffset(x, body, fr) : [x]));
     let info = null;
     if ((feat.constraints || []).length) info = solveSketch(shapes, feat.constraints, num);
     return { shapes, info };
@@ -815,7 +862,7 @@ export function createBuilder(R, { oc } = {}) {
       if (info && info.conflicting) warn.push('Sketch constraints conflict — some cannot be satisfied');
       if (info && info.bad.length) warn.push(`${info.bad.length} constraint(s) refer to geometry that no longer exists`);
       sketchEntry = { frame: fr, drawing: null, shapes };
-      sketchOut = { frame: fr, shapes: sketchShapeLines(sf, fr), dof: info ? info.dof : undefined, resolved: Object.fromEntries(shapes.filter((x) => x.projected).map((x) => [x.id, x])) };
+      sketchOut = { frame: fr, shapes: sketchShapeLines(sf, fr), dof: info ? info.dof : undefined, resolved: Object.fromEntries(shapes.filter((x) => x.projected || x.hidden).map((x) => [x.id, x])) };
       st.sketchCache[f.id] = sketchEntry;
       st.sketches[f.id] = sketchOut;
       SHAPES = new Map(shapes.map((x) => [x.id, x]));
@@ -1223,6 +1270,7 @@ export function createBuilder(R, { oc } = {}) {
     const out = [];
     SHAPES = new Map((feat.shapes || []).map((x) => [x.id, x]));
     for (const s of feat.shapes || []) {
+      if (s.hidden) continue;
       try {
         if (s.kind === 'spline' && s.open) {
           const m = splinePen(s, true).sketchOnPlane(makePlane(fr)).wire.meshEdges({ tolerance: 0.02, angularTolerance: 0.1 });

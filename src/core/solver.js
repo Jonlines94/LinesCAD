@@ -48,7 +48,7 @@ function buildVars(shapes, num) {
   };
   for (const s of shapes) {
     fixed = !!s.fixed;
-    if (s.kind === 'offset' || s.kind === 'proj') continue;
+    if (s.kind === 'offset' || s.kind === 'proj' || s.kind === 'faceoff') continue;
     if (s.kind === 'poly' || s.kind === 'spline') {
       (s.points || []).forEach((pt, i) => {
         add(`${s.id}:${i}:x`, pt[0], (v) => { pt[0] = v; });

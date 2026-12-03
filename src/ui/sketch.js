@@ -199,7 +199,7 @@ export class SketchEditor {
     let best = null, bd = tol;
     const shapes = this.geomShapes();
     for (const s of shapes) {
-      if (s.kind === 'offset') continue;
+      if (s.kind === 'offset' || s.kind === 'faceoff') continue;
       if (s.kind === 'poly' || s.kind === 'spline') (s.points || []).forEach((p, i) => { const d = Math.hypot(N(p[0]) - uv[0], N(p[1]) - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: i }, at: [N(p[0]), N(p[1])] }; } });
       else if (s.kind !== 'text') { const c = [N(s.cx), N(s.cy)]; const d = Math.hypot(c[0] - uv[0], c[1] - uv[1]); if (d < bd) { bd = d; best = { kind: 'point', ref: { s: s.id, p: 'c' }, at: c }; } }
     }
@@ -326,7 +326,7 @@ export class SketchEditor {
     consider([0, 0]);
     for (const s of this.geomShapes()) {
       if (s.kind === 'poly' || s.kind === 'spline') (s.points || []).forEach((q) => consider([N(q[0]), N(q[1])]));
-      else if (s.kind !== 'offset') consider([N(s.cx), N(s.cy)]);
+      else if (s.kind !== 'offset' && s.kind !== 'faceoff') consider([N(s.cx), N(s.cy)]);
     }
     this.pts.forEach(consider);
     // the part's own geometry in this plane (SketchUp inference): corners, line midpoints, circle centres
@@ -588,9 +588,9 @@ export class SketchEditor {
     const id = this.hitTest(uv);
     const s = id && this.feature.shapes.find((x) => x.id === id);
     if (!s) { this.app.toast('Click the piece of a curve to remove'); return; }
-    if (s.kind === 'proj' || s.kind === 'offset') { this.app.toast('Projected and offset curves follow their source and cannot be trimmed'); return; }
+    if (s.kind === 'proj' || s.kind === 'offset' || s.kind === 'faceoff') { this.app.toast('Projected and offset curves follow their source and cannot be trimmed'); return; }
     if (s.pattern && s.pattern.type && s.pattern.type !== 'none') { this.app.toast('Remove the pattern from this shape before trimming it'); return; }
-    const others = this.geomShapes().filter((x) => x.id !== s.id && x.kind !== 'text' && x.kind !== 'offset');
+    const others = this.geomShapes().filter((x) => x.id !== s.id && x.kind !== 'text' && x.kind !== 'offset' && x.kind !== 'faceoff');
     const r = trimShape(s, uv, others, N);
     if (r.error) { this.app.toast(r.error, 'warn'); return; }
     this._replaceShape(s, r.shapes, 'Trimmed');
@@ -599,7 +599,7 @@ export class SketchEditor {
     const id = this.hitTest(uv);
     const s = id && this.feature.shapes.find((x) => x.id === id);
     if (!s) { this.app.toast('Click near the end of an open path'); return; }
-    const others = this.geomShapes().filter((x) => x.id !== s.id && x.kind !== 'text' && x.kind !== 'offset');
+    const others = this.geomShapes().filter((x) => x.id !== s.id && x.kind !== 'text' && x.kind !== 'offset' && x.kind !== 'faceoff');
     const r = extendPath(s, uv, others, N);
     if (r.error) { this.app.toast(r.error, 'warn'); return; }
     Object.assign(s, r.shape);
@@ -663,7 +663,7 @@ export class SketchEditor {
     // a polyline vertex (or, in a constrained sketch, a centre) is dragged on its own
     const g = this.pickGeom(raw);
     const gs = g && this.feature.shapes.find((x) => x.id === g.ref.s);
-    if (g && g.kind === 'point' && gs && gs.kind !== 'proj' && gs.kind !== 'offset' && (g.ref.p !== 'c' || (this.feature.constraints || []).length)) {
+    if (g && g.kind === 'point' && gs && gs.kind !== 'proj' && gs.kind !== 'offset' && gs.kind !== 'faceoff' && (g.ref.p !== 'c' || (this.feature.constraints || []).length)) {
       this._drag = { vertex: g.ref, id: g.ref.s, start: raw, snap, moved: false, x: ev.clientX, y: ev.clientY };
       return;
     }
@@ -701,7 +701,7 @@ export class SketchEditor {
     const s = this.feature.shapes.find((x) => x.id === g.id); if (!s) { this._drag = null; return false; }
     if (g.vertex) { g.moved = true; this._vertexDrag(g, ev); return true; }
     if (!g.moved) {
-      if (this._locked(g.orig)) { this._drag = null; this.app.toast(g.orig.kind === 'offset' ? 'An offset follows its source shape — move that instead' : g.orig.kind === 'proj' ? 'Projected geometry follows the body' : 'This shape’s position is set by a parameter expression — edit it in the panel', 'warn'); return false; }
+      if (this._locked(g.orig)) { this._drag = null; this.app.toast(g.orig.kind === 'offset' || g.orig.kind === 'faceoff' ? 'An offset follows its source — change its distance in the panel' : g.orig.kind === 'proj' ? 'Projected geometry follows the body' : 'This shape’s position is set by a parameter expression — edit it in the panel', 'warn'); return false; }
       g.moved = true;
       if (this.selected !== g.id) this.select(g.id);
     }
@@ -726,7 +726,7 @@ export class SketchEditor {
     this.app.sketchChanged();
     return true;
   }
-  _locked(s) { if (s.kind === 'offset' || s.kind === 'proj') return true; return s.kind === 'poly' || s.kind === 'spline' ? (s.points || []).some((p) => isExpr(p[0]) || isExpr(p[1])) : isExpr(s.cx) || isExpr(s.cy); }
+  _locked(s) { if (s.kind === 'offset' || s.kind === 'proj' || s.kind === 'faceoff') return true; return s.kind === 'poly' || s.kind === 'spline' ? (s.points || []).some((p) => isExpr(p[0]) || isExpr(p[1])) : isExpr(s.cx) || isExpr(s.cy); }
   _applyOffset(s, orig, d) {
     const r = (v) => Math.round(v * 1000) / 1000;
     if (s.kind === 'poly' || s.kind === 'spline') s.points = orig.points.map((p) => [r(N(p[0]) + d[0]), r(N(p[1]) + d[1])]);
