@@ -463,6 +463,12 @@ export class Viewport {
         this._points.renderOrder = 9;
         this.measureGroup.add(this._points);
       }
+      if (items.live) {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(items.live.flat(), 3));
+        const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: items.liveColor ?? COL.measure, depthTest: false, transparent: true }));
+        l.renderOrder = 10;
+        this.measureGroup.add(l);
+      }
       if (items.lines?.length) {
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(items.lines.flat(2), 3));
         const l = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: COL.measure, dashSize: 1, gapSize: 0.6, depthTest: false, transparent: true, scale: 1 }));
@@ -471,6 +477,49 @@ export class Viewport {
       }
     }
     this.requestRender();
+  }
+
+  // Tape-measure snapping: the best 3D point under the cursor.
+  // Order: corner > marker / edge midpoint / circle centre (within 10 px) > point on an edge > exact point on a face >
+  // point on a level plane (through `from`, else the ground Z=0). axis: {o, n} constrains to a line (axis lock).
+  snapPoint(ev, { from = null, markers = [], axis = null } = {}) {
+    this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
+    if (axis) {
+      const P = this.ray.ray.origin, D = this.ray.ray.direction;
+      const O = new THREE.Vector3(...axis.o), Nn = new THREE.Vector3(...axis.n).normalize();
+      const w = P.clone().sub(O), b = D.dot(Nn), d = D.dot(w), e = Nn.dot(w), den = 1 - b * b;
+      const t = den < 1e-6 ? 0 : (e - b * d) / den;
+      return { point: O.addScaledVector(Nn, t).toArray(), snap: 'axis' };
+    }
+    const hit = this.pick(ev, { vertices: true });
+    if (hit && hit.kind === 'vertex') return { point: hit.point, snap: 'corner' };
+    const r = this.dom.getBoundingClientRect();
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    let best = null, bd = 10;
+    const consider = (p, snap) => { if (!p || this._clipped(new THREE.Vector3(...p))) return; const [sx, sy] = this.toScreen(p); const dd = Math.hypot(sx - mx, sy - my); if (dd < bd) { bd = dd; best = { point: p, snap }; } };
+    for (const m of markers) consider(m, 'marker');
+    const md = this.meshData;
+    if (md) for (const e of md.edgeInfo) { if (e.type === 'LINE') consider(e.m, 'midpoint'); if (e.c) consider(e.c, 'centre'); }
+    if (best) return best;
+    if (hit && hit.kind === 'edge') return { point: hit.point, snap: 'edge', index: hit.index };
+    if (hit && hit.kind === 'face') return { point: hit.point, snap: 'face', index: hit.index };
+    // empty space: a horizontal plane through the previous point, or the ground
+    const z = from ? from[2] : 0;
+    const pl = new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), out = new THREE.Vector3();
+    if (Math.abs(this.ray.ray.direction.z) > 0.02 && this.ray.ray.intersectPlane(pl, out)) {
+      // snap to a grid that suits the zoom (Alt: free)
+      if (!ev.altKey) {
+        const want = this.cam.unitsPerPixel * 6, step = [0.1, 0.5, 1, 5, 10, 50, 100].find((x) => x >= want) || 100;
+        out.x = Math.round(out.x / step) * step; out.y = Math.round(out.y / step) * step;
+        return { point: out.toArray().map((v) => Math.round(v * 1e6) / 1e6), snap: `grid ${step} mm` };
+      }
+      return { point: out.toArray(), snap: from ? 'level' : 'ground' };
+    }
+    // looking edge-on: a plane facing the camera through the previous point / target
+    const c = from ? new THREE.Vector3(...from) : this.cam.target.clone();
+    const vp = new THREE.Plane().setFromNormalAndCoplanarPoint(this.ray.ray.direction.clone().negate(), c);
+    if (this.ray.ray.intersectPlane(vp, out)) return { point: out.toArray(), snap: 'space' };
+    return null;
   }
 
   // a single highlighted point (vertex snap feedback while measuring)

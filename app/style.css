@@ -366,3 +366,14 @@ body.dragging-feature, body.dragging-feature * { cursor: grabbing !important; }
 ul.clashes { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }
 #panel > * { flex-shrink: 0; }
 .vlabel.manip { background: #12213a; color: #9cc6ff; border-color: #2f8cff99; pointer-events: none; z-index: 3; }
+
+/* v0.5.2: tape measure */
+.mseg { margin: 0 12px; }
+.mseg.small { margin: 0; min-width: 150px; }
+.mseg button.on { background: var(--accent); color: #fff; }
+.mseg button.ax0.on { background: #e5484d; } .mseg button.ax1.on { background: #2e9d44; } .mseg button.ax2.on { background: #3d8bfd; }
+.mlive { margin: 2px 12px 6px; font: 600 13px/1.4 "Segoe UI", system-ui, sans-serif; color: #ffd24a; font-variant-numeric: tabular-nums; }
+.mtyped { display: flex; align-items: center; gap: 4px; }
+.mtyped input { width: 100px; text-align: right; }
+.mrow.sub { opacity: 0.75; font-size: 11.5px; }
+.vlabel.meas.live { background: #1b1e23ee; color: #ffd24a; border-color: #ffd24a88; transform-origin: 0 0; margin: -22px 0 0 14px; }

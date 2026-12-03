@@ -37,7 +37,10 @@ export class CameraController {
 
   resize() {
     const w = this.dom.clientWidth || 1, h = this.dom.clientHeight || 1;
-    this.aspect = w / h;
+    const old = this.aspect, oldW = this._w;
+    this.aspect = w / h; this._w = w;
+    // a side panel opening/closing changes only the width: keep the same visible width so the part stays in view
+    if (old && oldW && w !== oldW && Math.abs(h - (oldW / old)) < 1) this.halfH = Math.max(0.05, this.halfH * old / this.aspect);
     this.update();
   }
 

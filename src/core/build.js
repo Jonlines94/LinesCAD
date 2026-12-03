@@ -1024,7 +1024,12 @@ export function createBuilder(R, { oc } = {}) {
         if (p && q) {
           const A = V.dist(p, m), B = V.dist(m, q), C = V.dist(p, q);
           const s2 = (A + B + C) / 2, area = Math.sqrt(Math.max(0, s2 * (s2 - A) * (s2 - B) * (s2 - C)));
-          if (area > 1e-9) info.r = (A * B * C) / (4 * area);
+          if (area > 1e-9) {
+            info.r = (A * B * C) / (4 * area);
+            // centre: circumcentre of the three points (snap target for measuring)
+            const u = V.sub(m, p), w = V.sub(q, p), nn = V.cross(u, w), n2 = V.dot(nn, nn);
+            if (n2 > 1e-18) info.c = V.add(p, V.mul(V.add(V.mul(V.cross(nn, u), V.dot(w, w)), V.mul(V.cross(w, nn), V.dot(u, u))), 1 / (2 * n2)));
+          }
         }
       }
       return info;

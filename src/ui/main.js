@@ -519,6 +519,7 @@ class App {
 
   onHover(e) {
     if (!e) return;
+    if (this.mode === 'measure' && this.measure?.mode === 'tape') { this.tapeHover(e); return; }
     const f = this.pickFilter();
     const p = f ? this.vp.pick(e, f) : null;
     const h = { face: p?.kind === 'face' ? p.index : -1, edge: p?.kind === 'edge' ? p.index : -1 };
@@ -1674,7 +1675,7 @@ class App {
         return;
       }
       if (this.mode === 'plane') { if (e.key === 'Escape') this.endSession(false); return; }
-      if (this.mode === 'measure') { if (e.key === 'Escape' || k === 'm') this.endMeasure(); return; }
+      if (this.mode === 'measure') { if (this.measureKey(e)) { e.preventDefault(); return; } if (e.key === 'Escape' || k === 'm') this.endMeasure(); return; }
       if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
       if (e.key === 'Escape') { this.clearSel(); this.treeSel = null; this.renderTree(); return; }
       if ((e.key === 'Delete') && this.treeSel) { this.deleteFeature(this.treeSel); return; }

@@ -308,6 +308,7 @@ export function installExtras(App, { host, VERSION }) {
         ['General', [['Ctrl+K', 'Command search'], ['Ctrl+N / O / S', 'New / open / save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['F6', 'Fit all'], ['?', 'This sheet'], ['F12', 'Developer tools']]],
         ['Modelling', [['S', 'Sketch (on a selected flat face, or pick a plane)'], ['E', 'Extrude'], ['F', 'Fillet'], ['M', 'Measure'], ['H', 'Hole'], ['J', 'Joint'], ['P', 'Parameters'], ['Double-click face', 'Sketch on that face'], ['Double-click history', 'Edit feature'], ['Delete', 'Delete selected history item'], ['Enter / Esc', 'OK / cancel a dialog']]],
         ['Sketch', [['L R C P T', 'Polyline, rectangle, circle, polygon, text'], ['O', 'Path (open, for sweeps)'], ['N', 'Spline'], ['Shift+O', 'Offset'], ['X', 'Trim'], ['J', 'Project body edges'], ['A', 'Line / tangent arc while drawing'], ['D', 'Dimension constraint'], ['Drag a vertex', 'Reshape (respects constraints)'], ['H', 'Toggle hole / profile'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
+        ['Measure (M)', [['T', 'Switch Tape / Object'], ['Click', 'Add a point (snaps to corners, midpoints, centres, faces, grid)'], ['Type + Enter', 'Measure out an exact length'], ['Shift', 'Lock to the nearest axis'], ['X / Y / Z', 'Lock to an axis'], ['Alt', 'Free point (no grid snap)'], ['Backspace', 'Undo point'], ['Esc', 'Clear / finish']]],
         ['Mouse', [['Left drag', 'Rotate (pan in sketches)'], ['Right / middle drag', 'Pan'], ['Shift + right drag', 'Rotate'], ['Wheel', 'Zoom at cursor']]],
         ['Fields', [['Expressions', 'Any number field: 20/2+3, 1in, W*2, sqrt(…)'], ['Up / Down', 'Step value (Shift ×10, Alt ×0.1)']]],
       ];
@@ -425,13 +426,27 @@ export function installExtras(App, { host, VERSION }) {
     // ======================================================== measure
     startMeasure() {
       if (this.mode !== 'model') return;
-      if (!this.vp.meshData) { this.toast('Nothing to measure yet'); return; }
       this.clearSel();
       this.mode = 'measure';
-      this.measure = { picks: [], mesh: this.vp.meshData };
+      const mode = this._measureMode || 'tape';
+      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, pts: [], markers: [], hover: null, lock: null, typed: '' };
       this.renderRibbon();
-      this.setHint('Click a vertex, edge or face · click a second one for the distance between them · Esc to finish');
+      this.measureHint();
       this.refreshMeasure();
+    },
+    measureHint() {
+      const m = this.measure; if (!m) return;
+      this.setHint(m.mode === 'tape'
+        ? 'Tape: click points anywhere — corners, edge midpoints, circle centres, faces or the grid · type a length + Enter to measure out · Shift / X Y Z lock to an axis · Backspace undo · Esc clear'
+        : 'Object: click a vertex, edge or face · click a second one for the distance between them · Esc to finish');
+    },
+    setMeasureMode(mode) {
+      const m = this.measure; if (!m) return;
+      if (mode === 'object' && !this.vp.meshData) { this.toast('Object measuring needs a body — use Tape to measure in space'); return; }
+      m.mode = this._measureMode = mode;
+      m.picks = []; m.hover = null; m.typed = ''; m.lock = null;
+      this.vp.setCursorPoint(null);
+      this.measureHint(); this.refreshMeasure(); this.updateHighlight();
     },
     endMeasure() {
       this.measure = null;
@@ -439,9 +454,104 @@ export function installExtras(App, { host, VERSION }) {
       this.vp.setMeasure(null); this.vp.setLabels([]); this.vp.setCursorPoint(null);
       this.hidePanel(); this.setHint(''); this.renderRibbon(); this.updateHighlight();
     },
-    onMeasurePick(e) {
-      const p = this.vp.pick(e, { vertices: true });
+    // ---- tape
+    tapeAxis(ev) {
+      const m = this.measure, last = m.pts[m.pts.length - 1]?.p;
+      if (!last) return null;
+      let k = m.lock;
+      if (k == null && ev?.shiftKey && m.hover) {
+        const d = V.sub(m.hover.free || m.hover.point, last).map(Math.abs);
+        k = d.indexOf(Math.max(...d));
+      }
+      return k == null ? null : { k, o: last, n: [0, 1, 2].map((i) => (i === k ? 1 : 0)) };
+    },
+    tapeSnap(ev) {
+      const m = this.measure, last = m.pts[m.pts.length - 1]?.p || null;
+      const free = this.vp.snapPoint(ev, { from: last, markers: m.markers });
+      m.hover = free ? { ...free, free: free.point } : null;
+      const ax = this.tapeAxis(ev);
+      if (ax && free) {
+        const a = this.vp.snapPoint(ev, { axis: ax });
+        // a snapped feature off the axis is projected onto it (so “up to that corner” still works)
+        const t = V.dot(V.sub(free.point, ax.o), ax.n);
+        const loose = (q) => q === 'ground' || q === 'level' || q === 'space' || /^grid/.test(q);
+        const onAxis = !loose(free.snap) ? V.add(ax.o, V.mul(ax.n, t)) : a.point;
+        m.hover = { point: onAxis, snap: !loose(free.snap) ? `${free.snap} on ${'XYZ'[ax.k]}` : `${'XYZ'[ax.k]} axis`, free: free.point, axis: ax.k };
+      }
+      return m.hover;
+    },
+    tapeHover(ev) {
+      const m = this.measure; if (!m || m.mode !== 'tape') return;
+      this.tapeSnap(ev);
+      this.vp.setCursorPoint(m.hover ? m.hover.point : null);
+      this.drawTape();
+    },
+    tapeClick(ev) {
       const m = this.measure;
+      const h = this.tapeSnap(ev);
+      if (!h) return;
+      m.pts.push({ p: h.point, snap: h.snap });
+      m.typed = '';
+      this.refreshMeasure();
+    },
+    tapeMeasureOut() {
+      const m = this.measure, last = m.pts[m.pts.length - 1]?.p;
+      const len = Number(String(m.typed).replace(',', '.'));
+      if (!last) { this.toast('Click a start point first'); return; }
+      if (!Number.isFinite(len) || len === 0) { this.toast('Type a length in mm, e.g. 25.4'); return; }
+      let dir = null;
+      if (m.lock != null) { dir = [0, 1, 2].map((i) => (i === m.lock ? 1 : 0)); if (m.hover && V.dot(V.sub(m.hover.point, last), dir) < 0) dir = V.mul(dir, -1); }
+      else if (m.hover && V.len(V.sub(m.hover.point, last)) > 1e-9) dir = V.norm(V.sub(m.hover.point, last));
+      if (!dir) { this.toast('Move the cursor to show the direction, then press Enter'); return; }
+      const p = V.add(last, V.mul(dir, len));
+      m.pts.push({ p, snap: 'measured out' });
+      m.markers.push(p);
+      m.typed = '';
+      this.refreshMeasure();
+    },
+    drawTape() {
+      const m = this.measure; if (!m || m.mode !== 'tape') return;
+      const pts = m.pts.map((q) => q.p);
+      const lines = [], labels = [];
+      for (let i = 1; i < pts.length; i++) { lines.push([pts[i - 1], pts[i]]); labels.push({ p: V.mul(V.add(pts[i - 1], pts[i]), 0.5), text: `${fmt(V.dist(pts[i - 1], pts[i]), 2)} mm`, cls: 'meas' }); }
+      let live = null, liveColor;
+      const last = pts[pts.length - 1];
+      if (last && m.hover) {
+        live = [last, m.hover.point];
+        liveColor = m.hover.axis != null ? [0xe5484d, 0x3fb950, 0x3d8bfd][m.hover.axis] : undefined;
+        const d = V.dist(last, m.hover.point);
+        labels.push({ p: m.hover.point, text: `${m.typed ? m.typed + ' ↵' : fmt(d, 2) + ' mm'}${m.hover.snap ? ' · ' + m.hover.snap : ''}`, cls: 'meas live' });
+      } else if (m.hover && m.hover.snap) labels.push({ p: m.hover.point, text: m.hover.snap, cls: 'meas live' });
+      this.vp.setMeasure({ points: [...pts, ...m.markers], lines, live, liveColor });
+      this.vp.setLabels(labels);
+      const lv = document.getElementById('m-live');
+      if (lv) {
+        if (last && m.hover) { const d = V.sub(m.hover.point, last); lv.textContent = `${fmt(V.len(d), 3)} mm  (Δ ${d.map((x) => fmt(x, 2)).join(', ')})`; }
+        else lv.textContent = last ? 'Move the cursor…' : 'Click the first point';
+      }
+    },
+    measureKey(e) {
+      const m = this.measure; if (!m) return false;
+      const k = e.key;
+      if (k === 't' || k === 'T') { this.setMeasureMode(m.mode === 'tape' ? 'object' : 'tape'); return true; }
+      if (m.mode !== 'tape') return false;
+      if (/^[0-9.,]$/.test(k) || (k === '-' && !m.typed)) { m.typed += k; this.drawTape(); this.refreshTyped(); return true; }
+      if (k === 'Backspace') { if (m.typed) m.typed = m.typed.slice(0, -1); else { const q = m.pts.pop(); if (q && q.snap === 'measured out') m.markers = m.markers.filter((x) => x !== q.p); } this.refreshMeasure(); return true; }
+      if (k === 'Enter') { if (m.typed) this.tapeMeasureOut(); return true; }
+      if (/^[xyzXYZ]$/.test(k)) { const i = 'xyz'.indexOf(k.toLowerCase()); m.lock = m.lock === i ? null : i; this.refreshMeasure(); return true; }
+      if (k === 'Escape') {
+        if (m.typed) { m.typed = ''; this.drawTape(); this.refreshTyped(); return true; }
+        if (m.lock != null) { m.lock = null; this.refreshMeasure(); return true; }
+        if (m.pts.length || m.markers.length) { m.pts = []; m.markers = []; this.refreshMeasure(); return true; }
+        return false;
+      }
+      return false;
+    },
+    refreshTyped() { const t = document.getElementById('m-typed'); if (t) t.value = this.measure?.typed || ''; },
+    onMeasurePick(e) {
+      const m = this.measure;
+      if (m.mode === 'tape') { this.tapeClick(e); return; }
+      const p = this.vp.pick(e, { vertices: true });
       if (!p) { m.picks = []; }
       else {
         if (m.picks.length >= 2) m.picks = [];
@@ -455,7 +565,14 @@ export function installExtras(App, { host, VERSION }) {
       const m = this.measure; if (!m) return;
       const md = this.vp.meshData;
       if (md !== m.mesh) { m.picks = []; m.mesh = md; }
-      const p = this.showPanel('Measure', 'Esc to finish');
+      const p = this.showPanel('Measure', m.mode === 'tape' ? 'Tape — distances anywhere' : 'Object — sizes of the part');
+      const seg = el('div', { class: 'seg mseg' });
+      for (const [k, l, t] of [['tape', 'Tape', 'Point-to-point distances anywhere, measure out lengths (T)'], ['object', 'Object', 'Edge lengths, diameters, face areas, angles (T)']]) {
+        const b = el('button', { type: 'button', class: m.mode === k ? 'on' : '', text: l, title: t });
+        b.addEventListener('click', () => this.setMeasureMode(k)); seg.append(b);
+      }
+      p.append(el('div', { class: 'section' }, seg));
+      if (m.mode === 'tape') { this.renderTapePanel(p); return; }
       const out = el('div', { class: 'measure' });
       const rows = [];
       const R = (k, v, strong) => rows.push(el('div', { class: 'mrow' + (strong ? ' strong' : '') }, el('span', { text: k }), el('b', { text: v })));
@@ -520,6 +637,48 @@ export function installExtras(App, { host, VERSION }) {
       foot.append(clr, done); p.append(foot);
       this.vp.setMeasure({ points, lines });
       this.vp.setLabels(labels);
+    },
+
+    renderTapePanel(p) {
+      const m = this.measure;
+      const out = el('div', { class: 'measure' });
+      const R = (k, v, strong) => out.append(el('div', { class: 'mrow' + (strong ? ' strong' : '') }, el('span', { text: k }), el('b', { text: v })));
+      const pts = m.pts.map((q) => q.p);
+      out.append(el('h4', { text: 'Live' }), el('div', { id: 'm-live', class: 'mlive' }));
+      const typed = el('input', { id: 'm-typed', type: 'text', value: m.typed, placeholder: pts.length ? 'Type a length, Enter' : 'Click a start point first', disabled: !pts.length });
+      typed.addEventListener('input', () => { m.typed = typed.value.trim(); this.drawTape(); });
+      typed.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); m.typed = typed.value.trim(); this.tapeMeasureOut(); } });
+      out.append(el('div', { class: 'mrow' }, el('span', { text: 'Measure out' }), el('div', { class: 'mtyped' }, typed, el('span', { class: 'unit', text: 'mm' }))));
+      const lockSeg = el('div', { class: 'seg mseg small' });
+      for (const [i, l] of [[null, 'Free'], [0, 'X'], [1, 'Y'], [2, 'Z']]) {
+        const b = el('button', { type: 'button', class: (m.lock === i ? 'on' : '') + (i != null ? ` ax${i}` : ''), text: l, title: i == null ? 'Any direction (hold Shift for the nearest axis)' : `Lock to the ${l} axis (${l} key)` });
+        b.addEventListener('click', () => { m.lock = i; this.refreshMeasure(); }); lockSeg.append(b);
+      }
+      out.append(el('div', { class: 'mrow' }, el('span', { text: 'Direction' }), lockSeg));
+      if (pts.length > 1) {
+        out.append(el('h4', { text: `Segments (${pts.length - 1})` }));
+        let total = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const d = V.sub(pts[i], pts[i - 1]), L = V.len(d); total += L;
+          R(`${i} → ${i + 1}`, `${fmt(L, 3)} mm`, pts.length === 2);
+          out.append(el('div', { class: 'mrow sub' }, el('span', { text: 'Δx, Δy, Δz' }), el('b', { text: d.map((x) => fmt(x, 3)).join(', ') })));
+        }
+        if (pts.length > 2) {
+          R('Total (path)', `${fmt(total, 3)} mm`, true);
+          R('First → last (straight)', `${fmt(V.dist(pts[0], pts[pts.length - 1]), 3)} mm`);
+        }
+      }
+      if (pts.length) {
+        out.append(el('h4', { text: 'Points' }));
+        m.pts.forEach((q, i) => out.append(el('div', { class: 'mrow sub' }, el('span', { text: `${i + 1}. ${q.snap}` }), el('b', { text: q.p.map((x) => fmt(x, 2)).join(', ') }))));
+      } else out.append(el('p', { class: 'note', text: 'Click anywhere: corners, edge midpoints and circle centres snap (yellow dot); faces give the exact point clicked; empty space uses the grid (or the level of the previous point). Keep clicking to chain distances. To measure out a length, click a start point, point the cursor in the direction, type the length and press Enter — a marker is placed exactly there.' }));
+      p.append(out);
+      const foot = el('div', { class: 'foot' }, el('div', { class: 'grow' }));
+      const undo = el('button', { text: 'Undo point', disabled: !pts.length }); undo.addEventListener('click', () => this.measureKey({ key: 'Backspace' }));
+      const clr = el('button', { text: 'Clear' }); clr.addEventListener('click', () => { m.pts = []; m.markers = []; m.typed = ''; this.refreshMeasure(); });
+      const done = el('button', { class: 'primary', text: 'Done' }); done.addEventListener('click', () => this.endMeasure());
+      foot.append(undo, clr, done); p.append(foot);
+      this.drawTape();
     },
 
     // ======================================================== section + overhang
