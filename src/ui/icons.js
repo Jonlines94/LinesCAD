@@ -1,5 +1,6 @@
 // 24×24 stroke icons (currentColor). Kept as path data so the ribbon needs no image assets.
 const P = {
+  clock: 'M12 3a9 9 0 110 18a9 9 0 110-18 M12 7v5l3 2',
   render: 'M3 17l5-6 4 4 3-3 6 5 M3 4h18v16H3z M16 8.5a1.5 1.5 0 100-.01',
   electronics: 'M7 3v4 M12 3v4 M17 3v4 M7 17v4 M12 17v4 M17 17v4 M5 7h14v10H5z M9 10h6v4H9z',
   network: 'M10 3h4v4h-4z M3 17h4v4H3z M10 17h4v4h-4z M17 17h4v4h-4z M12 7v6 M5 17v-4h14v4 M12 13v4',

@@ -1,452 +1,35 @@
-// Electronics workspace: a network designer (routers, switches, access points, end devices,
-// cabling, IP plan, PoE budget, path trace, bill of materials) and a circuit designer
-// (schematic capture with a live DC simulation: modified nodal analysis + Newton–Raphson for
-// diodes, LEDs and NPN transistors). Both live in doc.electronics, so they are saved with the
-// design and share its undo history.
+// Electronics workspace: a network designer (real hardware specs: port counts and speeds, SFP
+// cages, cable length limits, PoE budgets, spanning tree, VLANs, subnets, NAT, Wi-Fi load) and a
+// circuit designer (schematic capture with a real-time transient simulation: modified nodal analysis
+// + Newton–Raphson with datasheet part models). Both can be drawn as a clean diagram or as the real
+// hardware / components. They live in doc.electronics, so they are saved with the design and share
+// its undo history.
 import { el } from './forms.js';
 import { icon } from './icons.js';
+import {
+  G, NET_TYPES, MEDIA, spec, rj45, sfpN, portName, portKind, portSpeed, portsUsed, devPorts, freePort, linkSpeed,
+  spanningTree, netIssues, autoAddress, tracePath, netBom, intToIp, maskOf, fmtSpeed, cableMax,
+} from './netmodel.js';
+import {
+  parseSI, fmtSI, LED_COL, MODELS, BATTERIES, PARTS, partPins, rotP, pinPos, key, onSeg, netlist, operatingPoint, LiveSim,
+  circuitIssues, spiceNetlist, nearestE, batteryLife,
+} from './circmodel.js';
+import { devGeom, devArt, cablePath, cableArt, plugArt, partArt, scopeScreen, netColour } from './elecart.js';
 
 // ================================================================ shared helpers
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let idn = 0;
 const nid = (p) => `${p}${Date.now().toString(36)}${(idn++).toString(36)}`;
 const clone = (o) => JSON.parse(JSON.stringify(o));
-
-const SI = { p: 1e-12, n: 1e-9, u: 1e-6, µ: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1 };
-// "4k7" → 4700, "2.2u" → 2.2e-6, "10M" → 1e7, "0.5" → 0.5
-export function parseSI(v) {
-  if (typeof v === 'number') return v;
-  const s = String(v ?? '').trim().replace(/\s*(ohms?|Ω|F|H|V|A|W)$/i, '');
-  let m = s.match(/^([-+]?\d*\.?\d+)([pnuµmkKMGR])(\d*)$/);
-  if (m) return parseFloat(m[1] + (m[3] ? '.' + m[3] : '')) * SI[m[2]];
-  m = s.match(/^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)$/i);
-  return m ? parseFloat(m[1]) : NaN;
-}
-export function fmtSI(x, unit = '') {
-  if (!isFinite(x)) return '—';
-  const a = Math.abs(x);
-  if (a < 1e-15) return `0 ${unit}`;
-  const steps = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
-  for (const [f, p] of steps) if (a >= f * 0.9995) { const v = x / f; return `${Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)} ${p}${unit}`; }
-  return `${x.toExponential(2)} ${unit}`;
-}
+export { parseSI, fmtSI };
 
 const THEME = {
   light: { bg: '#f6f8fb', dot: '#cfd7e2', dot2: '#b2bdcb', fg: '#1c2430', fg2: '#5a6676', card: '#ffffff', cardLine: '#c9d2dd', wire: '#1f6fd6', sel: '#2f8cff', hot: '#ff9f1a', link: '#5c6b7e', err: '#d93a37', warn: '#c98a0c', ok: '#2e9d44', sym: '#253041', pin: '#d93a37', junction: '#1f6fd6' },
   dark: { bg: '#1d2127', dot: '#323943', dot2: '#46505d', fg: '#e3e7ec', fg2: '#a9b2bd', card: '#262b33', cardLine: '#3d4652', wire: '#6fb0ff', sel: '#4f9dff', hot: '#ffb547', link: '#8794a5', err: '#f0524f', warn: '#e3a21a', ok: '#3fb950', sym: '#d6dde6', pin: '#ff7b78', junction: '#6fb0ff' },
 };
 
-// ================================================================ network model
-// glyphs: 24×24 stroke paths drawn white on the device tile
-const G = {
-  cloud: 'M7 18h10a4 4 0 00.6-7.95A6 6 0 006.2 9.5 4.3 4.3 0 007 18z',
-  modem: 'M4 14h16v5H4z M7 16.5h.01 M10 16.5h.01 M8 14l-2-6 M16 14l2-6',
-  router: 'M4 13h16v6H4z M7 16h.01 M10 16h.01 M12 13V9 M8.5 7.5a5 5 0 017 0 M6.3 5.3a8 8 0 0111.4 0',
-  firewall: 'M3 6h18v12H3z M3 10h18 M3 14h18 M9 6v4 M15 10v4 M9 14v4',
-  switch: 'M3 9h18v7H3z M6 12.5h2 M10 12.5h2 M14 12.5h2 M18 12.5h.01 M7 6l-3 3 M17 6l3 3 M7 19l-3-3 M17 19l3-3',
-  ap: 'M6 17h12v3H6z M12 17v-4 M9 10a4.2 4.2 0 016 0 M6.6 7.6a7.6 7.6 0 0110.8 0 M12 13h.01',
-  patch: 'M3 9h18v6H3z M6 12h.01 M9 12h.01 M12 12h.01 M15 12h.01 M18 12h.01',
-  server: 'M5 3h14v6H5z M5 9h14v6H5z M5 15h14v6H5z M8 6h.01 M8 12h.01 M8 18h.01 M12 6h4 M12 12h4 M12 18h4',
-  nas: 'M6 3h12v18H6z M9 7h6 M9 11h6 M12 17h.01',
-  pc: 'M3 4h18v12H3z M8 20h8 M12 16v4',
-  laptop: 'M5 5h14v10H5z M2 19h20l-2-4H4z',
-  printer: 'M7 3h10v5H7z M4 8h16v8H4z M7 13h10v8H7z M17 11h.01',
-  camera: 'M3 8h13v8H3z M16 11l5-3v8l-5-3 M7 12h.01',
-  phone: 'M5 4h5v16H5z M12 6h7v12h-7z M14 9h3 M14 12h3 M14 15h3',
-  tv: 'M3 5h18v12H3z M8 21h8',
-  iot: 'M8 8h8v8H8z M10 4v4 M14 4v4 M10 16v4 M14 16v4 M4 10h4 M4 14h4 M16 10h4 M16 14h4',
-  phoneMobile: 'M8 3h8v18H8z M11 18h2',
-};
-export const NET_TYPES = {
-  internet: { label: 'Internet', cat: 'WAN', color: '#4c7de8', glyph: 'cloud', ports: Infinity, noIp: true },
-  modem: { label: 'Modem / ONT', cat: 'WAN', color: '#4c7de8', glyph: 'modem', ports: 2, noIp: true },
-  router: { label: 'Router', cat: 'Core', color: '#2f80ed', glyph: 'router', ports: 5, l3: true, wifi: true, ip: '192.168.1.1' },
-  firewall: { label: 'Firewall', cat: 'Core', color: '#d24a4a', glyph: 'firewall', ports: 8, l3: true, ip: '10.0.0.1' },
-  switch: { label: 'Switch', cat: 'Core', color: '#2e9d6e', glyph: 'switch', ports: 24, managed: true },
-  poeswitch: { label: 'PoE switch', cat: 'Core', color: '#1c7f55', glyph: 'switch', ports: 16, managed: true, poeBudget: 150 },
-  ap: { label: 'Wi-Fi access point', cat: 'Core', color: '#7f6df2', glyph: 'ap', ports: 1, wifi: true, poeDraw: 13 },
-  patch: { label: 'Patch panel', cat: 'Core', color: '#6b7787', glyph: 'patch', ports: 24, passive: true, noIp: true },
-  server: { label: 'Server', cat: 'Devices', color: '#3d4b5e', glyph: 'server', ports: 2, static: true },
-  nas: { label: 'NAS', cat: 'Devices', color: '#3d4b5e', glyph: 'nas', ports: 2, static: true },
-  pc: { label: 'Desktop PC', cat: 'Devices', color: '#56657a', glyph: 'pc', ports: 1 },
-  laptop: { label: 'Laptop', cat: 'Devices', color: '#56657a', glyph: 'laptop', ports: 1, client: true },
-  mobile: { label: 'Phone / tablet', cat: 'Devices', color: '#56657a', glyph: 'phoneMobile', ports: 0, client: true },
-  printer: { label: 'Printer', cat: 'Devices', color: '#8a6d3b', glyph: 'printer', ports: 1, static: true },
-  camera: { label: 'IP camera', cat: 'Devices', color: '#8a6d3b', glyph: 'camera', ports: 1, poeDraw: 6.5, static: true },
-  voip: { label: 'VoIP phone', cat: 'Devices', color: '#8a6d3b', glyph: 'phone', ports: 2, poeDraw: 5 },
-  tv: { label: 'Smart TV', cat: 'Devices', color: '#56657a', glyph: 'tv', ports: 1, client: true },
-  iot: { label: 'IoT device', cat: 'Devices', color: '#56657a', glyph: 'iot', ports: 1, client: true },
-};
-const MEDIA = { cat6: { label: 'Cat6 copper', max: 100, speed: '1 Gb/s' }, cat6a: { label: 'Cat6a copper', max: 100, speed: '10 Gb/s' }, cat5e: { label: 'Cat5e copper', max: 100, speed: '1 Gb/s' }, fibre: { label: 'Fibre (OM4)', max: 400, speed: '10 Gb/s' }, wifi: { label: 'Wi-Fi', max: 50, speed: 'up to 1.2 Gb/s' } };
 const VLAN_COL = ['#5c6b7e', '#2f80ed', '#2e9d6e', '#d9822b', '#9b59b6', '#d24a4a', '#16a3b8', '#b8860b'];
-
-const ipToInt = (s) => { const p = String(s || '').trim().split('.'); if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || +x > 255)) return null; return ((+p[0] << 24) >>> 0) + (+p[1] << 16) + (+p[2] << 8) + +p[3]; };
-const intToIp = (n) => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255].join('.');
-const maskOf = (prefix) => (prefix <= 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0);
-const sameNet = (a, b, prefix) => ((ipToInt(a) & maskOf(prefix)) >>> 0) === ((ipToInt(b) & maskOf(prefix)) >>> 0);
-
 const DEV_W = 96, DEV_H = 74;
-
-function netAdj(net) {
-  const adj = new Map(net.devices.map((d) => [d.id, []]));
-  for (const l of net.links) { if (adj.has(l.a) && adj.has(l.b)) { adj.get(l.a).push([l.b, l]); adj.get(l.b).push([l.a, l]); } }
-  return adj;
-}
-function netPath(net, a, b) {
-  const adj = netAdj(net), prev = new Map([[a, null]]), q = [a];
-  while (q.length) { const c = q.shift(); if (c === b) break; for (const [n, l] of adj.get(c) || []) if (!prev.has(n)) { prev.set(n, [c, l]); q.push(n); } }
-  if (!prev.has(b)) return null;
-  const devs = [b], links = [];
-  for (let c = b; prev.get(c); c = prev.get(c)[0]) { links.push(prev.get(c)[1].id); devs.push(prev.get(c)[0]); }
-  return { devs: devs.reverse(), links: links.reverse() };
-}
-export function portsUsed(net, d) { return net.links.filter((l) => (l.a === d.id || l.b === d.id) && l.media !== 'wifi').length; }
-const devPorts = (d) => (d.ports ?? NET_TYPES[d.type]?.ports ?? 1);
-
-export function netIssues(net) {
-  const out = [];
-  const byId = new Map(net.devices.map((d) => [d.id, d]));
-  const T = (d) => NET_TYPES[d.type] || {};
-  for (const d of net.devices) {
-    const used = portsUsed(net, d), ports = devPorts(d);
-    if (used > ports) out.push({ level: 'err', msg: `${d.name} needs ${used} ports but has ${ports}`, ids: [d.id] });
-    if (!net.links.some((l) => l.a === d.id || l.b === d.id)) out.push({ level: 'warn', msg: `${d.name} is not connected`, ids: [d.id] });
-  }
-  for (const l of net.links) {
-    const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b) continue;
-    const m = MEDIA[l.media] || MEDIA.cat6;
-    if (l.media === 'wifi' && !T(a).wifi && !T(b).wifi) out.push({ level: 'err', msg: `Wi-Fi link ${a.name} – ${b.name}: neither end is an access point or Wi-Fi router`, ids: [l.id] });
-    if (l.media !== 'wifi' && (T(a).ports === 0 || T(b).ports === 0)) out.push({ level: 'err', msg: `${T(a).ports === 0 ? a.name : b.name} has no Ethernet port — use Wi-Fi`, ids: [l.id] });
-    if ((+l.len || 0) > m.max) out.push({ level: 'warn', msg: `${a.name} – ${b.name}: ${l.len} m is over the ${m.max} m limit for ${m.label}`, ids: [l.id] });
-  }
-  // IP plan
-  const seen = new Map();
-  for (const d of net.devices) {
-    if (T(d).noIp || !d.ip) continue;
-    if (ipToInt(d.ip) == null) { out.push({ level: 'err', msg: `${d.name}: "${d.ip}" is not a valid IPv4 address`, ids: [d.id] }); continue; }
-    if (seen.has(d.ip)) out.push({ level: 'err', msg: `IP ${d.ip} is used by ${seen.get(d.ip).name} and ${d.name}`, ids: [d.id, seen.get(d.ip).id] }); else seen.set(d.ip, d);
-    const pre = +d.prefix || 24;
-    if (d.gw && ipToInt(d.gw) != null && !sameNet(d.ip, d.gw, pre)) out.push({ level: 'err', msg: `${d.name}: gateway ${d.gw} is outside its subnet ${intToIp(ipToInt(d.ip) & maskOf(pre))}/${pre}`, ids: [d.id] });
-    if (!T(d).l3 && !d.gw && net.devices.some((x) => T(x).l3)) out.push({ level: 'warn', msg: `${d.name} has no default gateway`, ids: [d.id] });
-  }
-  for (const d of net.devices) if (!T(d).noIp && !T(d).passive && !d.ip && !T(d).managed) out.push({ level: 'info', msg: `${d.name} has no IP address (Auto IP fills these in)`, ids: [d.id] });
-  // PoE
-  const adj = netAdj(net);
-  for (const d of net.devices) {
-    const draw = T(d).poeDraw; if (!draw || d.powered === 'adapter') continue;
-    const up = (adj.get(d.id) || []).filter(([, l]) => l.media !== 'wifi' && !l.media?.startsWith('fibre')).map(([n]) => byId.get(n));
-    if (up.length && !up.some((u) => (u.poeBudget ?? T(u).poeBudget))) out.push({ level: 'warn', msg: `${d.name} needs PoE (${draw} W) but ${up[0].name} has none — use a PoE switch or injector`, ids: [d.id] });
-  }
-  for (const s of net.devices) {
-    const budget = s.poeBudget ?? T(s).poeBudget; if (!budget) continue;
-    const load = (adj.get(s.id) || []).filter(([, l]) => l.media !== 'wifi').map(([n]) => byId.get(n)).filter((x) => x && T(x).poeDraw && x.powered !== 'adapter').reduce((a, x) => a + T(x).poeDraw, 0);
-    if (load > budget) out.push({ level: 'err', msg: `${s.name}: PoE load ${load} W is over its ${budget} W budget`, ids: [s.id] });
-  }
-  // internet reachability
-  const wan = net.devices.filter((d) => d.type === 'internet');
-  if (wan.length) {
-    const reach = new Set(); const q = wan.map((w) => w.id); q.forEach((x) => reach.add(x));
-    while (q.length) { const c = q.shift(); for (const [n] of adj.get(c) || []) if (!reach.has(n)) { reach.add(n); q.push(n); } }
-    const cut = net.devices.filter((d) => !reach.has(d.id) && net.links.some((l) => l.a === d.id || l.b === d.id));
-    if (cut.length) out.push({ level: 'warn', msg: `${cut.length} device${cut.length > 1 ? 's' : ''} cannot reach the Internet`, ids: cut.map((d) => d.id) });
-  }
-  return out;
-}
-
-// Assign addresses: each router/firewall serves the devices behind it (not through another L3 box).
-export function autoAddress(net) {
-  const byId = new Map(net.devices.map((d) => [d.id, d])), adj = netAdj(net);
-  const T = (d) => NET_TYPES[d.type] || {};
-  let n = 0;
-  for (const r of net.devices.filter((d) => T(d).l3)) {
-    if (ipToInt(r.ip) == null) r.ip = T(r).ip || '192.168.1.1';
-    const pre = +r.prefix || 24; r.prefix = pre;
-    const base = (ipToInt(r.ip) & maskOf(pre)) >>> 0, size = 2 ** (32 - pre);
-    const used = new Set(net.devices.filter((d) => d.ip && sameNet(d.ip, r.ip, pre)).map((d) => d.ip));
-    const next = (from) => { for (let i = from; i < size - 1; i++) { const ip = intToIp(base + i); if (!used.has(ip)) { used.add(ip); return ip; } } return null; };
-    const seen = new Set([r.id]), q = [r.id], lan = [];
-    while (q.length) {
-      const c = q.shift();
-      for (const [m] of adj.get(c) || []) {
-        if (seen.has(m)) continue; seen.add(m);
-        const d = byId.get(m); if (!d || T(d).l3 || T(d).noIp && d.type !== 'patch') continue;
-        if (d.type === 'internet' || d.type === 'modem') continue;
-        lan.push(d); q.push(m);
-      }
-    }
-    for (const d of lan) {
-      if (T(d).noIp || T(d).passive) continue;
-      const ok = d.ip && ipToInt(d.ip) != null && sameNet(d.ip, r.ip, pre) && net.devices.filter((x) => x.ip === d.ip).length === 1;
-      if (!ok) { if (d.ip) used.delete(d.ip); d.ip = next(T(d).managed || d.type === 'ap' ? 2 : T(d).static ? 10 : 100); n++; }
-      d.prefix = pre; d.gw = r.ip;
-    }
-  }
-  return n;
-}
-
-// ================================================================ circuit model
-// Symbols are drawn in local coordinates (grid 10) — pins listed as [x, y, name].
-const LED_COL = { red: ['#ff3b30', 1.9], orange: ['#ff9500', 2.0], yellow: ['#ffd60a', 2.1], green: ['#34c759', 2.2], blue: ['#0a84ff', 3.0], white: ['#f5f7ff', 3.0] };
-export const PARTS = {
-  resistor: { label: 'Resistor', cat: 'Passive', prefix: 'R', unit: 'Ω', value: '1k', pins: [[-30, 0, '1'], [30, 0, '2']] },
-  pot: { label: 'Potentiometer', cat: 'Passive', prefix: 'RV', unit: 'Ω', value: '10k', pins: [[-30, 0, '1'], [30, 0, '3'], [0, -30, 'W']], extra: { pos: 0.5 } },
-  capacitor: { label: 'Capacitor', cat: 'Passive', prefix: 'C', unit: 'F', value: '100n', pins: [[-30, 0, '1'], [30, 0, '2']] },
-  inductor: { label: 'Inductor', cat: 'Passive', prefix: 'L', unit: 'H', value: '10m', pins: [[-30, 0, '1'], [30, 0, '2']] },
-  diode: { label: 'Diode', cat: 'Semiconductor', prefix: 'D', unit: '', value: '1N4148', pins: [[-30, 0, 'A'], [30, 0, 'K']] },
-  led: { label: 'LED', cat: 'Semiconductor', prefix: 'LED', unit: '', value: 'red', pins: [[-30, 0, 'A'], [30, 0, 'K']] },
-  npn: { label: 'NPN transistor', cat: 'Semiconductor', prefix: 'Q', unit: '', value: '2N2222', pins: [[-30, 0, 'B'], [10, -30, 'C'], [10, 30, 'E']], extra: { beta: 150 } },
-  battery: { label: 'Battery / DC supply', cat: 'Sources', prefix: 'B', unit: 'V', value: '9', pins: [[0, -30, '+'], [0, 30, '−']] },
-  vcc: { label: 'Supply rail (+V)', cat: 'Sources', prefix: 'VCC', unit: 'V', value: '5', pins: [[0, 10, '+']] },
-  ground: { label: 'Ground', cat: 'Sources', prefix: 'GND', unit: '', value: '', pins: [[0, 0, '0']], noName: true },
-  switch: { label: 'Switch', cat: 'Controls', prefix: 'SW', unit: '', value: 'SPST', pins: [[-30, 0, '1'], [30, 0, '2']], extra: { on: false } },
-  button: { label: 'Push button', cat: 'Controls', prefix: 'SW', unit: '', value: 'momentary', pins: [[-30, 0, '1'], [30, 0, '2']] },
-  lamp: { label: 'Lamp', cat: 'Outputs', prefix: 'LP', unit: 'Ω', value: '24', pins: [[-30, 0, '1'], [30, 0, '2']] },
-  motor: { label: 'DC motor', cat: 'Outputs', prefix: 'M', unit: 'Ω', value: '10', pins: [[-30, 0, '+'], [30, 0, '−']] },
-  buzzer: { label: 'Buzzer', cat: 'Outputs', prefix: 'BZ', unit: 'Ω', value: '100', pins: [[-30, 0, '+'], [30, 0, '−']] },
-  voltmeter: { label: 'Voltmeter', cat: 'Meters', prefix: 'VM', unit: '', value: 'DC V', pins: [[-30, 0, '+'], [30, 0, '−']] },
-  ammeter: { label: 'Ammeter', cat: 'Meters', prefix: 'AM', unit: '', value: 'DC A', pins: [[-30, 0, '+'], [30, 0, '−']] },
-  ic: { label: 'IC / module', cat: 'Other', prefix: 'U', unit: '', value: 'IC', pins: null, extra: { n: 8, pinNames: '' } },
-  header: { label: 'Connector', cat: 'Other', prefix: 'J', unit: '', value: '', pins: null, extra: { n: 2 } },
-};
-function partPins(p) {
-  const def = PARTS[p.type];
-  if (def.pins) return def.pins;
-  const n = Math.max(1, Math.min(40, Math.round(+p.n || def.extra.n)));
-  if (p.type === 'header') return Array.from({ length: n }, (_, i) => [-20, (i - (n - 1) / 2) * 20, String(i + 1)].map((v, k) => (k === 1 ? Math.round(v / 10) * 10 : v)));
-  const names = String(p.pinNames || '').split(',').map((s) => s.trim());
-  const half = Math.ceil(n / 2), out = [];
-  for (let i = 0; i < n; i++) {
-    const left = i < half, row = left ? i : n - 1 - i;
-    out.push([left ? -50 : 50, (row - (half - 1) / 2) * 20, names[i] || String(i + 1)].map((v, k) => (k === 1 ? Math.round(v / 10) * 10 : v)));
-  }
-  return out;
-}
-const rotP = ([x, y], r) => { for (let i = 0; i < ((r % 4) + 4) % 4; i++) [x, y] = [-y, x]; return [x, y]; };
-export function pinPos(p) { return partPins(p).map((pin) => { const [x, y] = rotP(pin, p.rot || 0); return [p.x + x, p.y + y]; }); }
-const key = (x, y) => `${Math.round(x)},${Math.round(y)}`;
-function onSeg(p, a, b) {
-  if (a[0] === b[0]) return p[0] === a[0] && p[1] >= Math.min(a[1], b[1]) && p[1] <= Math.max(a[1], b[1]);
-  if (a[1] === b[1]) return p[1] === a[1] && p[0] >= Math.min(a[0], b[0]) && p[0] <= Math.max(a[0], b[0]);
-  const t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2);
-  if (t < 0 || t > 1) return false;
-  return Math.hypot(a[0] + t * (b[0] - a[0]) - p[0], a[1] + t * (b[1] - a[1]) - p[1]) < 0.5;
-}
-
-// connectivity: union-find over pin positions and wire vertices (T-junctions on wire segments too)
-export function netlist(c) {
-  const par = new Map();
-  const find = (k) => { if (!par.has(k)) par.set(k, k); while (par.get(k) !== k) { par.set(k, par.get(par.get(k))); k = par.get(k); } return k; };
-  const uni = (a, b) => { const x = find(a), y = find(b); if (x !== y) par.set(x, y); };
-  const pts = [];
-  for (const p of c.parts) for (const q of pinPos(p)) { find(key(...q)); pts.push(q); }
-  for (const w of c.wires) for (const q of w.pts) pts.push(q);
-  for (const w of c.wires) for (let i = 1; i < w.pts.length; i++) uni(key(...w.pts[i - 1]), key(...w.pts[i]));
-  for (const w of c.wires) for (let i = 1; i < w.pts.length; i++) for (const q of pts) if (onSeg(q, w.pts[i - 1], w.pts[i])) uni(key(...q), key(...w.pts[i - 1]));
-  // count connections per point (for junction dots and unconnected pins)
-  const deg = new Map();
-  const bump = (k) => deg.set(k, (deg.get(k) || 0) + 1);
-  for (const p of c.parts) for (const q of pinPos(p)) bump(key(...q));
-  for (const w of c.wires) {
-    bump(key(...w.pts[0])); bump(key(...w.pts[w.pts.length - 1]));
-    for (let i = 1; i < w.pts.length - 1; i++) { bump(key(...w.pts[i])); bump(key(...w.pts[i])); }
-    for (let i = 1; i < w.pts.length; i++) for (const k of new Set(pts.map((q) => key(...q)))) { const q = k.split(',').map(Number); if (k !== key(...w.pts[i - 1]) && k !== key(...w.pts[i]) && onSeg(q, w.pts[i - 1], w.pts[i])) { bump(k); bump(k); } }
-  }
-  const nodeOf = (q) => find(key(...q));
-  return { nodeOf, deg };
-}
-
-// ---------------------------------------------------------------- DC simulation
-const VT = 0.025852;
-function diodeModel(p) {
-  if (p.type === 'led') { const vf = (LED_COL[p.value] || LED_COL.red)[1]; const n = 2; return { n, Is: 0.02 / Math.exp(vf / (n * VT)) }; }
-  return { n: 1.8, Is: 0.005 / Math.exp(0.7 / (1.8 * VT)) }; // ≈0.7 V at 5 mA
-}
-function pnjlim(vnew, vold, nVt) {
-  const vcrit = nVt * Math.log(nVt / (Math.SQRT2 * 1e-14));
-  if (vnew > vcrit && Math.abs(vnew - vold) > 2 * nVt) {
-    if (vold > 0) { const arg = 1 + (vnew - vold) / nVt; vnew = arg > 0 ? vold + nVt * Math.log(arg) : vcrit; } else vnew = nVt * Math.log(vnew / nVt);
-  }
-  return vnew;
-}
-function solveLinear(A, b) {
-  const n = b.length;
-  for (let c = 0; c < n; c++) {
-    let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
-    if (Math.abs(A[piv][c]) < 1e-18) return null;
-    [A[c], A[piv]] = [A[piv], A[c]]; [b[c], b[piv]] = [b[piv], b[c]];
-    for (let r = c + 1; r < n; r++) { const f = A[r][c] / A[c][c]; if (!f) continue; for (let k = c; k < n; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; }
-  }
-  const x = new Array(n).fill(0);
-  for (let r = n - 1; r >= 0; r--) { let s = b[r]; for (let k = r + 1; k < n; k++) s -= A[r][k] * x[k]; x[r] = s / A[r][r]; }
-  return x;
-}
-// → {ok, V: Map node→volts, parts: Map id→{i, v, p}, nodeOfPin(part, k), warnings, error}
-export function simulate(c, pressed = new Set()) {
-  const { nodeOf } = netlist(c);
-  const pins = new Map(c.parts.map((p) => [p.id, pinPos(p).map(nodeOf)]));
-  // reference node: grounds, else the − of the first battery
-  let ref = null;
-  const gnds = c.parts.filter((p) => p.type === 'ground');
-  if (gnds.length) ref = pins.get(gnds[0].id)[0];
-  else { const b = c.parts.find((p) => p.type === 'battery'); if (b) ref = pins.get(b.id)[1]; }
-  if (ref == null) return { ok: false, error: c.parts.length ? 'Add a ground or a battery to simulate' : '', V: new Map(), parts: new Map(), warnings: [] };
-  const alias = new Map();
-  for (const g of gnds) alias.set(pins.get(g.id)[0], ref);
-  const nd = (k) => alias.get(k) ?? k;
-  const idx = new Map(); let n = 0;
-  for (const p of c.parts) for (const k of pins.get(p.id)) { const kk = nd(k); if (kk !== ref && !idx.has(kk)) idx.set(kk, n++); }
-  const I = (k) => { const kk = nd(k); return kk === ref ? -1 : idx.get(kk); };
-  const vsrc = []; // {p, a, b, v}
-  const lin = []; // {a, b, g, p}
-  const nl = []; // nonlinear
-  for (const p of c.parts) {
-    const k = pins.get(p.id), val = parseSI(p.value);
-    switch (p.type) {
-      case 'resistor': case 'lamp': case 'motor': case 'buzzer': lin.push({ a: I(k[0]), b: I(k[1]), g: 1 / Math.max(1e-3, isFinite(val) ? val : 1e3), p }); break;
-      case 'pot': { const R = Math.max(1e-3, isFinite(val) ? val : 1e4), t = Math.min(1, Math.max(0, +(p.pos ?? 0.5))); lin.push({ a: I(k[0]), b: I(k[2]), g: 1 / Math.max(1e-3, R * t), p, part: 'a' }); lin.push({ a: I(k[2]), b: I(k[1]), g: 1 / Math.max(1e-3, R * (1 - t)), p, part: 'b' }); break; }
-      case 'capacitor': lin.push({ a: I(k[0]), b: I(k[1]), g: 1e-12, p }); break;
-      case 'inductor': lin.push({ a: I(k[0]), b: I(k[1]), g: 1e3, p }); break;
-      case 'switch': lin.push({ a: I(k[0]), b: I(k[1]), g: p.on ? 1e3 : 1e-12, p }); break;
-      case 'button': lin.push({ a: I(k[0]), b: I(k[1]), g: pressed.has(p.id) ? 1e3 : 1e-12, p }); break;
-      case 'voltmeter': lin.push({ a: I(k[0]), b: I(k[1]), g: 1e-7, p }); break;
-      case 'battery': vsrc.push({ p, a: I(k[0]), b: I(k[1]), v: isFinite(val) ? val : 0, rs: 0.05 }); break;
-      case 'vcc': vsrc.push({ p, a: I(k[0]), b: -1, v: isFinite(val) ? val : 0, rs: 0 }); break;
-      case 'ammeter': vsrc.push({ p, a: I(k[0]), b: I(k[1]), v: 0, rs: 0 }); break;
-      case 'diode': case 'led': nl.push({ p, a: I(k[0]), b: I(k[1]), m: diodeModel(p), vd: 0 }); break;
-      case 'npn': nl.push({ p, npn: true, B: I(k[0]), C: I(k[1]), E: I(k[2]), beta: +(p.beta || 150), vbe: 0, vbc: 0 }); break;
-      default: break;
-    }
-  }
-  const N = n + vsrc.length;
-  let x = new Array(N).fill(0);
-  const v = (i) => (i < 0 ? 0 : x[i]);
-  const gmin = 1e-12;
-  let iter = 0, conv = false;
-  for (; iter < 300 && !conv; iter++) {
-    const A = Array.from({ length: N }, () => new Array(N).fill(0)), b = new Array(N).fill(0);
-    const G = (a, c2, g) => { if (a >= 0) A[a][a] += g; if (c2 >= 0) A[c2][c2] += g; if (a >= 0 && c2 >= 0) { A[a][c2] -= g; A[c2][a] -= g; } };
-    const Ieq = (a, c2, i) => { if (a >= 0) b[a] -= i; if (c2 >= 0) b[c2] += i; }; // current i flowing a→c2 through the element
-    for (let i = 0; i < n; i++) A[i][i] += gmin;
-    for (const e of lin) G(e.a, e.b, e.g);
-    vsrc.forEach((s, j) => { const r = n + j; if (s.a >= 0) { A[s.a][r] += 1; A[r][s.a] += 1; } if (s.b >= 0) { A[s.b][r] -= 1; A[r][s.b] -= 1; } A[r][r] -= s.rs; b[r] = s.v; });
-    for (const d of nl) {
-      if (!d.npn) {
-        const { n: nn, Is } = d.m, nVt = nn * VT;
-        const vd = d.vd, ex = Math.exp(Math.min(vd / nVt, 80));
-        const id = Is * (ex - 1), gd = Is * ex / nVt + gmin;
-        G(d.a, d.b, gd); Ieq(d.a, d.b, id - gd * vd);
-      } else {
-        const Is = 1e-14, bf = d.beta, br = 1;
-        const ebe = Math.exp(Math.min(d.vbe / VT, 80)), ebc = Math.exp(Math.min(d.vbc / VT, 80));
-        const If = Is * (ebe - 1), Ir = Is * (ebc - 1), gf = Is * ebe / VT, gr = Is * ebc / VT;
-        // terminal currents (into the device): Ic = If - Ir - Ir/br ; Ib = If/bf + Ir/br ; Ie = -(Ic+Ib)
-        const Ic = If - Ir * (1 + 1 / br), Ib = If / bf + Ir / br;
-        // linearise: Ic(vbe, vbc), Ib(vbe, vbc)
-        const dIc_dvbe = gf, dIc_dvbc = -gr * (1 + 1 / br), dIb_dvbe = gf / bf, dIb_dvbc = gr / br;
-        const stamp = (row, i0, dvbe, dvbc) => {
-          // current i0 + dvbe*(Vb-Ve - vbe) + dvbc*(Vb-Vc - vbc) leaves node `row` into the device
-          const cst = i0 - dvbe * d.vbe - dvbc * d.vbc;
-          if (row < 0) return;
-          if (d.B >= 0) A[row][d.B] += dvbe + dvbc;
-          if (d.E >= 0) A[row][d.E] -= dvbe;
-          if (d.C >= 0) A[row][d.C] -= dvbc;
-          b[row] -= cst;
-        };
-        stamp(d.C, Ic, dIc_dvbe, dIc_dvbc);
-        stamp(d.B, Ib, dIb_dvbe, dIb_dvbc);
-        stamp(d.E, -(Ic + Ib), -(dIc_dvbe + dIb_dvbe), -(dIc_dvbc + dIb_dvbc));
-        for (const [p1, p2] of [[d.B, d.E], [d.B, d.C], [d.C, d.E]]) G(p1, p2, gmin);
-      }
-    }
-    const xn = solveLinear(A, b);
-    if (!xn) return { ok: false, error: 'The circuit could not be solved (a loop of ideal sources or switches?)', V: new Map(), parts: new Map(), warnings: [] };
-    let dmax = 0;
-    for (let i = 0; i < N; i++) dmax = Math.max(dmax, Math.abs(xn[i] - x[i]));
-    x = xn;
-    conv = dmax < 1e-7 && iter > 0;
-    for (const d of nl) {
-      if (!d.npn) { const nv = v(d.a) - v(d.b), nVt = d.m.n * VT; const lim = pnjlim(nv, d.vd, nVt); if (Math.abs(lim - nv) > 1e-9) conv = false; d.vd = lim; }
-      else {
-        const nbe = v(d.B) - v(d.E), nbc = v(d.B) - v(d.C);
-        const lbe = pnjlim(nbe, d.vbe, VT), lbc = pnjlim(nbc, d.vbc, VT);
-        if (Math.abs(lbe - nbe) > 1e-9 || Math.abs(lbc - nbc) > 1e-9) conv = false;
-        d.vbe = lbe; d.vbc = lbc;
-      }
-    }
-  }
-  const V = new Map([[ref, 0]]);
-  for (const [k, i] of idx) V.set(k, x[i]);
-  for (const [a, r] of alias) V.set(a, V.get(r) ?? 0);
-  const res = new Map();
-  const warnings = [];
-  for (const e of lin) {
-    const vv = v(e.a) - v(e.b), i = vv * e.g;
-    const prev = res.get(e.p.id);
-    if (e.p.type === 'pot') { const r = prev || { i: 0, v: 0, p: 0 }; r.p += vv * i; if (e.part === 'a') { r.i = i; } r.v = v(I(pins.get(e.p.id)[0])) - v(I(pins.get(e.p.id)[1])); res.set(e.p.id, r); }
-    else res.set(e.p.id, { i, v: vv, p: vv * i });
-  }
-  vsrc.forEach((s, j) => { const i = -x[n + j]; const vv = v(s.a) - v(s.b); res.set(s.p.id, { i, v: vv, p: vv * i }); });
-  for (const d of nl) {
-    if (!d.npn) { const vv = v(d.a) - v(d.b), i = d.m.Is * (Math.exp(Math.min(vv / (d.m.n * VT), 80)) - 1); res.set(d.p.id, { i, v: vv, p: vv * i }); }
-    else {
-      const Is = 1e-14, vbe = v(d.B) - v(d.E), vbc = v(d.B) - v(d.C);
-      const If = Is * (Math.exp(Math.min(vbe / VT, 80)) - 1), Ir = Is * (Math.exp(Math.min(vbc / VT, 80)) - 1);
-      const ic = If - 2 * Ir, ib = If / d.beta + Ir, vce = v(d.C) - v(d.E);
-      res.set(d.p.id, { i: ic, ib, v: vce, p: ic * vce + ib * vbe, sat: vce < 0.25 && ic > 1e-4 });
-    }
-  }
-  // warnings
-  for (const p of c.parts) {
-    const r = res.get(p.id); if (!r) continue;
-    if (p.type === 'battery' && Math.abs(r.i) > 5) warnings.push({ level: 'err', msg: `Short circuit across ${p.name} (${fmtSI(Math.abs(r.i), 'A')})`, ids: [p.id] });
-    if (p.type === 'vcc' && Math.abs(r.i) > 5) warnings.push({ level: 'err', msg: `Short circuit on ${p.name} rail`, ids: [p.id] });
-    if (p.type === 'led' && r.i > 0.03) warnings.push({ level: 'err', msg: `${p.name} would burn out: ${fmtSI(r.i, 'A')} (max ≈ 20 mA) — add a series resistor`, ids: [p.id] });
-    if (p.type === 'led' && r.v < -5) warnings.push({ level: 'warn', msg: `${p.name} is reverse-biased by ${fmtSI(-r.v, 'V')} (max ≈ 5 V)`, ids: [p.id] });
-    if ((p.type === 'resistor' || p.type === 'pot') && Math.abs(r.p) > (+p.watts || 0.25)) warnings.push({ level: 'warn', msg: `${p.name} dissipates ${fmtSI(Math.abs(r.p), 'W')} — more than its ${+p.watts || 0.25} W rating`, ids: [p.id] });
-    if (p.type === 'npn' && r.i > 0.6) warnings.push({ level: 'err', msg: `${p.name} collector current ${fmtSI(r.i, 'A')} is over its 600 mA limit`, ids: [p.id] });
-  }
-  return { ok: true, conv, iter, V, parts: res, warnings, pinNode: (p, k) => nd(pins.get(p.id)?.[k]) };
-}
-
-export function circuitIssues(c) {
-  const out = [];
-  const { deg } = netlist(c);
-  for (const p of c.parts) {
-    if (p.type === 'ground' || p.type === 'ic' || p.type === 'header') continue;
-    const pp = pinPos(p), names = partPins(p);
-    const open = pp.map((q, i) => ((deg.get(key(...q)) || 0) < 2 ? names[i][2] : null)).filter(Boolean);
-    if (open.length) out.push({ level: 'warn', msg: `${p.name}: pin${open.length > 1 ? 's' : ''} ${open.join(', ')} not connected`, ids: [p.id] });
-  }
-  return out;
-}
-
-export function spiceNetlist(c, title) {
-  const { nodeOf } = netlist(c);
-  const gnds = new Set(c.parts.filter((p) => p.type === 'ground').map((p) => nodeOf(pinPos(p)[0])));
-  const names = new Map(); let k = 1;
-  const N = (q) => { const n = nodeOf(q); if (gnds.has(n)) return '0'; if (!names.has(n)) names.set(n, String(k++)); return names.get(n); };
-  const lines = [`* ${title} — exported from LinesCAD`];
-  let models = new Set();
-  for (const p of c.parts) {
-    const q = pinPos(p).map(N), nm = String(p.name || p.id).replace(/\s+/g, '_');
-    switch (p.type) {
-      case 'resistor': case 'lamp': case 'motor': case 'buzzer': lines.push(`R${nm} ${q[0]} ${q[1]} ${p.value}`); break;
-      case 'pot': { const R = parseSI(p.value), t = +(p.pos ?? 0.5); lines.push(`R${nm}a ${q[0]} ${q[2]} ${Math.max(1e-3, R * t)}`, `R${nm}b ${q[2]} ${q[1]} ${Math.max(1e-3, R * (1 - t))}`); break; }
-      case 'capacitor': lines.push(`C${nm} ${q[0]} ${q[1]} ${p.value}`); break;
-      case 'inductor': lines.push(`L${nm} ${q[0]} ${q[1]} ${p.value}`); break;
-      case 'diode': lines.push(`D${nm} ${q[0]} ${q[1]} D1N4148`); models.add('.model D1N4148 D(Is=2.52n Rs=0.568 N=1.752)'); break;
-      case 'led': lines.push(`D${nm} ${q[0]} ${q[1]} LED_${p.value}`); models.add(`.model LED_${p.value} D(Is=1e-19 N=2 Rs=2)`); break;
-      case 'npn': lines.push(`Q${nm} ${q[1]} ${q[0]} ${q[2]} QNPN`); models.add(`.model QNPN NPN(Is=1e-14 Bf=${+(p.beta || 150)})`); break;
-      case 'battery': lines.push(`V${nm} ${q[0]} ${q[1]} DC ${parseSI(p.value)}`); break;
-      case 'vcc': lines.push(`V${nm} ${q[0]} 0 DC ${parseSI(p.value)}`); break;
-      case 'ammeter': lines.push(`V${nm} ${q[0]} ${q[1]} DC 0`); break;
-      case 'switch': lines.push(`R${nm} ${q[0]} ${q[1]} ${p.on ? '1m' : '1T'}`); break;
-      case 'button': lines.push(`R${nm} ${q[0]} ${q[1]} 1T`); break;
-      default: break;
-    }
-  }
-  return [...lines, ...models, '.op', '.end', ''].join('\n');
-}
 
 // ================================================================ workspace UI
 export class Electronics {
@@ -458,6 +41,9 @@ export class Electronics {
     this.place = null; // {kind:'dev'|'part', type, rot}
     this.views = { network: { x: 0, y: 0, k: 1, init: false }, circuit: { x: 0, y: 0, k: 1.6, init: false } };
     this.sim = true;
+    this.speed = 1; // simulated seconds per real second
+    this.looks = { network: 'real', circuit: 'real' };
+    try { Object.assign(this.looks, JSON.parse(localStorage.getItem('linescad.elecLooks') || '{}')); } catch { /* defaults */ }
     this.pressed = new Set();
     this.trace = null;
     this.root = el('div', { id: 'elec', hidden: true });
@@ -517,14 +103,22 @@ export class Electronics {
       r.append(
         group('Tools', t('select', 'Select', 'select', 'Select and move (Esc). Drag from a pin to draw a wire.', 'select'), t('wire', 'Wire', 'wire', 'Draw wires (W): click points, click a pin or double-click to finish, / flips the bend', 'poly'),
           btn('move', 'Rotate', () => this.rotate(), { disabled: !this.sel.size && !this.place, title: 'Rotate the selection 90° (R)' })),
-        group('Simulate', btn('run', this.sim ? 'Live: on' : 'Live: off', () => { this.sim = !this.sim; this.refresh(); this.app.renderRibbon(); }, { on: this.sim, icon: 'circuit', title: 'Live DC simulation (F5): voltages, currents, LEDs and lamps light up; click switches and buttons to operate them' })),
+        group('Simulate', btn('run', this.sim ? 'Live: on' : 'Live: off', () => { this.sim = !this.sim; this.refresh(); this.app.renderRibbon(); }, { on: this.sim, icon: 'circuit', title: 'Live simulation (F5): runs the circuit in real time — capacitors charge, timers oscillate, motors spin up, LEDs and bulbs light; click switches and buttons to operate them' }),
+          btn('clock', `Speed ${this.speed >= 1 ? this.speed : this.speed.toString().replace(/^0/, '')}×`, (e) => this.speedMenu(e.currentTarget), { title: 'Simulation speed: real time, slow motion (to watch fast circuits) or fast-forward' }),
+          btn('undo', 'Restart', () => this.resetSim(), { title: 'Discharge everything and restart the simulation from t = 0' })),
       );
     }
+    r.append(group('View', btn(this.real ? 'render' : 'design', this.real ? 'Realistic' : net ? 'Diagram' : 'Schematic', () => this.setLook(this.real ? 'plain' : 'real'), { on: this.real, title: net ? 'Realistic: front panels with real ports, LEDs and patch leads · Diagram: clean topology tiles' : 'Realistic: the actual components and jumper wires · Schematic: standard circuit symbols' })));
     r.append(
       group('Edit', btn('cancel', 'Delete', () => this.del(), { disabled: !this.sel.size, title: 'Delete the selection (Del)' }), btn('fit', 'Fit', () => this.fit(), { title: 'Fit all (F6)' })),
       group('Output', btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: net ? 'PNG / SVG drawing, bill of materials (CSV)' : 'PNG / SVG schematic, bill of materials (CSV), SPICE netlist' })),
     );
   }
+  speedMenu(anchor) {
+    const r = anchor.getBoundingClientRect();
+    this.app.contextMenu(r.left, r.bottom + 4, [[0.01, '0.01× (slow motion)'], [0.1, '0.1×'], [1, '1× real time'], [10, '10× fast-forward']].map(([v, l]) => [`${this.speed === v ? '✓ ' : ''}${l}`, () => { this.speed = v; this.app.renderRibbon(); }]));
+  }
+  resetSim() { this.live = null; this._simCache = null; this.render(); this.renderProps(); }
   setTool(t) { this.tool = t; this.place = null; this.wire = null; this.conn = null; if (t !== 'trace') this.trace = null; this.render(); this.renderHint(); this.app.renderRibbon(); }
 
   // ------------------------------------------------------------ library
@@ -546,7 +140,7 @@ export class Electronics {
         for (const [k, d] of items) {
           const b = el('button', { class: 'el-tile' + (this.place?.type === k ? ' on' : ''), title: `${d.label} — click, then click on the drawing to place` });
           b.innerHTML = net ? `<svg viewBox="0 0 40 40" width="34" height="34"><rect x="2" y="2" width="36" height="36" rx="9" fill="${d.color}"/><g transform="translate(8 8)" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${G[d.glyph]}"/></g></svg>`
-            : `<svg viewBox="-40 -40 80 80" width="40" height="34">${this.symbol({ type: k, x: 0, y: 0, rot: 0, value: d.value, ...(d.extra || {}) }, { col: 'currentColor', lib: true })}</svg>`;
+            : `<svg viewBox="${k === 'timer' || k === 'relay' ? '-55 -50 110 100' : '-40 -40 80 80'}" width="40" height="34">${this.real ? partArt({ type: k, x: 0, y: 0, rot: 0, value: d.value, ...(d.extra || {}) }, { lib: true }) : this.symbol({ type: k, x: 0, y: 0, rot: 0, value: d.value, ...(d.extra || {}) }, { col: 'currentColor', lib: true })}</svg>`;
           b.append(el('span', { text: d.label }));
           b.addEventListener('click', () => { this.place = { kind: net ? 'dev' : 'part', type: k, rot: 0 }; this.tool = 'select'; this.sel.clear(); this.renderLib(); this.render(); this.renderHint(); this.svg.focus?.(); });
           grid.append(b);
@@ -576,8 +170,11 @@ export class Electronics {
   snap(p) { const g = this.tab === 'network' ? 10 : 10; return [Math.round(p[0] / g) * g, Math.round(p[1] / g) * g]; }
   bounds() {
     const xs = [], ys = [];
-    if (this.tab === 'network') for (const d of this.net.devices) { xs.push(d.x - DEV_W / 2, d.x + DEV_W / 2); ys.push(d.y - DEV_H / 2, d.y + DEV_H / 2 + 14); }
-    else { for (const p of this.circ.parts) for (const q of pinPos(p)) { xs.push(q[0] - 30, q[0] + 30); ys.push(q[1] - 30, q[1] + 30); } for (const w of this.circ.wires) for (const q of w.pts) { xs.push(q[0]); ys.push(q[1]); } }
+    if (this.tab === 'network') for (const d of this.net.devices) { const b = this.devBox(d); xs.push(d.x - b.w / 2 - 12, d.x + b.w / 2 + 12); ys.push(d.y - b.h / 2 - b.top, d.y + b.h / 2 + 30); }
+    else {
+      for (const p of this.circ.parts) { for (const q of pinPos(p)) { xs.push(q[0] - 30, q[0] + 30); ys.push(q[1] - 30, q[1] + 30); } if (p.type === 'scope') { xs.push(p.x - 30, p.x + 130); ys.push(p.y - 130); } }
+      for (const w of this.circ.wires) for (const q of w.pts) { xs.push(q[0]); ys.push(q[1]); }
+    }
     if (!xs.length) return null;
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
@@ -605,53 +202,114 @@ export class Electronics {
     this.renderHint();
   }
 
+  get real() { return this.looks[this.tab] === 'real'; }
+  setLook(v) { this.looks[this.tab] = v; try { localStorage.setItem('linescad.elecLooks', JSON.stringify(this.looks)); } catch { /* storage off */ } this.renderLib(); this.render(); this.app.renderRibbon(); }
+  // device footprint for hit-testing / bounds in the current look
+  devBox(d) { if (!this.real) return { w: DEV_W, h: DEV_H, top: 0 }; const g = devGeom(d); return { w: g.w, h: g.h, top: g.top || 0 }; }
+  // where a link attaches to a device: [x, y, dir, kind]
+  linkEnd(d, port) {
+    if (!this.real) return [d.x, d.y, 0, null];
+    const g = devGeom(d);
+    if (port && g.port) { const [x, y, dir, kind] = g.port(port); return [d.x + x, d.y + y, dir, kind]; }
+    return [d.x, d.y, 1, null];
+  }
+
   netMarkup({ T, sel, live }) {
-    const net = this.net, out = [];
+    const net = this.net, out = [], real = this.real;
     const byId = new Map(net.devices.map((d) => [d.id, d]));
     const issues = live ? netIssues(net) : [];
-    const bad = new Set(issues.filter((i) => i.level !== 'info').flatMap((i) => i.ids));
+    const bad = new Set(issues.filter((i) => i.level === 'err').flatMap((i) => i.ids));
     const tr = this.trace;
+    const stp = spanningTree(net);
+    const speeds = new Map(net.links.map((l) => [l.id, linkSpeed(net, l)]));
+    const font = 'font-family="Segoe UI, sans-serif"';
+    const pill = (x, y, s, col) => `<g pointer-events="none"><rect x="${x - (s.length * 2.9 + 5)}" y="${y - 7}" width="${s.length * 5.8 + 10}" height="13" rx="6.5" fill="${T.card}" stroke="${col}" stroke-width="1"/><text x="${x}" y="${y + 3}" font-size="8.5" font-weight="600" text-anchor="middle" fill="${col}" ${font}>${esc(s)}</text></g>`;
+    // per-device port state (lit LEDs, PoE)
+    const portState = new Map(net.devices.map((d) => [d.id, new Map()]));
+    for (const l of net.links) {
+      if (l.media === 'wifi') continue;
+      const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b) continue;
+      const sp = speeds.get(l.id).mbps, blocked = stp.blocked.has(l.id);
+      if (l.pa) portState.get(a.id).set(l.pa, sp ? { mbps: sp, poe: !!spec(a).poe && !!spec(b).pd && b.powered !== 'adapter', blocked } : null);
+      if (l.pb) portState.get(b.id).set(l.pb, sp ? { mbps: sp, poe: !!spec(b).poe && !!spec(a).pd && a.powered !== 'adapter', blocked } : null);
+    }
+    const devs = [], links = [], plugs = [], labels = [];
     // links
     for (const l of net.links) {
       const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b) continue;
-      const on = sel.has(l.id), traced = tr?.links?.includes(l.id);
-      const wifi = l.media === 'wifi', fibre = l.media === 'fibre';
-      const col = traced ? T.hot : on ? T.sel : bad.has(l.id) ? T.err : fibre ? '#d9822b' : VLAN_COL[(+l.vlan || 1) % VLAN_COL.length] || T.link;
-      out.push(`<g data-kind="link" data-id="${l.id}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="12"/>
-        <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${on || traced ? 3.5 : fibre ? 3 : 2.2}" ${wifi ? 'stroke-dasharray="3 5" stroke-linecap="round"' : ''}/></g>`);
-      // port numbers near each end + length in the middle
+      const on = sel.has(l.id), traced = tr?.links?.includes(l.id), blocked = stp.blocked.has(l.id);
+      const wifi = l.media === 'wifi', sp = speeds.get(l.id);
+      const hi = traced ? T.hot : on ? T.sel : null;
+      if (real) {
+        if (wifi) {
+          const ap = spec(a).ap ? a : b, cl = ap === a ? b : a;
+          const d = `M${ap.x} ${ap.y}L${cl.x} ${cl.y}`;
+          links.push(`<g data-kind="link" data-id="${l.id}"><path d="${d}" stroke="transparent" stroke-width="12"/><path d="${d}" stroke="${hi || (bad.has(l.id) ? T.err : '#8f7ff5')}" stroke-width="${hi ? 3 : 2}" stroke-dasharray="1 6" stroke-linecap="round" fill="none" opacity="0.9"/>
+            ${[10, 16, 22].map((r, i) => { const ang = Math.atan2(ap.y - cl.y, ap.x - cl.x) * 180 / Math.PI; return `<path d="M${r} ${-r * 0.6}A${r} ${r} 0 0 1 ${r} ${r * 0.6}" transform="translate(${cl.x} ${cl.y}) rotate(${ang})" stroke="#8f7ff5" stroke-width="1.6" fill="none" opacity="${0.9 - i * 0.25}"/>`; }).join('')}</g>`);
+          if (live) links.push(pill((a.x + b.x) / 2, (a.y + b.y) / 2, `Wi-Fi ${fmtSpeed(sp.mbps)}`, '#7f6df2'));
+          continue;
+        }
+        const [ax, ay, ad, ak] = this.linkEnd(a, l.pa), [bx, by, bd, bk] = this.linkEnd(b, l.pb);
+        const da = ad || (by >= ay ? 1 : -1), db = bd || (ay >= by ? 1 : -1);
+        const d = cablePath([ax, ay], [bx, by], da, db);
+        links.push(`<g data-kind="link" data-id="${l.id}"><path d="${d}" stroke="transparent" stroke-width="14" fill="none"/>${cableArt(d, l.media, { hi, blocked, bad: bad.has(l.id) || !sp.mbps })}</g>`);
+        if (ak) plugs.push(plugArt(ax, ay, da, l.media, ak)); if (bk) plugs.push(plugArt(bx, by, db, l.media, bk));
+        // midpoint of the Bézier for the speed tag
+        const s1 = Math.max(26, Math.min(140, Math.hypot(bx - ax, by - ay) * 0.35)), sag = Math.min(60, Math.hypot(bx - ax, by - ay) * 0.12);
+        const mx = (ax + bx) / 2, my = (ay + 3 * (ay + da * s1 + sag) + 3 * (by + db * s1 + sag) + by) / 8;
+        if (live || blocked) links.push(pill(mx, my, blocked ? 'STP blocked' : sp.mbps ? `${fmtSpeed(sp.mbps)}${l.len ? ` · ${l.len} m` : ''}` : 'no link', blocked ? '#d9822b' : !sp.mbps ? T.err : sp.mbps >= 1000 ? T.ok : '#c98a0c'));
+        continue;
+      }
+      // diagram look
+      const fibre = MEDIA[l.media]?.kind === 'fibre';
+      const col = hi || (bad.has(l.id) || !sp.mbps ? T.err : fibre ? '#18a5b4' : VLAN_COL[(+l.vlan || 1) % VLAN_COL.length] || T.link);
+      links.push(`<g data-kind="link" data-id="${l.id}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="12"/>
+        <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${hi ? 3.5 : sp.mbps >= 10000 ? 3.4 : 2.2}" ${wifi ? 'stroke-dasharray="3 5" stroke-linecap="round"' : blocked ? 'stroke-dasharray="8 5"' : ''}/></g>`);
       const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
       const off = Math.min(L / 2 - 6, 62);
-      if (!wifi) for (const [d, port, s] of [[a, l.pa, 1], [b, l.pb, -1]]) {
-        if (!port || NET_TYPES[d.type]?.ports <= 2) continue;
-        const px = d.x + ux * off * s, py = d.y + uy * off * s;
-        out.push(`<g pointer-events="none"><rect x="${px - 9}" y="${py - 7}" width="18" height="14" rx="3" fill="${T.card}" stroke="${col}" stroke-width="1"/><text x="${px}" y="${py + 3.5}" font-size="9" text-anchor="middle" fill="${T.fg2}" font-family="Segoe UI, sans-serif">${port}</text></g>`);
+      if (!wifi) for (const [d, port, sg] of [[a, l.pa, 1], [b, l.pb, -1]]) {
+        if (!port || devPorts(d) <= 2) continue;
+        const px = d.x + ux * off * sg, py = d.y + uy * off * sg, nm = portName(d, port), wd = Math.max(18, nm.length * 6 + 6);
+        links.push(`<g pointer-events="none"><rect x="${px - wd / 2}" y="${py - 7}" width="${wd}" height="14" rx="3" fill="${T.card}" stroke="${col}" stroke-width="1"/><text x="${px}" y="${py + 3.5}" font-size="9" text-anchor="middle" fill="${T.fg2}" ${font}>${esc(nm)}</text></g>`);
       }
-      if (l.len) out.push(`<text x="${(a.x + b.x) / 2 - uy * 10}" y="${(a.y + b.y) / 2 + ux * 10 + 3}" font-size="9.5" text-anchor="middle" fill="${T.fg2}" pointer-events="none" font-family="Segoe UI, sans-serif">${esc(l.len)} m</text>`);
+      if (live || l.len) links.push(`<text x="${(a.x + b.x) / 2 - uy * 11}" y="${(a.y + b.y) / 2 + ux * 11 + 3}" font-size="9.5" text-anchor="middle" fill="${blocked ? '#d9822b' : T.fg2}" pointer-events="none" ${font}>${esc(blocked ? 'STP blocked' : [sp.mbps ? fmtSpeed(sp.mbps) + 'b/s' : 'no link', l.len ? `${l.len} m` : ''].filter(Boolean).join(' · '))}</text>`);
     }
-    if (this.conn?.a && this.conn.to) { const a = byId.get(this.conn.a); if (a) out.push(`<line x1="${a.x}" y1="${a.y}" x2="${this.conn.to[0]}" y2="${this.conn.to[1]}" stroke="${T.sel}" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/>`); }
+    if (this.conn?.a && this.conn.to) { const a = byId.get(this.conn.a); if (a) links.push(`<line x1="${a.x}" y1="${a.y}" x2="${this.conn.to[0]}" y2="${this.conn.to[1]}" stroke="${T.sel}" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/>`); }
     // devices
     for (const d of net.devices) {
-      const t = NET_TYPES[d.type] || NET_TYPES.pc, on = sel.has(d.id), traced = tr?.devs?.includes(d.id);
-      const x = d.x - DEV_W / 2, y = d.y - DEV_H / 2;
+      const t = spec(d), on = sel.has(d.id), traced = tr?.devs?.includes(d.id);
+      const box = this.devBox(d);
       const ports = devPorts(d), used = portsUsed(net, d);
-      const stroke = traced ? T.hot : on ? T.sel : bad.has(d.id) ? T.err : T.cardLine;
-      out.push(`<g data-kind="dev" data-id="${d.id}" ${live ? 'style="cursor:move"' : ''}>
-        <rect x="${x}" y="${y}" width="${DEV_W}" height="${DEV_H}" rx="10" fill="${T.card}" stroke="${stroke}" stroke-width="${on || traced ? 2.4 : 1.2}" filter="url(#shadow)"/>
+      const stroke = traced ? T.hot : on ? T.sel : bad.has(d.id) ? T.err : null;
+      const sub = t.wan ? `${d.isp ?? t.isp} Mb/s plan` : d.ip ? `${d.ip}/${d.prefix || 24}` : ports > 2 ? `${used}/${ports} ports` : t.label;
+      const handle = live ? `<circle data-kind="handle" data-id="${d.id}" cx="${d.x + box.w / 2 + (real ? 6 : 0)}" cy="${d.y}" r="5.5" fill="${T.sel}" stroke="${T.card}" stroke-width="2" style="cursor:crosshair" class="el-handle"/>` : '';
+      if (real) {
+        devs.push(`<g data-kind="dev" data-id="${d.id}" ${live ? 'style="cursor:move"' : ''}>
+          <rect x="${d.x - box.w / 2 - 12}" y="${d.y - box.h / 2 - 6 - box.top}" width="${box.w + 24}" height="${box.h + 34 + box.top}" fill="${on || traced ? (stroke + '18') : 'transparent'}" rx="8" ${stroke ? `stroke="${stroke}" stroke-width="1.6" stroke-dasharray="${on || traced ? '0' : '4 3'}"` : ''}/>
+          <g transform="translate(${d.x} ${d.y})" filter="url(#shadow)">${devArt(d, { ports: portState.get(d.id) })}</g>${handle}</g>`);
+        // labels go on top of the patch leads, with a halo so they stay readable
+        labels.push(`<g pointer-events="none" stroke="${T.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke"><text x="${d.x}" y="${d.y + box.h / 2 + 14}" font-size="11" font-weight="600" text-anchor="middle" fill="${T.fg}" ${font}>${esc(d.name)}</text>
+          <text x="${d.x}" y="${d.y + box.h / 2 + 25}" font-size="9" text-anchor="middle" fill="${T.fg2}" ${font}>${esc(sub)}${+d.vlan > 1 ? ` · VLAN ${+d.vlan}` : ''}</text></g>`);
+        continue;
+      }
+      const x = d.x - DEV_W / 2, y = d.y - DEV_H / 2;
+      devs.push(`<g data-kind="dev" data-id="${d.id}" ${live ? 'style="cursor:move"' : ''}>
+        <rect x="${x}" y="${y}" width="${DEV_W}" height="${DEV_H}" rx="10" fill="${T.card}" stroke="${stroke || T.cardLine}" stroke-width="${on || traced ? 2.4 : 1.2}" filter="url(#shadow)"/>
         <rect x="${d.x - 17}" y="${y + 8}" width="34" height="34" rx="8" fill="${t.color}"/>
         <g transform="translate(${d.x - 12} ${y + 13})" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${G[t.glyph]}"/></g>
-        <text x="${d.x}" y="${y + 55}" font-size="11" font-weight="600" text-anchor="middle" fill="${T.fg}" font-family="Segoe UI, sans-serif">${esc(d.name)}</text>
-        <text x="${d.x}" y="${y + 68}" font-size="9.5" text-anchor="middle" fill="${T.fg2}" font-family="Segoe UI, sans-serif">${esc(d.ip ? `${d.ip}/${d.prefix || 24}` : t.ports > 2 && isFinite(ports) ? `${used}/${ports} ports` : t.label)}</text>
-        ${isFinite(ports) && ports > 2 && d.ip ? `<text x="${x + DEV_W - 6}" y="${y + 14}" font-size="8.5" text-anchor="end" fill="${used > ports ? T.err : T.fg2}" font-family="Segoe UI, sans-serif">${used}/${ports}</text>` : ''}
-        ${+d.vlan > 1 ? `<rect x="${x + 5}" y="${y + 5}" width="22" height="12" rx="3" fill="${VLAN_COL[+d.vlan % VLAN_COL.length]}"/><text x="${x + 16}" y="${y + 14}" font-size="8" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif">V${+d.vlan}</text>` : ''}
-        ${live ? `<circle data-kind="handle" data-id="${d.id}" cx="${x + DEV_W}" cy="${d.y}" r="5.5" fill="${T.sel}" stroke="${T.card}" stroke-width="2" style="cursor:crosshair" class="el-handle"/>` : ''}
-      </g>`);
+        <text x="${d.x}" y="${y + 55}" font-size="11" font-weight="600" text-anchor="middle" fill="${T.fg}" ${font}>${esc(d.name)}</text>
+        <text x="${d.x}" y="${y + 68}" font-size="9.5" text-anchor="middle" fill="${T.fg2}" ${font}>${esc(sub)}</text>
+        ${ports > 2 && d.ip ? `<text x="${x + DEV_W - 6}" y="${y + 14}" font-size="8.5" text-anchor="end" fill="${T.fg2}" ${font}>${used}/${ports}</text>` : ''}
+        ${+d.vlan > 1 ? `<rect x="${x + 5}" y="${y + 5}" width="22" height="12" rx="3" fill="${VLAN_COL[+d.vlan % VLAN_COL.length]}"/><text x="${x + 16}" y="${y + 14}" font-size="8" text-anchor="middle" fill="#fff" ${font}>V${+d.vlan}</text>` : ''}
+        ${handle}</g>`);
     }
     if (live && this.place && this.mouse) {
       const t = NET_TYPES[this.place.type], [px, py] = this.snap(this.mouse);
-      out.push(`<g opacity="0.55" pointer-events="none"><rect x="${px - DEV_W / 2}" y="${py - DEV_H / 2}" width="${DEV_W}" height="${DEV_H}" rx="10" fill="${T.card}" stroke="${T.sel}" stroke-dasharray="4 3"/><rect x="${px - 17}" y="${py - DEV_H / 2 + 8}" width="34" height="34" rx="8" fill="${t.color}"/></g>`);
+      if (real) out.push(`<g opacity="0.6" pointer-events="none" transform="translate(${px} ${py})">${devArt({ type: this.place.type, id: 'ghost' })}</g>`);
+      else out.push(`<g opacity="0.55" pointer-events="none"><rect x="${px - DEV_W / 2}" y="${py - DEV_H / 2}" width="${DEV_W}" height="${DEV_H}" rx="10" fill="${T.card}" stroke="${T.sel}" stroke-dasharray="4 3"/><rect x="${px - 17}" y="${py - DEV_H / 2 + 8}" width="34" height="34" rx="8" fill="${t.color}"/></g>`);
     }
-    return out.join('');
+    // real look: hardware under the leads, plugs on top; diagram: lines under the tiles
+    return (real ? [...devs, ...links, ...plugs, ...labels] : [...links, ...devs]).join('') + out.join('');
   }
 
   // part symbol in its own coordinates (rotated by the caller's transform)
@@ -665,11 +323,25 @@ export class Electronics {
       case 'resistor': return `${lead(-30, -18)}<path d="M-18 0l3-7 6 14 6-14 6 14 6-14 6 14 3-7" ${s}/>${lead(18, 30)}`;
       case 'pot': return `${lead(-30, -18)}<path d="M-18 0l3-7 6 14 6-14 6 14 6-14 6 14 3-7" ${s}/>${lead(18, 30)}<path d="M0 -30V-12 M-4 -17l4 5 4-5" ${s}/>`;
       case 'capacitor': return `${lead(-30, -4)}<path d="M-4 -12V12 M4 -12V12" ${s} stroke-width="2.6"/>${lead(4, 30)}`;
+      case 'ecap': return `${lead(-30, -4)}<path d="M-4 -12V12" ${s} stroke-width="2.6"/><path d="M8 -12q-6 12 0 24" ${s} stroke-width="2.4"/>${lead(5, 30)}${txt(-12, -8, '+', 10)}`;
+      case 'zener': return `${lead(-30, -8)}<path d="M-8 -9V9L8 0Z" ${s} fill="${col}"/><path d="M4 -12L8 -9V9L12 12" ${s}/>${lead(8, 30)}`;
+      case 'nmos': return `${lead(-30, -10)}<circle cx="2" cy="0" r="18" ${s} stroke-width="1.5"/><path d="M-10 -10V10 M-5 -12V-6 M-5 -3V3 M-5 6V12 M-5 -9H10V-30 M-5 9H10V30 M-5 0H10V9" ${s}/><path d="M-5 0l6 -3v6z" fill="${col}" stroke="none"/>`;
+      case 'timer': {
+        let m = `<rect x="-34" y="-44" width="68" height="88" rx="3" ${s} fill="${lib ? 'none' : (T?.card || 'none')}"/>${lib ? '' : txt(0, -30, '555', 11)}`;
+        for (const [x, y, nm] of partPins(p)) { m += `<path d="M${x} ${y}H${x < 0 ? -34 : 34}" ${s}/>`; if (!lib) m += txt(x < 0 ? -30 : 30, y + 3.5, nm, 7, x < 0 ? 'start' : 'end'); }
+        return m;
+      }
+      case 'relay': {
+        const on = r?.on && !lib;
+        return `<path d="M-40 -20H-24V-12 M-40 20H-24V12" ${s}/><rect x="-30" y="-12" width="12" height="24" ${s}/><path d="M-30 8L-18 -8" ${s} stroke-width="1.2"/>
+          <path d="M-18 0H-2" ${s} stroke-dasharray="2 3"/><path d="M40 20H20V12 M40 -20H26 M40 0H26" ${s}/><path d="M20 12L${on ? '26 -18' : '26 2'}" ${s}/><circle cx="26" cy="-20" r="1.8" fill="${col}"/><circle cx="26" cy="0" r="1.8" fill="${col}"/>`;
+      }
+      case 'scope': return `${lead(-30, -12)}<path d="M-12 -6h18l6 6 -6 6h-18z" ${s}/><path d="M-8 2l3 -5 3 5 3 -5" ${s} stroke-width="1.2"/>`;
       case 'inductor': return `${lead(-30, -20)}<path d="M-20 0a5 5 0 0110 0a5 5 0 0110 0a5 5 0 0110 0a5 5 0 0110 0" ${s}/>${lead(20, 30)}`;
       case 'diode': return `${lead(-30, -8)}<path d="M-8 -9V9L8 0Z" ${s} fill="${col}"/><path d="M8 -9V9" ${s}/>${lead(8, 30)}`;
       case 'led': {
         const [c] = LED_COL[p.value] || LED_COL.red;
-        const lit = r && !lib ? Math.max(0, Math.min(1, I / 0.012)) : 0;
+        const lit = r && !lib ? Math.max(0, Math.min(1, I / 0.015)) : 0;
         const burnt = r && I > 0.03;
         return `${lit > 0.02 ? `<circle r="${12 + lit * 6}" fill="${c}" opacity="${0.2 + lit * 0.45}"/><circle r="${10}" fill="url(#glow)" opacity="${lit}"/>` : ''}
           ${lead(-30, -8)}<path d="M-8 -9V9L8 0Z" ${s} fill="${lit > 0.02 ? c : lib ? 'none' : (T?.bg || 'none')}"/><path d="M8 -9V9" ${s}/>${lead(8, 30)}
@@ -682,12 +354,12 @@ export class Electronics {
       case 'switch': return `${lead(-30, -12)}<circle cx="-12" r="2.5" ${s}/><circle cx="12" r="2.5" ${s}/>${lead(12, 30)}<path d="${p.on ? 'M-10 -1L11 -2' : 'M-10 -1L10 -14'}" ${s}/>`;
       case 'button': { const dn = this.pressed?.has(p.id) && !lib; return `${lead(-30, -12)}<circle cx="-12" r="2.5" ${s}/><circle cx="12" r="2.5" ${s}/>${lead(12, 30)}<path d="M-13 ${dn ? -3 : -9}H13 M0 ${dn ? -3 : -9}V${dn ? -14 : -20} M-5 ${dn ? -14 : -20}H5" ${s}/>`; }
       case 'lamp': {
-        const lit = r && !lib ? Math.max(0, Math.min(1, Math.abs(r.p) / 2)) : 0;
+        const lit = r && !lib ? r.glow || 0 : 0;
         return `${lit > 0.02 ? `<circle r="${14 + lit * 14}" fill="#ffd34d" opacity="${0.2 + lit * 0.6}"/>` : ''}${lead(-30, -12)}<circle r="12" ${s} ${lit > 0.02 ? 'fill="#fff4c2"' : ''}/><path d="M-8.5 -8.5L8.5 8.5 M-8.5 8.5L8.5 -8.5" ${s}/>${lead(12, 30)}`;
       }
       case 'motor': {
-        const spin = r && !lib && Math.abs(I) > 0.02;
-        return `${lead(-30, -13)}<circle r="13" ${s}/>${txt(0, 4.5, 'M', 13)}${lead(13, 30)}${spin ? `<g><path d="M0 -18a18 18 0 0 1 16 9" ${s} stroke-width="1.5"/><path d="M16 -9l-1-5 M16 -9l-5 0" ${s} stroke-width="1.5"/><animateTransform attributeName="transform" type="rotate" from="0" to="${I > 0 ? 360 : -360}" dur="${Math.max(0.15, 0.06 / Math.abs(I)).toFixed(2)}s" repeatCount="indefinite"/></g>` : ''}`;
+        const rpm = r && !lib ? r.rpm || 0 : 0, spin = Math.abs(rpm) > 30;
+        return `${lead(-30, -13)}<circle r="13" ${s}/>${txt(0, 4.5, 'M', 13)}${lead(13, 30)}${spin ? `<g transform="rotate(${(r.ang || 0).toFixed(1)})"><path d="M0 -18a18 18 0 0 1 16 9" ${s} stroke-width="1.5"/><path d="M16 -9l-1-5 M16 -9l-5 0" ${s} stroke-width="1.5"/></g>` : ''}`;
       }
       case 'buzzer': { const on = r && !lib && Math.abs(I) > 0.005; return `${lead(-30, -10)}<path d="M-10 -10H10V10H-10Z" ${s}/><path d="M-6 -10a6 6 0 0 1 12 0" ${s}/>${lead(10, 30)}${on ? `<path d="M14 -14q4 4 0 8 M18 -18q7 8 0 16" ${s} stroke-width="1.4"><animate attributeName="opacity" values="1;0.2;1" dur="0.3s" repeatCount="indefinite"/></path>` : ''}`; }
       case 'voltmeter': case 'ammeter': {
@@ -716,13 +388,30 @@ export class Electronics {
     let vmax = 0; if (sim?.ok) for (const x of sim.V.values()) vmax = Math.max(vmax, Math.abs(x));
     const vcol = (q) => { if (!sim?.ok || vmax < 1e-6) return T.wire; const vv = sim.V.get(nodeOf(q)) ?? 0; const t = Math.max(0, Math.min(1, vv / vmax)); return `hsl(${Math.round(220 - 220 * t)} 75% ${document.documentElement.dataset.theme === 'dark' ? 62 : 45}%)`; };
     const bad = new Set((sim?.warnings || []).filter((w) => w.level === 'err').flatMap((w) => w.ids));
+    const real = this.real;
+    // realistic look: jumper wire colour per net (+ supply red, 0 V black, others from a wire kit)
+    const netKind = new Map();
+    if (real) {
+      for (const p of c.parts) {
+        const pp = pinPos(p);
+        if (p.type === 'vcc' || p.type === 'battery') netKind.set(nodeOf(pp[0]), 'pos');
+        if (p.type === 'ground' || (p.type === 'battery' && !c.parts.some((g) => g.type === 'ground'))) netKind.set(nodeOf(p.type === 'ground' ? pp[0] : pp[1]), 'gnd');
+      }
+      for (const p of c.parts) if (p.type === 'ground') netKind.set(nodeOf(pinPos(p)[0]), 'gnd');
+    }
+    const kitIdx = new Map();
+    const wireCol = (q) => { const n = nodeOf(q), k = netKind.get(n); if (k) return netColour(k); if (!kitIdx.has(n)) kitIdx.set(n, kitIdx.size); return netColour('sig', kitIdx.get(n)); };
     // wires
     for (const w of c.wires) {
       const on = sel.has(w.id), d = 'M' + w.pts.map((q) => q.join(' ')).join('L');
-      out.push(`<g data-kind="wire" data-id="${w.id}"><path d="${d}" stroke="transparent" stroke-width="10" fill="none"/><path d="${d}" stroke="${on ? T.sel : vcol(w.pts[0])}" stroke-width="${on ? 3 : 2}" fill="none" stroke-linejoin="round" stroke-linecap="round"/></g>`);
+      if (real) {
+        const wc = wireCol(w.pts[0]);
+        out.push(`<g data-kind="wire" data-id="${w.id}"><path d="${d}" stroke="transparent" stroke-width="12" fill="none"/><path d="${d}" stroke="${on ? T.sel : '#000'}" stroke-opacity="${on ? 1 : 0.35}" stroke-width="${on ? 6.5 : 5.2}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+          <path d="${d}" stroke="${wc}" stroke-width="3.8" fill="none" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" stroke="#fff" stroke-opacity="0.35" stroke-width="1" fill="none" stroke-linejoin="round" transform="translate(-0.7 -0.9)"/></g>`);
+      } else out.push(`<g data-kind="wire" data-id="${w.id}"><path d="${d}" stroke="transparent" stroke-width="10" fill="none"/><path d="${d}" stroke="${on ? T.sel : vcol(w.pts[0])}" stroke-width="${on ? 3 : 2}" fill="none" stroke-linejoin="round" stroke-linecap="round"/></g>`);
     }
-    // junction dots
-    for (const [k, n] of deg) if (n >= 3) { const [x, y] = k.split(',').map(Number); out.push(`<circle cx="${x}" cy="${y}" r="3.4" fill="${vcol([x, y])}" pointer-events="none"/>`); }
+    // junction dots (solder blobs in the realistic look)
+    for (const [k, n] of deg) if (n >= 3) { const [x, y] = k.split(',').map(Number); out.push(real ? `<circle cx="${x}" cy="${y}" r="3.6" fill="#c9ced4" stroke="#7d858e" stroke-width="0.8" pointer-events="none"/>` : `<circle cx="${x}" cy="${y}" r="3.4" fill="${vcol([x, y])}" pointer-events="none"/>`); }
     // parts
     for (const p of c.parts) {
       const on = sel.has(p.id), r = sim?.ok ? sim.parts.get(p.id) : null;
@@ -733,30 +422,36 @@ export class Electronics {
       const pp = partPins(p);
       const ys = pp.map((q) => rotP(q, p.rot || 0)[1]), xs = pp.map((q) => rotP(q, p.rot || 0)[0]);
       const vertical = (p.rot || 0) % 2 === 1;
-      const flat = !vertical && p.type !== 'npn' && p.type !== 'battery' && p.type !== 'vcc' && p.type !== 'ground' && p.type !== 'ic' && p.type !== 'header';
+      const flat = !vertical && !['npn', 'nmos', 'battery', 'vcc', 'ground', 'ic', 'header', 'timer', 'relay', 'scope'].includes(p.type);
       // label placement: above for horizontal parts, to the right for vertical ones
-      const lx = flat ? p.x : p.x + (p.type === 'ic' ? 0 : Math.max(...xs, 0) + 18), ly = flat ? p.y - 20 : p.type === 'ic' ? p.y + Math.min(...ys) - 22 : p.y - 4;
-      const anchor = flat || p.type === 'ic' ? 'middle' : 'start';
+      const boxed = p.type === 'ic' || p.type === 'timer' || p.type === 'relay';
+      const lx = flat ? p.x : p.x + (boxed ? 0 : Math.max(...xs, 0) + 18), ly = flat ? p.y - (real ? 24 : 20) : boxed ? p.y + Math.min(...ys) - (p.type === 'ic' ? 22 : 34) : p.y - 4;
+      const anchor = flat || boxed ? 'middle' : 'start';
       const t = (x, y, s, size, fill, w = 400) => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${w}" text-anchor="${anchor}" fill="${fill}" font-family="Segoe UI, sans-serif" pointer-events="none">${esc(s)}</text>`;
       out.push(`<g data-kind="part" data-id="${p.id}" ${live ? 'style="cursor:move"' : ''}>`);
       // hit area
       const hb = [Math.min(...xs, 0) - 8, Math.min(...ys, 0) - 14, Math.max(...xs, 0) + 8, Math.max(...ys, 0) + 14];
       out.push(`<rect x="${p.x + hb[0]}" y="${p.y + hb[1]}" width="${hb[2] - hb[0]}" height="${hb[3] - hb[1]}" fill="${on ? T.sel + '14' : 'transparent'}" rx="4"/>`);
-      out.push(`<g transform="translate(${p.x} ${p.y}) rotate(${rot})">${this.symbol(p, { col, r, T })}</g>`);
+      out.push(`<g transform="translate(${p.x} ${p.y}) rotate(${rot})">${real ? partArt(p, { r: live ? r : null, T, pressed: this.pressed?.has(p.id) }) : this.symbol(p, { col, r: live ? r : null, T })}</g>`);
+      if (real && (on || bad.has(p.id))) out.push(`<rect x="${p.x + hb[0] - 3}" y="${p.y + hb[1] - 3}" width="${hb[2] - hb[0] + 6}" height="${hb[3] - hb[1] + 6}" rx="6" fill="none" stroke="${on ? T.sel : T.err}" stroke-width="1.6" stroke-dasharray="${on ? '0' : '4 3'}" pointer-events="none"/>`);
+      if (p.type === 'scope') out.push(scopeScreen(p.x - 20, p.y - 124, sim?.hist?.get(p.id), Math.max(0.001, +p.span || 2), { T }));
       if (!def.noName) {
-        const val = p.type === 'led' ? `${p.value}` : p.type === 'switch' ? (p.on ? 'closed' : 'open') : def.unit && p.value !== '' ? `${p.value}${/[a-zA-Zµ]$/.test(p.value) && def.unit !== 'V' ? '' : ' '}${def.unit}` : p.value;
+        const val = p.type === 'led' ? `${p.value} LED` : p.type === 'switch' ? (p.on ? 'closed' : 'open') : p.type === 'battery' ? (BATTERIES[p.cell]?.label || `${p.value} V`) : p.type === 'resistor' && (+p.watts || 0.25) !== 0.25 ? `${p.value} Ω ${p.watts} W` : p.type === 'ecap' || p.type === 'capacitor' ? `${p.value}F ${p.vmax || PARTS[p.type].extra.vmax} V` : def.unit && p.value !== '' ? `${p.value}${/[a-zA-Zµ]$/.test(p.value) && def.unit !== 'V' ? '' : ' '}${def.unit}` : p.value;
         out.push(t(lx, ly + (flat ? 0 : -6), p.name, 10.5, T.fg, 600));
-        if (p.type !== 'vcc') out.push(t(lx, ly + (flat ? 40 : 7), val, 9.5, T.fg2));
+        if (p.type !== 'vcc' && p.type !== 'scope' && !boxed) out.push(t(lx, ly + (flat ? (real ? 46 : 40) : 7), val, 9.5, T.fg2));
       }
       // live readings
       if (r && live) {
         let s = null;
         if (p.type === 'voltmeter') s = fmtSI(r.v, 'V');
         else if (p.type === 'ammeter') s = fmtSI(r.i, 'A');
-        else if (['resistor', 'led', 'lamp', 'motor', 'diode', 'buzzer', 'battery', 'inductor', 'pot'].includes(p.type)) s = Math.abs(r.i) < 1e-6 ? '0 A' : fmtSI(Math.abs(r.i), 'A');
+        else if (['resistor', 'led', 'lamp', 'diode', 'zener', 'buzzer', 'battery', 'inductor', 'pot'].includes(p.type)) s = Math.abs(r.i) < 1e-6 ? '0 A' : fmtSI(Math.abs(r.i), 'A');
+        else if (p.type === 'motor') s = `${fmtSI(Math.abs(r.i), 'A')} · ${Math.round(Math.abs(r.rpm))} rpm`;
+        else if (p.type === 'capacitor' || p.type === 'ecap') s = fmtSI(r.v, 'V');
         else if (p.type === 'npn') s = r.i < 1e-6 ? 'off' : `Ic ${fmtSI(r.i, 'A')}${r.sat ? ' · sat' : ''}`;
+        else if (p.type === 'nmos') s = r.i < 1e-5 ? 'off' : `Id ${fmtSI(r.i, 'A')}`;
         if (s) {
-          const meter = p.type === 'voltmeter' || p.type === 'ammeter';
+          const meter = (p.type === 'voltmeter' || p.type === 'ammeter') && !real;
           const mx = flat ? p.x : lx, my = flat ? p.y + (meter ? -32 : 28) : ly + 20;
           if (meter) out.push(`<rect x="${mx - (anchor === 'middle' ? 30 : 2)}" y="${my - 11}" width="60" height="15" rx="3" fill="#101418"/><text x="${mx + (anchor === 'middle' ? 0 : 28)}" y="${my}" font-size="10" text-anchor="middle" fill="#7dff9a" font-family="Consolas, monospace" pointer-events="none">${esc(s)}</text>`);
           else out.push(`<text x="${mx}" y="${my + (flat ? 14 : 0)}" font-size="9" text-anchor="${anchor}" fill="${T.ok}" font-family="Segoe UI, sans-serif" pointer-events="none">${esc(s)}</text>`);
@@ -776,12 +471,82 @@ export class Electronics {
     }
     if (live && this.place && this.mouse) {
       const [px, py] = this.snap(this.mouse);
-      out.push(`<g opacity="0.6" pointer-events="none" transform="translate(${px} ${py}) rotate(${(this.place.rot || 0) * 90})">${this.symbol({ type: this.place.type, x: 0, y: 0, rot: 0, value: PARTS[this.place.type].value, ...(PARTS[this.place.type].extra || {}) }, { col: T.sel, lib: true })}</g>`);
+      const ghost = { type: this.place.type, x: 0, y: 0, rot: 0, value: PARTS[this.place.type].value, ...(PARTS[this.place.type].extra || {}) };
+      out.push(`<g opacity="0.6" pointer-events="none" transform="translate(${px} ${py}) rotate(${(this.place.rot || 0) * 90})">${real ? partArt(ghost, { lib: true, T }) : this.symbol(ghost, { col: T.sel, lib: true })}</g>`);
     }
     if (live && this.hoverPt) out.push(`<circle cx="${this.hoverPt[0]}" cy="${this.hoverPt[1]}" r="6" fill="none" stroke="${T.hot}" stroke-width="2" pointer-events="none"/>`);
     return out.join('');
   }
-  simResult() { if (!this._simCache) this._simCache = simulate(this.circ, this.pressed); return this._simCache; }
+  // ------------------------------------------------------------ live simulation
+  syncSim() {
+    const sig = JSON.stringify(this.circ);
+    if (!this.live || sig !== this._sig) { const old = this.live; this.live = new LiveSim(this.circ); if (old) this.live.adopt(old.st); this._sig = sig; this._simCache = null; }
+  }
+  simResult() {
+    this.syncSim();
+    if (!this._simCache) { this.live._stale = true; this._simCache = this.live.run(0, this.pressed); }
+    this.ensureLoop();
+    return this._simCache;
+  }
+  ensureLoop() {
+    if (this._raf || !this.active || this.tab !== 'circuit' || !this.sim || !this.live?.dynamic) return;
+    this._last = performance.now();
+    this._raf = requestAnimationFrame(() => this.tick());
+  }
+  tick() {
+    // this._raf stays set while ticking so render() → simResult() → ensureLoop() cannot start a second loop
+    if (!this.active || this.tab !== 'circuit' || !this.sim) { this._raf = null; return; }
+    this.syncSim();
+    if (!this.live.dynamic) { this._raf = null; this.render(); return; }
+    const now = performance.now(), dt = Math.min(0.05, (now - this._last) / 1000); this._last = now;
+    if (dt > 0) this._simCache = this.live.run(dt * this.speed, this.pressed);
+    if (!this.drag || this.drag.kind === 'button') { this.render(); this.updateLiveProps(); }
+    this._raf = requestAnimationFrame(() => this.tick());
+  }
+  updateLiveProps() {
+    const L = this._liveTable; if (!L || !L.el.isConnected) return;
+    const now = performance.now(); if (now - (L.at || 0) < 200) return; L.at = now;
+    const p = this.circ.parts.find((x) => x.id === L.id), r = this._simCache?.ok ? this._simCache.parts.get(L.id) : null;
+    if (!p || !r) return;
+    L.el.innerHTML = '';
+    for (const [a, b] of this.simRows(p, r)) L.el.append(el('tr', {}, el('td', { text: a }), el('td', { text: b })));
+  }
+  simRows(p, r) {
+    const rows = [];
+    const t = this._simCache?.t;
+    if (this.live?.dynamic && t != null) rows.push(['Time', `${t.toFixed(t < 10 ? 3 : 1)} s`]);
+    switch (p.type) {
+      case 'npn': rows.push(['Collector current', fmtSI(r.i, 'A')], ['Base current', fmtSI(r.ib, 'A')], ['V BE', fmtSI(r.vbe, 'V')], ['V CE', fmtSI(r.v, 'V')], ['Dissipation', fmtSI(Math.abs(r.p), 'W')], ['State', r.sat ? 'saturated (switched on)' : r.i > 1e-5 ? 'active (amplifying)' : 'off']); break;
+      case 'nmos': rows.push(['Drain current', fmtSI(r.i, 'A')], ['V GS', fmtSI(r.vgs, 'V')], ['V DS', fmtSI(r.v, 'V')], ['Dissipation', fmtSI(Math.abs(r.p), 'W')], ['State', r.on ? 'on' : r.i > 1e-4 ? 'partly on' : 'off']); break;
+      case 'timer': rows.push(['Output', r.out ? 'high' : 'low'], ['Supply', fmtSI(r.vcc, 'V')]); break;
+      case 'motor': rows.push(['Voltage', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Speed', `${Math.round(Math.abs(r.rpm))} rpm`], ['Power in', fmtSI(Math.abs(r.p), 'W')]); break;
+      case 'lamp': rows.push(['Voltage', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Power', fmtSI(Math.abs(r.p), 'W')], ['Filament', `${Math.round((r.theta || 0) * 100)} % of rated heat`]); break;
+      case 'relay': rows.push(['Coil voltage', fmtSI(r.v, 'V')], ['Coil current', fmtSI(r.i, 'A')], ['Contacts', r.on ? 'energised — COM ↔ NO' : 'released — COM ↔ NC']); break;
+      case 'battery': {
+        rows.push(['Terminal voltage', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Power', fmtSI(Math.abs(r.p), 'W')]);
+        const h = batteryLife(p, r.i); if (h) rows.push(['Runtime (approx.)', h > 48 ? `${(h / 24).toFixed(1)} days` : h >= 1 ? `${h.toFixed(1)} h` : `${Math.round(h * 60)} min`]);
+        break;
+      }
+      default: rows.push(['Voltage across', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Power', fmtSI(Math.abs(r.p), 'W')]);
+    }
+    if (p.type === 'resistor') rows.push(['Ohm\'s law', `${fmtSI(Math.abs(r.v), 'V')} ÷ ${fmtSI(parseSI(p.value), 'Ω')}`]);
+    if (p.type === 'led') rows.push(['Brightness', r.i < 1e-4 ? 'off' : r.i < 0.002 ? 'dim' : r.i < 0.012 ? 'normal' : 'bright']);
+    return rows;
+  }
+
+  specLine(d) {
+    const t = spec(d), bits = [];
+    if (rj45(d)) bits.push(`${rj45(d)} × ${fmtSpeed(t.speed || 1000)}b/s RJ45${t.wanPort ? ` (port ${t.wanPort} = WAN)` : ''}`);
+    if (sfpN(d) && !t.wan) bits.push(`${sfpN(d)} × ${d.type === 'modem' ? 'PON fibre' : `${fmtSpeed(t.sfpSpeed)}b/s SFP${t.sfpSpeed >= 10000 ? '+' : ''}`}`);
+    if (t.ap) bits.push(`${t.ap} radio (~${t.wifiMbps} Mb/s real throughput)`);
+    else if (t.wlan) bits.push('Wi-Fi client');
+    if (t.poe) bits.push(`PoE+ ${d.poeBudget ?? t.poe.budget} W budget`);
+    if (t.pd) bits.push(`powered by PoE 802.3${t.pd.std} (${t.pd.w} W)`);
+    if (t.l3) bits.push(t.nat ? 'routing + NAT + DHCP' : 'routing');
+    if (t.managed) bits.push('managed: VLANs, spanning tree');
+    if (t.wan) bits.push(`${d.isp ?? t.isp} Mb/s plan`);
+    return bits.join(' · ');
+  }
 
   // ------------------------------------------------------------ properties panel
   renderProps() {
@@ -804,31 +569,47 @@ export class Electronics {
       if (net) {
         const d = this.net.devices.find((x) => x.id === id), l = this.net.links.find((x) => x.id === id);
         if (d) {
-          const t = NET_TYPES[d.type];
+          const t = spec(d);
           P.append(el('div', { class: 'pane-title', text: t.label }));
+          P.append(el('p', { class: 'note', text: this.specLine(d) }));
           P.append(field('Name', d.name, (v) => { d.name = v; }));
           if (!t.noIp && !t.passive) {
-            P.append(field('IP address', d.ip, (v) => { d.ip = v.trim(); }, { ph: 'e.g. 192.168.1.20' }), field('Prefix', d.prefix ?? 24, (v) => { d.prefix = +v || 24; }, { unit: `/${d.prefix || 24} = ${intToIp(maskOf(+d.prefix || 24))}` }));
+            P.append(field('IP address', d.ip, (v) => { d.ip = v.trim(); }, { ph: 'e.g. 192.168.1.20' }), field('Prefix', d.prefix ?? 24, (v) => { d.prefix = Math.max(8, Math.min(30, +v || 24)); }, { unit: `/${d.prefix || 24} = ${intToIp(maskOf(+d.prefix || 24))}` }));
             if (!t.l3) P.append(field('Gateway', d.gw, (v) => { d.gw = v.trim(); }));
-            P.append(field('VLAN', d.vlan ?? 1, (v) => { d.vlan = Math.max(1, Math.min(4094, Math.round(+v) || 1)); }));
+            P.append(field('VLAN', d.vlan ?? 1, (v) => { d.vlan = Math.max(1, Math.min(4094, Math.round(+v) || 1)); }, { unit: 'access VLAN' }));
           }
-          if (isFinite(t.ports) && t.ports > 1) P.append(field('Ports', devPorts(d), (v) => { d.ports = Math.max(1, Math.min(96, Math.round(+v) || t.ports)); }, { unit: `${portsUsed(this.net, d)} used` }));
-          if (t.poeBudget) P.append(field('PoE budget', d.poeBudget ?? t.poeBudget, (v) => { d.poeBudget = Math.max(0, +v || 0); }, { unit: 'W' }));
-          if (t.poeDraw) P.append(field('Power', d.powered || 'poe', (v) => { d.powered = v; }, { options: [['poe', `PoE (${t.poeDraw} W)`], ['adapter', 'Own power adapter']] }));
+          if (t.wan) P.append(field('Plan speed', d.isp ?? t.isp, (v) => { d.isp = Math.max(1, +v || t.isp); }, { unit: 'Mb/s' }));
+          if (t.managed || d.type === 'uswitch' || d.type === 'patch') P.append(field('RJ45 ports', rj45(d), (v) => { d.ports = Math.max(4, Math.min(48, Math.round(+v) || t.ports)); }, { options: [5, 8, 16, 24, 48].map((n) => [n, `${n} × ${fmtSpeed(t.speed || 1000)}b/s${n === t.ports ? ' (default)' : ''}`]), rerender: true }));
+          if (t.poe) P.append(field('PoE budget', d.poeBudget ?? t.poe.budget, (v) => { d.poeBudget = Math.max(0, +v || 0); }, { unit: `W · max ${t.poe.perPort} W/port (802.3${t.poe.std})` }));
+          if (t.pd) P.append(field('Power', d.powered || 'poe', (v) => { d.powered = v; }, { options: [['poe', `PoE 802.3${t.pd.std} (${t.pd.w} W)`], ['adapter', 'Own power adapter']] }));
           P.append(field('Notes', d.notes, (v) => { d.notes = v; }, { ph: 'location, model, serial…' }));
           const links = this.net.links.filter((x) => x.a === d.id || x.b === d.id);
           if (links.length) {
             P.append(el('h4', { text: 'Connections' }));
             const ul = el('ul', { class: 'el-list' });
-            for (const x of links) { const o = this.net.devices.find((q) => q.id === (x.a === d.id ? x.b : x.a)); const port = x.a === d.id ? x.pa : x.pb; ul.append(el('li', { text: `${port ? `Port ${port} → ` : ''}${o?.name || '?'} · ${MEDIA[x.media]?.label || x.media}${x.len ? ` · ${x.len} m` : ''}`, onclick: () => { this.sel = new Set([x.id]); this.refresh(); } })); }
+            for (const x of links) {
+              const o = this.net.devices.find((q) => q.id === (x.a === d.id ? x.b : x.a)), port = x.a === d.id ? x.pa : x.pb, sp = linkSpeed(this.net, x);
+              ul.append(el('li', { text: `${port ? `${portName(d, port)} → ` : ''}${o?.name || '?'} · ${MEDIA[x.media]?.label || x.media} · ${sp.mbps ? fmtSpeed(sp.mbps) + 'b/s' : 'no link'}${x.len ? ` · ${x.len} m` : ''}`, onclick: () => { this.sel = new Set([x.id]); this.refresh(); } }));
+            }
             P.append(ul);
           }
         } else if (l) {
           const a = this.net.devices.find((x) => x.id === l.a), b = this.net.devices.find((x) => x.id === l.b);
-          P.append(el('div', { class: 'pane-title', text: 'Cable' }), el('p', { class: 'note', text: `${a?.name} ↔ ${b?.name}` }));
-          P.append(field('Type', l.media, (v) => { l.media = v; if (v === 'wifi') { delete l.pa; delete l.pb; } else this.assignPorts(l); }, { options: Object.entries(MEDIA).map(([k, m]) => [k, `${m.label} (${m.speed})`]) }));
-          if (l.media !== 'wifi') P.append(field(`Port on ${a?.name}`, l.pa ?? '', (v) => { l.pa = Math.round(+v) || undefined; }), field(`Port on ${b?.name}`, l.pb ?? '', (v) => { l.pb = Math.round(+v) || undefined; }));
-          P.append(field('Length', l.len ?? '', (v) => { l.len = v === '' ? undefined : Math.max(0, +v || 0); }, { unit: 'm' }), field('VLAN', l.vlan ?? 1, (v) => { l.vlan = Math.max(1, Math.round(+v) || 1); }, { unit: 'untagged' }));
+          const sp = linkSpeed(this.net, l);
+          P.append(el('div', { class: 'pane-title', text: l.media === 'wifi' ? 'Wi-Fi association' : 'Cable' }), el('p', { class: 'note', text: `${a?.name} ↔ ${b?.name}` }));
+          const fix = () => { for (const [end, pk] of [['a', 'pa'], ['b', 'pb']]) { const d = end === 'a' ? a : b, o = end === 'a' ? b : a; if (l[pk] && portKind(d, l[pk]) !== (MEDIA[l.media]?.kind === 'fibre' ? 'sfp' : 'rj45') && !spec(d).wan && d.type !== 'modem') { delete l[pk]; } } this.assignPorts(l); };
+          P.append(field('Type', l.media, (v) => { l.media = v; if (v === 'wifi') { delete l.pa; delete l.pb; } else fix(); }, { options: Object.entries(MEDIA).map(([k, m]) => [k, `${m.label} — ${m.note}`]), rerender: true }));
+          if (l.media !== 'wifi') {
+            const portOpts = (d) => [['', '—'], ...Array.from({ length: devPorts(d) }, (_, i) => i + 1).map((n) => [n, `${portName(d, n)} (${portKind(d, n) === 'sfp' ? (d.type === 'modem' ? 'PON' : 'SFP') : 'RJ45'} ${fmtSpeed(portSpeed(d, n))})`])];
+            if (devPorts(a)) P.append(field(`Port on ${a?.name}`, l.pa ?? '', (v) => { l.pa = Math.round(+v) || undefined; }, { options: portOpts(a) }));
+            if (devPorts(b)) P.append(field(`Port on ${b?.name}`, l.pb ?? '', (v) => { l.pb = Math.round(+v) || undefined; }, { options: portOpts(b) }));
+            P.append(field('Length', l.len ?? '', (v) => { l.len = v === '' ? undefined : Math.max(0, +v || 0); }, { unit: 'm' }), field('VLAN', l.vlan ?? 1, (v) => { l.vlan = Math.max(1, Math.round(+v) || 1); }, { unit: 'untagged' }));
+          }
+          const t = el('table', { class: 'el-table' });
+          const row = (x, y) => t.append(el('tr', {}, el('td', { text: x }), el('td', { text: y })));
+          row('Link speed', sp.mbps ? `${fmtSpeed(sp.mbps)}b/s` : 'no link'); if (sp.why) row('Limited by', sp.why);
+          if (spanningTree(this.net).blocked.has(l.id)) row('Spanning tree', 'blocking (backup path)');
+          P.append(el('h4', { text: 'Link' }), t);
         }
       } else {
         const p = this.circ.parts.find((x) => x.id === id), w = this.circ.wires.find((x) => x.id === id);
@@ -836,23 +617,36 @@ export class Electronics {
           const def = PARTS[p.type];
           P.append(el('div', { class: 'pane-title', text: def.label }));
           if (!def.noName) P.append(field('Name', p.name, (v) => { p.name = v; }));
-          if (p.type === 'led') P.append(field('Colour', p.value, (v) => { p.value = v; }, { options: Object.keys(LED_COL).map((k) => [k, `${k[0].toUpperCase() + k.slice(1)} (≈${LED_COL[k][1]} V)`]) }));
+          const mods = def.models && MODELS[def.models];
+          if (p.type === 'led') P.append(field('Colour', p.value, (v) => { p.value = v; }, { options: Object.keys(LED_COL).map((k) => [k, `${k === 'uv' ? 'UV' : k[0].toUpperCase() + k.slice(1)} (V F ≈ ${LED_COL[k][1]} V, 20 mA)`]) }));
+          else if (mods) P.append(field('Part', p.value, (v) => { p.value = v; }, { options: Object.entries(mods).map(([k, m]) => [k, `${k}${m.desc ? ` — ${m.desc}` : ''}${m.icmax ? ` — ${fmtSI(m.icmax, 'A')}, β≈${m.beta}` : ''}${m.idmax ? ` — ${m.idmax} A, V th ${m.vth} V` : ''}${m.bv ? ` — ${m.bv} V, ${m.pmax} W` : ''}`]), rerender: true }));
           else if (p.type === 'switch') P.append(field('Closed', !!p.on, (v) => { p.on = v; }, { check: true }));
-          else if (!['ground', 'button', 'voltmeter', 'ammeter'].includes(p.type)) P.append(field(p.type === 'ic' || p.type === 'diode' || p.type === 'npn' || p.type === 'header' ? 'Part' : 'Value', p.value, (v) => { p.value = v; }, { unit: def.unit, ph: def.value }));
+          else if (p.type === 'battery') {
+            P.append(field('Cell', p.cell || 'pp3', (v) => { p.cell = v; const b = BATTERIES[v]; if (b.v != null) p.value = String(b.v); }, { options: Object.entries(BATTERIES).map(([k, b]) => [k, `${b.label}${isFinite(b.rint) && b.rint > 0.01 ? ` — ${b.rint} Ω internal` : ''}`]), rerender: true }));
+            if ((p.cell || 'pp3') === 'bench') P.append(field('Voltage', p.value, (v) => { p.value = v; }, { unit: 'V' }));
+          } else if (p.type === 'relay') P.append(field('Coil', p.value, (v) => { p.value = v; }, { options: [['5V', '5 V DC (70 Ω)'], ['12V', '12 V DC (400 Ω)'], ['24V', '24 V DC (1.6 kΩ)']] }));
+          else if (p.type === 'lamp') P.append(field('Rating', p.value, (v) => { p.value = v; }, { options: ['1.5V 0.3W', '3V 0.6W', '6V 1.8W', '12V 5W', '12V 21W', '230V 40W'].map((k) => [k, k.replace('V ', ' V, ') + ' (filament)']) }));
+          else if (p.type === 'motor') P.append(field('Rated voltage', p.value, (v) => { p.value = v; }, { options: [['3V', '3 V (130 size)'], ['6V', '6 V (130 size)'], ['12V', '12 V (130 size)']] }));
+          else if (p.type === 'timer') P.append(el('p', { class: 'note', text: 'NE555 (bipolar): 4.5–16 V supply; output drops ≈1.7 V when high; threshold at ⅔ V CC, trigger at ⅓ V CC. Astable: f ≈ 1.44 / ((R1 + 2·R2)·C).' }));
+          else if (p.type === 'scope') P.append(field('Time span', p.span ?? 2, (v) => { p.span = Math.max(0.001, +v || 2); }, { unit: 's per screen' }));
+          else if (!['ground', 'button', 'voltmeter', 'ammeter'].includes(p.type)) {
+            P.append(field(p.type === 'ic' || p.type === 'header' ? 'Part' : 'Value', p.value, (v) => { p.value = v; }, { unit: def.unit, ph: def.value }));
+            const v = parseSI(p.value);
+            if (['resistor', 'pot'].includes(p.type) && v > 0) { const e = nearestE(v); if (Math.abs(e / v - 1) > 0.005) P.append(el('p', { class: 'note', text: `Nearest standard (E12) value: ${fmtSI(e, 'Ω').replace('.00 ', ' ')}` })); }
+          }
           if (p.type === 'pot') P.append(field('Wiper', p.pos ?? 0.5, (v) => { p.pos = +v; }, { range: true }));
-          if (p.type === 'npn') P.append(field('Gain β', p.beta ?? 150, (v) => { p.beta = Math.max(1, +v || 150); }));
-          if (p.type === 'resistor') P.append(field('Power rating', p.watts ?? 0.25, (v) => { p.watts = +v || 0.25; }, { unit: 'W' }));
+          if (p.type === 'resistor') P.append(field('Power rating', p.watts ?? 0.25, (v) => { p.watts = +v || 0.25; }, { options: [[0.125, '⅛ W'], [0.25, '¼ W (standard)'], [0.5, '½ W'], [1, '1 W'], [2, '2 W'], [5, '5 W (wirewound)']] }));
+          if (p.type === 'capacitor' || p.type === 'ecap') P.append(field('Voltage rating', p.vmax ?? def.extra.vmax, (v) => { p.vmax = +v || def.extra.vmax; }, { options: (p.type === 'ecap' ? [6.3, 10, 16, 25, 35, 50, 63, 100] : [16, 25, 50, 100]).map((n) => [n, `${n} V`]) }));
+          if (p.type === 'inductor') P.append(field('DC resistance', p.dcr ?? 0.5, (v) => { p.dcr = Math.max(0.001, +v || 0.5); }, { unit: 'Ω' }));
           if (p.type === 'ic' || p.type === 'header') P.append(field('Pins', p.n ?? def.extra.n, (v) => { p.n = Math.max(1, Math.min(40, Math.round(+v) || def.extra.n)); }));
           if (p.type === 'ic') P.append(field('Pin names', p.pinNames || '', (v) => { p.pinNames = v; }, { ph: 'VCC, GND, SDA, SCL…' }));
           const r = this.sim && this.simResult().ok ? this.simResult().parts.get(p.id) : null;
           if (r) {
             P.append(el('h4', { text: 'Simulation' }));
             const t = el('table', { class: 'el-table' });
-            const row = (a, b) => t.append(el('tr', {}, el('td', { text: a }), el('td', { text: b })));
-            if (p.type === 'npn') { row('Collector current', fmtSI(r.i, 'A')); row('Base current', fmtSI(r.ib, 'A')); row('V CE', fmtSI(r.v, 'V')); row('State', r.sat ? 'saturated (on)' : r.i > 1e-5 ? 'active' : 'off'); }
-            else { row('Voltage across', fmtSI(r.v, 'V')); row('Current', fmtSI(r.i, 'A')); row('Power', fmtSI(Math.abs(r.p), 'W')); }
-            if (p.type === 'resistor') row('Ohm\'s law', `${fmtSI(Math.abs(r.v), 'V')} ÷ ${fmtSI(parseSI(p.value), 'Ω')}`);
+            for (const [a, b] of this.simRows(p, r)) t.append(el('tr', {}, el('td', { text: a }), el('td', { text: b })));
             P.append(t);
+            this._liveTable = { el: t, id: p.id };
           }
         } else if (w) {
           P.append(el('div', { class: 'pane-title', text: 'Wire' }));
@@ -884,26 +678,12 @@ export class Electronics {
     this.issueList(P, netIssues(net));
     P.append(el('h4', { text: 'Bill of materials' }));
     const t = el('table', { class: 'el-table' });
-    for (const [k, n] of this.netBom()) t.append(el('tr', {}, el('td', { text: k }), el('td', { text: n })));
+    for (const [k, n] of netBom(net)) t.append(el('tr', {}, el('td', { text: k }), el('td', { text: n })));
     P.append(t);
-  }
-  netBom() {
-    const net = this.net, rows = [];
-    const cnt = {};
-    for (const d of net.devices) { const t = NET_TYPES[d.type]; const k = t.label + (isFinite(devPorts(d)) && devPorts(d) > 2 && t.ports > 2 ? ` (${devPorts(d)}-port)` : ''); cnt[k] = (cnt[k] || 0) + 1; }
-    for (const [k, n] of Object.entries(cnt)) rows.push([k, `× ${n}`]);
-    const cab = {};
-    for (const l of net.links) { if (l.media === 'wifi') continue; const c = cab[l.media] ||= { n: 0, len: 0 }; c.n++; c.len += +l.len || 0; }
-    for (const [m, c] of Object.entries(cab)) rows.push([`${MEDIA[m]?.label || m} cable`, `× ${c.n}${c.len ? ` · ${c.len} m` : ''}`]);
-    const wifi = net.links.filter((l) => l.media === 'wifi').length;
-    if (wifi) rows.push(['Wi-Fi clients', `${wifi}`]);
-    const ports = net.devices.filter((d) => ['switch', 'poeswitch'].includes(d.type));
-    if (ports.length) { const tot = ports.reduce((a, d) => a + devPorts(d), 0), used = ports.reduce((a, d) => a + portsUsed(net, d), 0); rows.push(['Switch ports used', `${used} of ${tot}`]); }
-    return rows;
   }
   circSummary(P) {
     const c = this.circ;
-    if (!c.parts.length) { P.append(el('p', { class: 'note', text: 'Pick parts on the left, click to place them, then drag from a pin to wire them up. With Live on, the circuit is simulated as you build it.' })); const b = el('button', { text: 'Load an example: transistor LED switch' }); b.addEventListener('click', () => this.exampleCircuit()); P.append(el('div', { class: 'el-actions' }, b)); return; }
+    if (!c.parts.length) { P.append(el('p', { class: 'note', text: 'Pick parts on the left, click to place them, then drag from a pin to wire them up. With Live on, the circuit is simulated as you build it.' })); const b = el('button', { text: 'Example: transistor LED switch' }); b.addEventListener('click', () => this.exampleCircuit()); const b2 = el('button', { text: 'Example: 555 LED flasher' }); b2.addEventListener('click', () => this.example555()); P.append(el('div', { class: 'el-actions' }, b, b2)); return; }
     const s = this.sim ? this.simResult() : null;
     if (s && !s.ok && s.error) P.append(el('p', { class: 'note warn', text: s.error }));
     this.issueList(P, [...(s?.warnings || []), ...circuitIssues(c)]);
@@ -912,7 +692,7 @@ export class Electronics {
       if (pw.length) {
         P.append(el('h4', { text: 'Supplies' }));
         const t = el('table', { class: 'el-table' });
-        for (const [id, r] of pw) { const p = c.parts.find((x) => x.id === id); t.append(el('tr', {}, el('td', { text: `${p.name} ${p.value} V` }), el('td', { text: `${fmtSI(Math.abs(r.i), 'A')} · ${fmtSI(Math.abs(r.p), 'W')}` }))); }
+        for (const [id, r] of pw) { const p = c.parts.find((x) => x.id === id); const h = p.type === 'battery' ? batteryLife(p, r.i) : null; t.append(el('tr', {}, el('td', { text: `${p.name} ${p.type === 'battery' ? BATTERIES[p.cell || 'pp3']?.label || p.value + ' V' : p.value + ' V'}` }), el('td', { text: `${fmtSI(Math.abs(r.i), 'A')} · ${fmtSI(Math.abs(r.p), 'W')}${h ? ` · ≈${h > 48 ? (h / 24).toFixed(1) + ' days' : h >= 1 ? h.toFixed(1) + ' h' : Math.round(h * 60) + ' min'}` : ''}` }))); }
         P.append(t);
       }
     }
@@ -941,29 +721,37 @@ export class Electronics {
   }
   addDevice(type, at) {
     const t = NET_TYPES[type];
-    const d = { id: nid('d'), type, name: this.nextName(t.label.split(/[ /]/)[0], this.net.devices), x: at[0], y: at[1] };
+    const d = { id: nid('d'), type, name: this.nextName(t.label.split(/[ /(]/)[0], this.net.devices), x: at[0], y: at[1] };
     if (t.l3) { d.ip = t.ip; d.prefix = 24; }
     this.net.devices.push(d);
     return d;
   }
   assignPorts(l) {
-    for (const [end, pk] of [['a', 'pa'], ['b', 'pb']]) {
-      const d = this.net.devices.find((x) => x.id === l[end]); if (!d) continue;
-      if (l[pk]) continue;
-      const taken = new Set(this.net.links.filter((x) => x !== l && x.media !== 'wifi').flatMap((x) => [x.a === d.id ? x.pa : null, x.b === d.id ? x.pb : null]).filter(Boolean));
-      let p = 1; while (taken.has(p)) p++;
-      l[pk] = p;
-    }
+    const A = this.net.devices.find((x) => x.id === l.a), B = this.net.devices.find((x) => x.id === l.b);
+    if (!A || !B || l.media === 'wifi') return;
+    if (!l.pa && devPorts(A)) l.pa = freePort(this.net, A, l.media, B, l) ?? undefined;
+    if (!l.pb && devPorts(B)) l.pb = freePort(this.net, B, l.media, A, l) ?? undefined;
+  }
+  // the cable a technician would pick for these two ends
+  pickMedia(A, B) {
+    const ta = spec(A), tb = spec(B);
+    const wiredA = devPorts(A) > 0, wiredB = devPorts(B) > 0;
+    if ((!wiredA || !wiredB) && ((ta.ap && tb.wlan) || (tb.ap && ta.wlan))) return 'wifi';
+    if (ta.wan || tb.wan) return 'os2'; // fibre to the premises
+    const copper = freePort(this.net, A, 'cat6', B) && freePort(this.net, B, 'cat6', A);
+    if (!copper && freePort(this.net, A, 'fibre', B) && freePort(this.net, B, 'fibre', A)) return 'fibre';
+    if (!copper && ((ta.ap && tb.wlan) || (tb.ap && ta.wlan))) return 'wifi';
+    return (ta.speed || 1000) >= 10000 && (tb.speed || 1000) >= 10000 ? 'cat6a' : 'cat6';
   }
   connect(a, b) {
     if (a === b) return;
     if (this.net.links.some((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a))) { this.app.toast('Those two are already connected', 'warn'); return; }
     const A = this.net.devices.find((x) => x.id === a), B = this.net.devices.find((x) => x.id === b);
-    const ta = NET_TYPES[A.type], tb = NET_TYPES[B.type];
-    const wifi = (ta.ports === 0 || tb.ports === 0) && (ta.wifi || tb.wifi);
-    const fibre = (A.type === 'internet' || B.type === 'internet') ? false : false;
-    const l = { id: nid('l'), a, b, media: wifi ? 'wifi' : fibre ? 'fibre' : 'cat6' };
-    if (!wifi) this.assignPorts(l);
+    const l = { id: nid('l'), a, b, media: this.pickMedia(A, B) };
+    if (l.media !== 'wifi') {
+      this.assignPorts(l);
+      if ((devPorts(A) && !l.pa) || (devPorts(B) && !l.pb)) this.app.toast(`No free ${MEDIA[l.media].kind === 'fibre' ? 'SFP' : 'RJ45'} port on ${!l.pa ? A.name : B.name} — add a switch or pick another port`, 'warn');
+    }
     this.net.links.push(l);
     this.sel = new Set([l.id]);
     this.commit();
@@ -1012,7 +800,7 @@ export class Electronics {
     this.sel = ns; this.commit();
   }
   autoIp() {
-    if (!this.net.devices.some((d) => NET_TYPES[d.type]?.l3)) { this.app.toast('Add a router or firewall first — it hands out the addresses', 'warn'); return; }
+    if (!this.net.devices.some((d) => spec(d).l3)) { this.app.toast('Add a router or firewall first — it hands out the addresses', 'warn'); return; }
     const n = autoAddress(this.net);
     this.commit();
     this.app.toast(n ? `Assigned ${n} address${n > 1 ? 'es' : ''}` : 'Every device already has a valid address');
@@ -1114,15 +902,15 @@ export class Electronics {
       if (this.tool === 'trace') {
         if (h?.kind !== 'dev' && h?.kind !== 'handle') return;
         if (!this.traceA) { this.traceA = h.id; this.trace = { devs: [h.id], links: [] }; this.render(); return; }
-        const path = netPath(this.net, this.traceA, h.id);
+        const path = tracePath(this.net, this.traceA, h.id);
         const A = this.net.devices.find((d) => d.id === this.traceA), B = this.net.devices.find((d) => d.id === h.id);
         this.traceA = null;
-        if (!path) { this.trace = null; this.app.toast(`No cable path from ${A.name} to ${B.name}`, 'error'); this.render(); return; }
+        if (!path) { this.trace = null; this.app.toast(`No forwarding path from ${A.name} to ${B.name}`, 'error'); this.render(); return; }
         this.trace = path;
         const names = path.devs.map((id) => this.net.devices.find((d) => d.id === id).name);
-        let l3 = '';
-        if (A.ip && B.ip) l3 = sameNet(A.ip, B.ip, +A.prefix || 24) ? ' · same subnet' : A.gw ? ` · routed via ${A.gw}` : ' · different subnets and no gateway!';
-        this.app.toast(`${names.join(' → ')} · ${path.links.length} hop${path.links.length !== 1 ? 's' : ''}${l3}`);
+        const bn = isFinite(path.bottleneck) ? ` · ${fmtSpeed(path.bottleneck)}b/s max` : '';
+        const bad = path.notes.some((n) => /no |cannot|not |does not|different VLAN/.test(n));
+        this.app.toast(`${names.join(' → ')} · ${path.links.length} hop${path.links.length !== 1 ? 's' : ''}${bn} · ≈${path.ms < 1 ? path.ms.toFixed(2) : path.ms.toFixed(1)} ms${path.notes.length ? ' · ' + path.notes.join('; ') : ''}`, bad ? 'warn' : 'info');
         this.render(); return;
       }
       if (this.tool === 'connect' || h?.kind === 'handle') {
@@ -1216,7 +1004,7 @@ export class Electronics {
       const a = this.conn.a; this.conn = null;
       // pointer capture retargets the event; find the device under the cursor by position
       const w = this.toWorld(e);
-      const dev = h?.kind === 'dev' && h.id !== a ? h.id : this.net.devices.find((x) => x.id !== a && Math.abs(x.x - w[0]) < DEV_W / 2 && Math.abs(x.y - w[1]) < DEV_H / 2)?.id;
+      const dev = h?.kind === 'dev' && h.id !== a ? h.id : this.net.devices.find((x) => { const b = this.devBox(x); return x.id !== a && Math.abs(x.x - w[0]) < b.w / 2 + 10 && Math.abs(x.y - w[1]) < b.h / 2 + 10; })?.id;
       if (dev) this.connect(a, dev); else this.render();
       return;
     }
@@ -1299,12 +1087,12 @@ export class Electronics {
   }
   csv(rows) { return rows.map((r) => r.map((c) => { const s = String(c ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\r\n') + '\r\n'; }
   exportBom() {
-    const rows = this.tab === 'network' ? [['Item', 'Quantity'], ...this.netBom()] : [['Part', 'Quantity / references'], ...this.circBom()];
+    const rows = this.tab === 'network' ? [['Item', 'Quantity'], ...netBom(this.net)] : [['Part', 'Quantity / references'], ...this.circBom()];
     return this.save(`${this.app.docName} ${this.tab} BOM.csv`, 'csv', new TextEncoder().encode(this.csv(rows)));
   }
   exportIpPlan() {
     const rows = [['Name', 'Type', 'IP', 'Prefix', 'Mask', 'Gateway', 'VLAN', 'Notes']];
-    for (const d of this.net.devices) rows.push([d.name, NET_TYPES[d.type]?.label, d.ip || '', d.ip ? d.prefix || 24 : '', d.ip ? intToIp(maskOf(+d.prefix || 24)) : '', d.gw || '', d.vlan || 1, d.notes || '']);
+    for (const d of this.net.devices) rows.push([d.name, spec(d).label, d.ip || '', d.ip ? d.prefix || 24 : '', d.ip ? intToIp(maskOf(+d.prefix || 24)) : '', d.gw || '', d.vlan || 1, d.notes || '']);
     return this.save(`${this.app.docName} IP plan.csv`, 'csv', new TextEncoder().encode(this.csv(rows)));
   }
   exportSpice() { return this.save(`${this.app.docName}.cir`, 'cir', new TextEncoder().encode(spiceNetlist(this.circ, this.app.docName))); }
@@ -1316,18 +1104,17 @@ export class Electronics {
   // ------------------------------------------------------------ examples
   exampleNetwork() {
     const n = this.net; n.devices = []; n.links = [];
-    const D = (type, name, x, y, extra = {}) => { const d = { id: nid('d'), type, name, x, y, ...extra }; if (NET_TYPES[type].l3) { d.ip = NET_TYPES[type].ip; d.prefix = 24; } n.devices.push(d); return d; };
-    const L = (a, b, extra = {}) => { const l = { id: nid('l'), a: a.id, b: b.id, media: 'cat6', ...extra }; if (l.media !== 'wifi') this.assignPorts(l); n.links.push(l); return l; };
-    const inet = D('internet', 'Internet', 0, -300), ont = D('modem', 'ONT', 0, -190), rt = D('router', 'Router', 0, -80);
-    const sw = D('poeswitch', 'Core switch', 0, 50), sw2 = D('switch', 'Desk switch', -260, 190, { ports: 8 });
-    const ap1 = D('ap', 'AP office', 200, 190), ap2 = D('ap', 'AP meeting', 340, 120);
-    const srv = D('nas', 'NAS', -140, 190), pr = D('printer', 'Printer', 60, 190), cam = D('camera', 'Camera door', 340, 260);
-    const pcs = [D('pc', 'PC1', -380, 320), D('pc', 'PC2', -260, 320), D('pc', 'PC3', -140, 320)];
-    const lap = D('laptop', 'Laptop1', 140, 330), ph = D('mobile', 'Phone1', 260, 330);
-    L(inet, ont, { media: 'fibre' }); L(ont, rt, { len: 2 }); L(rt, sw, { len: 3 });
-    L(sw, sw2, { len: 25 }); L(sw, ap1, { len: 18 }); L(sw, ap2, { len: 32 }); L(sw, srv, { len: 2 }); L(sw, pr, { len: 15 }); L(sw, cam, { len: 40 });
+    const D = (type, name, x, y, extra = {}) => { const d = { id: nid('d'), type, name, x, y, ...extra }; if (spec(d).l3) { d.ip = spec(d).ip; d.prefix = 24; } n.devices.push(d); return d; };
+    const L = (a, b, extra = {}) => { const l = { id: nid('l'), a: a.id, b: b.id, media: this.pickMedia(a, b), ...extra }; this.assignPorts(l); n.links.push(l); return l; };
+    const inet = D('internet', 'Internet', 0, -360, { isp: 900 }), ont = D('modem', 'ONT', 0, -250), rt = D('router', 'Router', 0, -150);
+    const sw = D('poeswitch', 'Core switch', 0, -30), sw2 = D('uswitch', 'Desk switch', -340, 110);
+    const nas = D('nas', 'NAS', -120, 120), pr = D('printer', 'Printer', 40, 120), ap1 = D('ap', 'AP office', 190, 110), cam = D('camera', 'Camera door', 330, 110), ap2 = D('ap', 'AP meeting', 470, 20);
+    const pcs = [D('pc', 'PC1', -480, 270), D('pc', 'PC2', -340, 270), D('pc', 'PC3', -200, 270)];
+    const lap = D('laptop', 'Laptop1', 150, 270), ph = D('mobile', 'Phone1', 260, 270), tv = D('tv', 'Meeting TV', 470, 160);
+    L(inet, ont, { len: 1200 }); L(ont, rt, { len: 2 }); L(rt, sw, { len: 3 });
+    L(sw, sw2, { len: 25 }); L(sw, nas, { len: 2 }); L(sw, pr, { len: 15 }); L(sw, ap1, { len: 18 }); L(sw, cam, { len: 40 }); L(sw, ap2, { len: 32 });
     for (const p of pcs) L(sw2, p, { len: 3 });
-    L(ap1, lap, { media: 'wifi' }); L(ap1, ph, { media: 'wifi' });
+    L(ap1, lap, { media: 'wifi' }); L(ap1, ph, { media: 'wifi' }); L(ap2, tv, { media: 'wifi' });
     autoAddress(n);
     this.sel.clear(); this.commit(); this.fit();
   }
@@ -1342,7 +1129,7 @@ export class Electronics {
     P('led', 70, -90 - 0, { value: 'green', rot: 1 });
     P('ground', 70, 80);
     P('ground', -160, 100);
-    P('voltmeter', 160, 0, { rot: 1 });
+    P('voltmeter', 200, 0, { rot: 1 });
     // wires (pins: battery + at (-160,10), − at (-160,70); switch (-130,-60)-(-70,-60); R1 (-30,-60)-(30,-60);
     // Q B (30,0) C (70,-30) E (70,30); R2 vertical (70,-180)-(70,-120); LED (70,-120)-(70,-60); GND (70,80), (-160,100))
     const W = (...pts) => c.wires.push({ id: nid('w'), pts });
@@ -1353,9 +1140,40 @@ export class Electronics {
     W([70, 30], [70, 80]);
     W([-160, 70], [-160, 100]);
     W([70, -180], [70, -200], [-160, -200], [-160, -60]);
-    W([160, -30], [160, -50], [70, -50]);
-    W([160, 30], [160, 50], [70, 50]);
+    W([200, -30], [200, -50], [70, -50]);
+    W([200, 30], [200, 50], [70, 50]);
     this.sel.clear(); this.commit(); this.fit();
+  }
+  // NE555 astable: f ≈ 1.44 / ((R1 + 2·R2)·C) = 1.44 / (21 kΩ · 47 µF) ≈ 1.46 Hz
+  example555() {
+    const c = this.circ; c.parts = []; c.wires = [];
+    const P = (type, x, y, extra = {}) => { const p = this.addPart(type, [x, y], extra.rot || 0); Object.assign(p, extra); return p; };
+    P('battery', -220, 0, { value: '9', cell: 'pp3' });
+    P('ground', -220, 160);
+    P('timer', 0, 0);
+    P('resistor', 150, -60, { value: '1k', rot: 1 });
+    P('resistor', 150, 30, { value: '10k', rot: 1 });
+    P('ecap', 150, 120, { value: '47u', rot: 1, vmax: 16 });
+    P('resistor', -160, 40, { value: '470', rot: 1 });
+    P('led', -160, 100, { value: 'red', rot: 1 });
+    P('scope', 240, 110, { span: 3 });
+    const W = (...pts) => c.wires.push({ id: nid('w'), pts });
+    W([-220, -30], [-220, -120], [150, -120]);
+    W([150, -90], [150, -120]);
+    W([50, -30], [80, -30], [80, -120]);
+    W([-50, 30], [-100, 30], [-100, -120]);
+    W([150, -30], [150, 0]);
+    W([50, -10], [150, -10]);
+    W([150, 60], [150, 90]);
+    W([50, 10], [90, 10], [90, 80], [150, 80]);
+    W([-50, -10], [-80, -10], [-80, 80], [90, 80]);
+    W([-220, 30], [-220, 160], [150, 160]);
+    W([150, 150], [150, 160]);
+    W([-50, -30], [-120, -30], [-120, 160]);
+    W([-50, 10], [-160, 10]);
+    W([-160, 130], [-160, 160]);
+    W([210, 110], [210, 80], [150, 80]);
+    this.live = null; this.sel.clear(); this.commit(); this.fit();
   }
 }
 
