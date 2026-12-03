@@ -1,8 +1,8 @@
 {
-  "version": "0.10.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.10.0-portable.exe",
-  "sha256": "3704bbe8d06d34b055a3a7c96d9a2aad2e83226f6b26cda0b2ffff5773313d59",
-  "size": 115375449,
+  "version": "0.11.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.11.0-portable.exe",
+  "sha256": "0ad5a7cb784a93c9c92aaacd34dff3db8b50be09e47a178c56d514a71b1b6dd4",
+  "size": 115393731,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Realistic graphics: real materials (plastics, steel, aluminium, brass\u2026), studio reflections and ambient occlusion, plus a photo-realistic Render with soft shadows. New Electronics workspace: network designer (routers, switches, Wi-Fi, PoE, IP plan, checks, BOM) and circuit designer with a live simulation."
+  "notes": "Realistic electronics. Networks: real port counts and speeds, SFP fibre, cable length limits (Cat5e/6/6a, OM4, OS2), PoE budgets, spanning tree and loop detection, VLAN/subnet/NAT path trace, drawn as real hardware with patch leads. Circuits: real-time simulation (capacitors, 555 timer, relays, motors, bulbs, MOSFETs), datasheet part ratings, battery internal resistance and runtime, oscilloscope, and a realistic component view."
 }
