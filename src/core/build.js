@@ -14,6 +14,7 @@ const V = {
 export { V };
 
 import { evaluate, resolveParams } from './expr.js';
+import { solveSketch } from './solver.js';
 export { evaluate, resolveParams };
 
 const arr = (v) => (Array.isArray(v) ? v : [v.x, v.y, v.z]);
@@ -71,6 +72,13 @@ export const HOLE_PRESETS = {
   M8: { clear: 9.0, tap: 6.9, cb: [14.5, 8.2], cs: 16.6, insert: [9.7, 12.7] },
 };
 // Resolve a hole feature to diameters/depths. kind: simple | counterbore | countersink | insert | tap
+// ISO metric coarse threads: nominal Ø and pitch
+export const THREAD_SIZES = [
+  ['M2', 2, 0.4], ['M2.5', 2.5, 0.45], ['M3', 3, 0.5], ['M4', 4, 0.7], ['M5', 5, 0.8], ['M6', 6, 1],
+  ['M8', 8, 1.25], ['M10', 10, 1.5], ['M12', 12, 1.75], ['M14', 14, 2], ['M16', 16, 2], ['M20', 20, 2.5],
+  ['M24', 24, 3], ['M30', 30, 3.5], ['M36', 36, 4],
+].map(([name, d, p]) => ({ name, d, p }));
+
 export function holeSpec(f, num) {
   const n = num || ((v, d) => { const x = typeof v === 'number' ? v : Number(v); return Number.isFinite(x) ? x : d; });
   const P = HOLE_PRESETS[f.size];
@@ -125,13 +133,7 @@ export function createBuilder(R, { oc } = {}) {
       if (num(s.angle)) d = d.rotate(num(s.angle), [0, 0]);
       return d.translate(num(s.cx), num(s.cy));
     }
-    if (k === 'poly') {
-      const pts = (s.points || []).filter(Boolean).map((p) => [num(p[0]), num(p[1])]);
-      if (pts.length < 3) throw new Error('A polyline needs at least 3 points');
-      let pen = R.draw(pts[0]);
-      for (let i = 1; i < pts.length; i++) pen = pen.lineTo(pts[i]);
-      return pen.close();
-    }
+    if (k === 'poly') return polyPen(s, false);
     if (k === 'text') {
       const size = Math.max(num(s.size, 10), 0.5);
       let d = R.drawText(String(s.text || 'Text'), { startX: 0, startY: 0, fontSize: size, fontFamily: 'default' });
@@ -142,6 +144,38 @@ export function createBuilder(R, { oc } = {}) {
       return d.translate(num(s.cx), num(s.cy));
     }
     throw new Error('Unknown sketch shape: ' + k);
+  }
+
+  // Polyline with optional arc segments (s.bulges[i] = bulge of segment i → i+1, i.e.
+  // tan(sweep/4), sign = side) and rounded corners (s.radii[i] = fillet radius at vertex i).
+  // s.open → an open path (used as a sweep path / construction, never a region).
+  function polyPen(s, allowOpen) {
+    const pts = (s.points || []).filter(Boolean).map((p) => [num(p[0]), num(p[1])]);
+    const open = !!s.open;
+    if (open && !allowOpen) throw new Error('An open path is not a closed profile');
+    if (pts.length < (open ? 2 : 3)) throw new Error(open ? 'A path needs at least 2 points' : 'A polyline needs at least 3 points');
+    const bul = s.bulges || {}, rad = s.radii || {};
+    const n = pts.length, segs = open ? n - 1 : n;
+    let pen = R.draw(pts[0]);
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % n;
+      const b = num(bul[i], 0);
+      if (V.dist([...pts[i], 0], [...pts[j], 0]) < 1e-9) continue;
+      pen = Math.abs(b) > 1e-6 ? pen.bulgeArcTo(pts[j], b) : pen.lineTo(pts[j]);
+      const r = num(rad[j], 0);
+      if (r > 1e-6 && (open ? j < n - 1 : j !== 0)) pen = pen.customCorner(r);
+    }
+    if (open) return pen.done();
+    const r0 = num(rad[0], 0);
+    return r0 > 1e-6 ? pen.closeWithCustomCorner(r0) : pen.close();
+  }
+
+  // constraint-solved copy of a sketch's shapes (the doc itself is not modified)
+  function solvedShapes(feat) {
+    const shapes = JSON.parse(JSON.stringify(feat.shapes || []));
+    let info = null;
+    if ((feat.constraints || []).length) info = solveSketch(shapes, feat.constraints, num);
+    return { shapes, info };
   }
 
   function shapeDrawing(s) {
@@ -165,7 +199,7 @@ export function createBuilder(R, { oc } = {}) {
   }
 
   function sketchDrawing(feat) {
-    const shapes = (feat.shapes || []).filter((s) => !s.construction);
+    const shapes = (feat.shapes || []).filter((s) => !s.construction && !(s.kind === 'poly' && s.open));
     const adds = shapes.filter((s) => s.op !== 'cut');
     const cuts = shapes.filter((s) => s.op === 'cut');
     if (!adds.length) throw new Error('Sketch has no profile — draw a shape');
@@ -234,7 +268,16 @@ export function createBuilder(R, { oc } = {}) {
     return V.dist(b[0], b[1]);
   }
 
+  // A body may hold several solids (a compound): "New body" adds one without merging.
+  function solidsOf(shape) {
+    if (!shape) return [];
+    if (shape.constructor && shape.constructor.name === 'Solid') return [shape];
+    try { const s = shape.solids; if (s && s.length) return s; } catch { /* not a compound */ }
+    return [shape];
+  }
+  const compound = (list) => (list.length === 1 ? list[0] : R.makeCompound(list));
   function combine(body, solid, op) {
+    if (op === 'new') return body ? compound([...solidsOf(body), ...solidsOf(solid)]) : solid;
     if (op === 'cut') { if (!body) throw new Error('Nothing to cut — create a body first'); return body.cut(solid); }
     if (op === 'intersect') { if (!body) throw new Error('Nothing to intersect'); return body.intersect(solid); }
     return body ? body.fuse(solid) : solid;
@@ -265,6 +308,145 @@ export function createBuilder(R, { oc } = {}) {
     extrude: 'Extrude failed — the kernel could not combine this solid with the body. Check the sketch for overlapping or zero-width regions.',
     revolve: 'Revolve failed — the profile must lie entirely on one side of the axis.',
   };
+
+  // ---------- sweep ----------
+  // Profile regions → [{outer: wire, inner: [wires]}]
+  function profileRegions(sk) {
+    const regs = sk.outerSketch ? [sk] : sk.sketches ? sk.sketches : [sk];
+    return regs.map((r) => (r.outerSketch ? { outer: r.outerSketch.wire, inner: r.innerSketches.map((x) => x.wire) } : { outer: r.wire, inner: [] }));
+  }
+  function sweepSolid(pc, pathSk, f, warn) {
+    const shapes = (pathSk.shapes || []).filter((x) => x.kind !== 'text');
+    let ps = f.pathShape ? shapes.find((x) => x.id === f.pathShape) : null;
+    if (!ps) ps = shapes.find((x) => x.kind === 'poly' && x.open) || shapes.find((x) => !x.construction) || shapes[0];
+    if (!ps) throw new Error('The path sketch is empty — draw a path (open polyline) in it');
+    const pathDrawing = ps.kind === 'poly' ? polyPen(ps, true) : baseDrawing(ps);
+    const pathSketch = pathDrawing.sketchOnPlane(makePlane(pathSk.frame));
+    const spine = pathSketch.wire;
+    if (!spine) throw new Error('The path must be a single connected curve');
+    let profile;
+    if (f.align === 'inplace') {
+      profile = pc.drawing.clone().sketchOnPlane(makePlane(pc.frame));
+    } else {
+      // place the profile sketch's origin on the path start, perpendicular to the path
+      const p0 = arr(spine.startPoint), t = V.norm(arr(spine.tangentAt(1e-9)));
+      let up = pathSk.frame.n;
+      if (Math.abs(V.dot(up, t)) > 0.999) up = pathSk.frame.x;
+      // profile X runs along the path sketch's normal (with it in the path plane, booleans
+      // between the walls of a hollow profile fail in OpenCascade)
+      profile = pc.drawing.clone().sketchOnPlane(new Plane(p0, V.norm(V.sub(up, V.mul(t, V.dot(up, t)))), t));
+    }
+    const cfg = { forceProfileSpineOthogonality: f.align !== 'inplace', transitionMode: f.corners === 'round' ? 'round' : 'right' };
+    if (pathSketch.baseFace) cfg.support = pathSketch.baseFace.wrapped;
+    const one = (w) => R.genericSweep(w, spine, cfg, false);
+    let out = null;
+    const regs = profileRegions(profile);
+    for (const r of regs) {
+      let sol = one(r.outer);
+      for (const w of r.inner) sol = sol.cut(one(w));
+      out = out ? out.fuse(sol) : sol;
+    }
+    if (!out) throw new Error('The profile sketch has no closed shape');
+    try { if (R.measureVolume(out) < 1e-9) throw 0; } catch { throw new Error('Sweep produced no volume — check that the profile is not larger than the path\'s bends'); }
+    return out;
+  }
+
+  // ---------- modelled threads ----------
+  function cylinderInfo(face) {
+    if (!oc) throw new Error('Threads need the geometry kernel handle');
+    const ad = new oc.BRepAdaptor_Surface(face.wrapped, true);
+    try {
+      const cy = ad.Cylinder(), ax = cy.Axis(), L = ax.Location(), D = ax.Direction();
+      const loc = [L.X(), L.Y(), L.Z()], dir = [D.X(), D.Y(), D.Z()];
+      const v1 = ad.FirstVParameter(), v2 = ad.LastVParameter();
+      const out = { r: cy.Radius(), loc, dir, v1: Math.min(v1, v2), v2: Math.max(v1, v2) };
+      cy.delete?.(); ax.delete?.(); L.delete?.(); D.delete?.();
+      return out;
+    } finally { ad.delete?.(); }
+  }
+  function findCylinder(body, p) {
+    let best = null, bd = Infinity;
+    for (const face of body.faces) {
+      if (face.geomType !== 'CYLINDRE' && face.geomType !== 'CYLINDER') continue;
+      let ci;
+      try { ci = cylinderInfo(face); } catch { continue; }
+      const rel = V.sub(p, ci.loc), t = V.dot(rel, ci.dir);
+      const radial = V.sub(rel, V.mul(ci.dir, t));
+      let d = Math.abs(V.len(radial) - ci.r);
+      if (t < ci.v1 - 1e-3) d += ci.v1 - t; else if (t > ci.v2 + 1e-3) d += t - ci.v2;
+      if (d < bd) { bd = d; best = { face, ...ci, radial }; }
+    }
+    return bd < 0.5 ? best : null;
+  }
+  function threadSolid(body, f, warn) {
+    if (!f.face || !f.face.p) throw new Error('Pick a cylindrical face (a shaft or a hole)');
+    const P0 = f.face.p.map((x) => num(x));
+    const cy = findCylinder(body, P0);
+    if (!cy) throw new Error('The chosen cylindrical face no longer exists — pick it again');
+    // internal (hole) when the face's outward normal points at the axis
+    let n = null;
+    try { n = arr(cy.face.normalAt(P0)); } catch { n = f.face.n || null; }
+    const internal = f.kind === 'internal' ? true : f.kind === 'external' ? false : n ? V.dot(n, cy.radial) < 0 : false;
+    const dia = cy.r * 2;
+    let preset = THREAD_SIZES.find((t) => t.name === f.size);
+    if (!preset) {
+      // auto: external → nearest major Ø; internal → nearest tap-drill Ø (major − pitch)
+      let bd = Infinity;
+      for (const t of THREAD_SIZES) {
+        const d = Math.abs((internal ? t.d - t.p : t.d) - dia);
+        if (d < bd) { bd = d; preset = t; }
+      }
+    }
+    const P = num(f.pitch, 0) > 0 ? num(f.pitch, 0) : preset.p;
+    const c = Math.max(0, num(f.clearance, 0)); // print clearance (mm, radial)
+    const tan30 = Math.tan(30 * D2R);
+    const h = 0.61343 * P;
+    let tip, base;
+    if (internal) {
+      const major = f.size && f.size !== 'auto' ? preset.d / 2 : cy.r + h;
+      tip = major + c; base = cy.r - Math.min(0.3, P * 0.3);
+      if (tip <= cy.r + 0.02) throw new Error(`The hole (Ø${dia.toFixed(2)}) is already as big as an ${preset.name} thread — make it smaller or pick a bigger size`);
+    } else {
+      tip = cy.r - h - c; base = cy.r + Math.min(0.3, P * 0.3);
+      if (tip <= 0.05) throw new Error('The shaft is too thin for this pitch');
+    }
+    // groove profile in the local XZ plane at the helix start (x radial, z along the axis):
+    // 60° flanks from a small flat at the tip, widening until the turns would touch. No vertex
+    // may sit exactly on the cylinder (coincident geometry makes the boolean silently fail).
+    const sgn = internal ? -1 : 1; // direction from the tip towards the open side
+    const hwTip = P / 16, lim = P * 0.47;
+    const hwBase = Math.min(hwTip + Math.abs(base - tip) * tan30, lim);
+    let xk = tip + (sgn * (lim - hwTip)) / tan30;
+    const pts = [[tip, -hwTip]];
+    if (hwBase >= lim - 1e-9 && Math.abs(xk - tip) < Math.abs(base - tip) - 0.01) {
+      if (Math.abs(xk - cy.r) < 0.01) xk += sgn * 0.02;
+      pts.push([xk, -lim], [base, -lim], [base, lim], [xk, lim]);
+    } else pts.push([base, -hwBase], [base, hwBase]);
+    pts.push([tip, hwTip]);
+    const hwR = Math.max(...pts.map((q) => q[1]));
+    const faceLen = cy.v2 - cy.v1;
+    const lenRaw = f.length === 'full' || f.length == null || f.length === '' ? faceLen : Math.min(num(f.length, faceLen), faceLen);
+    if (lenRaw <= 2 * hwR + 1e-3) throw new Error('The thread length is shorter than one thread');
+    const L = lenRaw - 2 * hwR; // keep the groove inside the face
+    if (L / P > 400) throw new Error('Too many turns (max 400) — shorten the thread or use a bigger pitch');
+    let pen = R.draw(pts[0]);
+    for (const q of pts.slice(1)) pen = pen.lineTo(q);
+    const prof = pen.close().sketchOnPlane('XZ');
+    const helix = R.makeHelix(P, L, cy.r, [0, 0, 0], [0, 0, 1], f.hand === 'left');
+    let tool = R.genericSweep(prof.wire, helix, { frenet: true }, false);
+    // move from the local frame (helix along +Z from the origin) to the face
+    const fromEnd = f.start === 'top';
+    const dir = fromEnd ? V.mul(cy.dir, -1) : cy.dir;
+    const start = V.add(cy.loc, V.mul(cy.dir, (fromEnd ? cy.v2 : cy.v1)));
+    const z = [0, 0, 1], cs = V.dot(z, dir);
+    if (cs < 0.999999) {
+      const axis = cs < -0.999999 ? [1, 0, 0] : V.norm(V.cross(z, dir));
+      tool = tool.rotate(Math.acos(Math.max(-1, Math.min(1, cs))) / D2R, [0, 0, 0], axis);
+    }
+    tool = tool.translate(V.add(start, V.mul(dir, hwR)));
+    const name = `${preset.name}×${+P.toFixed(3)}`;
+    return { tool, internal, info: { name, internal, length: lenRaw, pitch: P } };
+  }
 
   // ---------- rebuild ----------
   // Per-feature cache: entry i holds the state after feature i, keyed by a hash chained over
@@ -301,11 +483,17 @@ export function createBuilder(R, { oc } = {}) {
     if (f.type === 'sketch') {
       const fr = resolveFrame(f, body);
       if (!fr.attached) warn.push('Face not found — sketch kept at its original position');
-      sketchEntry = { frame: fr, drawing: null };
-      sketchOut = { frame: fr, shapes: sketchShapeLines(f, fr) };
+      const { shapes, info } = solvedShapes(f);
+      const sf = { ...f, shapes };
+      if (info && info.conflicting) warn.push('Sketch constraints conflict — some cannot be satisfied');
+      if (info && info.bad.length) warn.push(`${info.bad.length} constraint(s) refer to geometry that no longer exists`);
+      sketchEntry = { frame: fr, drawing: null, shapes };
+      sketchOut = { frame: fr, shapes: sketchShapeLines(sf, fr), dof: info ? info.dof : undefined };
       st.sketchCache[f.id] = sketchEntry;
       st.sketches[f.id] = sketchOut;
-      sketchEntry.drawing = sketchDrawing(f); // may throw; display lines already captured
+      const hasRegion = shapes.some((x) => !x.construction && !(x.kind === 'poly' && x.open));
+      // a sketch holding only paths is fine (it is a sweep path), it just has no profile
+      if (hasRegion) sketchEntry.drawing = sketchDrawing(sf); // may throw; display lines already captured
     } else if (f.type === 'extrude') {
       const sc = st.sketchCache[f.sketch];
       if (!sc) throw new Error('Choose a sketch to extrude');
@@ -381,14 +569,18 @@ export function createBuilder(R, { oc } = {}) {
       body = body.fuse(copy);
     } else if (f.type === 'move') {
       if (!body) throw new Error('No body to move');
-      let b = body.clone();
+      const all = solidsOf(body);
+      const bi = f.body == null || f.body === 'all' || f.body === '' ? -1 : Math.round(num(f.body, 0));
+      if (bi >= all.length) throw new Error(`There is no body ${bi + 1} (the model has ${all.length})`);
+      let b = (bi >= 0 ? all[bi] : body).clone();
       if (num(f.rz)) b = b.rotate(num(f.rz), [0, 0, 0], [0, 0, 1]);
       if (num(f.rx)) b = b.rotate(num(f.rx), [0, 0, 0], [1, 0, 0]);
       if (num(f.ry)) b = b.rotate(num(f.ry), [0, 0, 0], [0, 1, 0]);
       const sc = num(f.scale, 100);
       if (sc <= 0) throw new Error('Scale must be greater than zero');
       if (Math.abs(sc - 100) > 1e-9) b = b.scale(sc / 100, [0, 0, 0]);
-      body = b.translate([num(f.dx), num(f.dy), num(f.dz)]);
+      b = b.translate([num(f.dx), num(f.dy), num(f.dz)]);
+      body = bi >= 0 ? compound(all.map((x, i) => (i === bi ? b : x))) : b;
     } else if (f.type === 'loft') {
       const ids = (f.sketches || []).filter(Boolean);
       if (ids.length < 2) throw new Error('Choose at least two sketches to loft between');
@@ -482,8 +674,20 @@ export function createBuilder(R, { oc } = {}) {
         const gap = num(f.gap, 10);
         const t = [0, 0, 0];
         if (k === 2) { t[0] = bb[1][0] - bb[0][0] + gap; t[2] = -(off - bb[0][2]); } else t[k] = gap;
-        body = body.intersect(half(true)).fuse(body.intersect(half(false)).translate(t));
+        const lo = body.intersect(half(true)), hi = body.intersect(half(false)).translate(t);
+        body = compound([...solidsOf(lo), ...solidsOf(hi)]); // two separate printable parts
       }
+    } else if (f.type === 'sweep') {
+      const pc = st.sketchCache[f.profile];
+      if (!pc || !pc.drawing) throw new Error('Choose a profile sketch (a closed shape)');
+      const pathSk = st.sketchCache[f.path];
+      if (!pathSk) throw new Error('Choose a path sketch');
+      body = combine(body, sweepSolid(pc, pathSk, f, warn), f.op || 'join');
+    } else if (f.type === 'thread') {
+      if (!body) throw new Error('Create a body first, then pick a cylindrical face');
+      const r = threadSolid(body, f, warn);
+      body = body.cut(r.tool);
+      st.threadInfo = r.info;
     } else if (f.type === 'import') {
       const imp = imports.get(f.blob);
       if (!imp) throw new Error('Imported data is missing');
@@ -546,7 +750,8 @@ export function createBuilder(R, { oc } = {}) {
       try {
         // A drawing can become a Sketch (one wire), a CompoundSketch (outer + holes) or
         // Sketches (several disjoint regions, e.g. text). Mesh every wire of every region.
-        const sk = shapeDrawing(s).sketchOnPlane(makePlane(fr));
+        const d = s.kind === 'poly' && s.open ? polyPen(s, true) : shapeDrawing(s);
+        const sk = d.sketchOnPlane(makePlane(fr));
         const regions = sk.sketches ? sk.sketches : [sk];
         let lines = [];
         for (const r of regions) {
@@ -609,7 +814,15 @@ export function createBuilder(R, { oc } = {}) {
     const bb = body.boundingBox.bounds;
     let volume = 0;
     try { volume = R.measureVolume(body); } catch { /* */ }
+    // separate bodies (solids of a compound) and which body each face belongs to
+    const sols = solidsOf(body);
+    const faceBody = new Int32Array(faces.length).fill(0);
+    const bodies = sols.map((so, bi) => {
+      if (sols.length > 1) for (const f of so.faces) { const i = fIdx.get(f.hashCode); if (i != null) faceBody[i] = bi; }
+      return { volume: safe(() => R.measureVolume(so), 0), bounds: safe(() => so.boundingBox.bounds, bb), area: safe(() => R.measureArea(so), 0) };
+    });
     return {
+      bodies, faceBody,
       vertices: new Float32Array(m.vertices),
       normals: new Float32Array(m.normals),
       triangles: new Uint32Array(m.triangles),
@@ -621,7 +834,16 @@ export function createBuilder(R, { oc } = {}) {
   }
 
   // ---------- export ----------
-  function exportSTL(body) {
+  // opts.body: index of one body to export (default: all)
+  function pickBody(body, opts = {}) {
+    if (opts.body == null || opts.body === 'all') return body;
+    const all = solidsOf(body);
+    const b = all[opts.body];
+    if (!b) throw new Error(`There is no body ${Number(opts.body) + 1}`);
+    return b;
+  }
+  function exportSTL(body, opts) {
+    body = pickBody(body, opts);
     const s = Math.max(diag(body), 1);
     const m = body.mesh({ tolerance: Math.min(Math.max(s * 0.0002, 0.002), 0.05), angularTolerance: 0.1 });
     const nTri = m.triangles.length / 3;
@@ -644,35 +866,48 @@ export function createBuilder(R, { oc } = {}) {
     return buf;
   }
 
-  function export3MF(body) {
+  // Each body becomes its own 3MF object, so slicers list them as separate parts.
+  function export3MF(body, opts = {}) {
+    body = pickBody(body, opts);
     const s = Math.max(diag(body), 1);
-    const m = body.mesh({ tolerance: Math.min(Math.max(s * 0.0002, 0.002), 0.05), angularTolerance: 0.1 });
-    // weld vertices so slicers see a closed manifold
-    const key = (i) => `${m.vertices[i * 3].toFixed(5)},${m.vertices[i * 3 + 1].toFixed(5)},${m.vertices[i * 3 + 2].toFixed(5)}`;
-    const map = new Map(); const verts = []; const remap = [];
-    for (let i = 0; i < m.vertices.length / 3; i++) {
-      const k = key(i);
-      if (!map.has(k)) { map.set(k, verts.length); verts.push(k); }
-      remap.push(map.get(k));
-    }
-    let vx = '', tx = '';
-    for (const k of verts) { const [x, y, z] = k.split(','); vx += `<vertex x="${x}" y="${y}" z="${z}"/>`; }
-    for (let t = 0; t < m.triangles.length; t += 3) {
-      const a = remap[m.triangles[t]], b = remap[m.triangles[t + 1]], c = remap[m.triangles[t + 2]];
-      if (a === b || b === c || a === c) continue;
-      tx += `<triangle v1="${a}" v2="${b}" v3="${c}"/>`;
-    }
-    const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">LinesCAD</metadata><resources><object id="1" type="model"><mesh><vertices>${vx}</vertices><triangles>${tx}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
+    const tol = Math.min(Math.max(s * 0.0002, 0.002), 0.05);
+    const parts = solidsOf(body);
+    const names = opts.names || [];
+    const esc = (t) => String(t).replace(/[<>&"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch]));
+    let objs = '', items = '';
+    parts.forEach((part, pi) => {
+      const m = part.mesh({ tolerance: tol, angularTolerance: 0.1 });
+      // weld vertices so slicers see a closed manifold
+      const key = (i) => `${m.vertices[i * 3].toFixed(5)},${m.vertices[i * 3 + 1].toFixed(5)},${m.vertices[i * 3 + 2].toFixed(5)}`;
+      const map = new Map(); const verts = []; const remap = [];
+      for (let i = 0; i < m.vertices.length / 3; i++) {
+        const k = key(i);
+        if (!map.has(k)) { map.set(k, verts.length); verts.push(k); }
+        remap.push(map.get(k));
+      }
+      const vx = [], tx = [];
+      for (const k of verts) { const [x, y, z] = k.split(','); vx.push(`<vertex x="${x}" y="${y}" z="${z}"/>`); }
+      for (let t = 0; t < m.triangles.length; t += 3) {
+        const a = remap[m.triangles[t]], b = remap[m.triangles[t + 1]], c = remap[m.triangles[t + 2]];
+        if (a === b || b === c || a === c) continue;
+        tx.push(`<triangle v1="${a}" v2="${b}" v3="${c}"/>`);
+      }
+      const id = pi + 1;
+      const nm = names[pi] || (parts.length > 1 ? `Body ${id}` : 'Body');
+      objs += `<object id="${id}" name="${esc(nm)}" type="model"><mesh><vertices>${vx.join('')}</vertices><triangles>${tx.join('')}</triangles></mesh></object>`;
+      items += `<item objectid="${id}"/>`;
+    });
+    const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">LinesCAD</metadata><resources>${objs}</resources><build>${items}</build></model>`;
     const types = `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>`;
     const rels = `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
     return zipStore([['[Content_Types].xml', types], ['_rels/.rels', rels], ['3D/3dmodel.model', model]]);
   }
 
-  async function exportSTEP(body) {
-    return await body.blobSTEP().arrayBuffer();
+  async function exportSTEP(body, opts) {
+    return await pickBody(body, opts).blobSTEP().arrayBuffer();
   }
 
-  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal };
+  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal, solidsOf, cylinderAt: (body, p) => { const c = findCylinder(body, p); return c && { r: c.r, loc: c.loc, dir: c.dir, v1: c.v1, v2: c.v2 }; } };
 }
 
 // ---------- minimal ZIP (store, no compression) ----------

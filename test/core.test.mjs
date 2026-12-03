@@ -4,6 +4,7 @@ import * as R from "replicad";
 import fs from "fs";
 import assert from "node:assert/strict";
 import { createBuilder } from "../src/core/build.js";
+import { solveSketch } from "../src/core/solver.js";
 
 const OC = await opencascade({ wasmBinary: fs.readFileSync("node_modules/replicad-opencascadejs/dist/replicad_single.wasm") });
 R.setOC(OC);
@@ -296,6 +297,134 @@ await test("built-in example designs build without errors", async () => {
     assert.deepEqual(r.paramErrors, {}, ex.id);
     assert.ok(r.body && vol(r.body) > 1000, ex.id);
   }
+});
+
+const sk = (id, shapes, plane = { type: "std", name: "XY", offset: 0 }, constraints) => ({ id, type: "sketch", plane, shapes, constraints });
+const okAll = (r, label) => { const bad = Object.entries(r.results).filter(([, x]) => !x.ok || x.warning); assert.equal(bad.length, 0, label + " " + JSON.stringify(bad)); };
+
+await test("sketch arcs, corner fillets and open paths", () => {
+  const rect = { id: "a", kind: "poly", points: [[0, 0], [40, 0], [40, 20], [0, 20]] };
+  const plain = B.rebuild({ features: [sk("s", [rect]), { id: "e", type: "extrude", sketch: "s", distance: 5 }] }, { cache: false });
+  assert.ok(Math.abs(vol(plain.body) - 4000) < 1e-6);
+  // a semicircular bulge (bulge 1 = 180°) on the right side adds π·10²/2 · 5
+  const arc = B.rebuild({ features: [sk("s", [{ ...rect, bulges: { 1: 1 } }]), { id: "e", type: "extrude", sketch: "s", distance: 5 }] }, { cache: false });
+  okAll(arc, "arc");
+  assert.ok(Math.abs(vol(arc.body) - (4000 + Math.PI * 50 * 5)) < 0.01, "arc volume " + vol(arc.body));
+  // four r=3 corners remove (4 − π)·9 · 5, including the closing corner at point 0
+  const fil = B.rebuild({ features: [sk("s", [{ ...rect, radii: { 0: 3, 1: 3, 2: 3, 3: 3 } }]), { id: "e", type: "extrude", sketch: "s", distance: 5 }] }, { cache: false });
+  okAll(fil, "fillets");
+  assert.ok(Math.abs(vol(fil.body) - (4000 - (4 - Math.PI) * 9 * 5)) < 0.01, "fillet volume " + vol(fil.body));
+  // open paths never become regions, but are displayed
+  const open = B.rebuild({ features: [sk("s", [rect, { id: "p", kind: "poly", open: true, points: [[0, 0], [50, 50]] }]), { id: "e", type: "extrude", sketch: "s", distance: 5 }] }, { cache: false });
+  okAll(open, "open");
+  assert.ok(Math.abs(vol(open.body) - 4000) < 1e-6);
+  assert.ok(open.sketches.s.shapes.find((x) => x.id === "p").lines.length >= 6);
+});
+
+await test("sweep: solid and hollow profiles along a path with an arc and a corner", () => {
+  const prof = (hollow) => sk("p", [{ id: "c", kind: "circle", cx: 0, cy: 0, d: 6 }, ...(hollow ? [{ id: "i", kind: "circle", cx: 0, cy: 0, d: 3, op: "cut" }] : [])]);
+  const path = sk("q", [{ id: "l", kind: "poly", open: true, points: [[0, 0], [30, 0], [30, 30], [60, 40]], bulges: { 1: 0.4 } }], { type: "std", name: "XZ", offset: 0 });
+  const solid = B.rebuild({ features: [prof(false), path, { id: "sw", type: "sweep", profile: "p", path: "q" }] }, { cache: false });
+  okAll(solid, "solid");
+  const hollow = B.rebuild({ features: [prof(true), path, { id: "sw", type: "sweep", profile: "p", path: "q" }] }, { cache: false });
+  okAll(hollow, "hollow");
+  const v1 = vol(solid.body), v2 = vol(hollow.body);
+  assert.ok(Math.abs(v2 / v1 - 0.75) < 0.01, `hollow is 3/4 of solid: ${v1} ${v2}`);
+  // a sketch that only holds a path is valid on its own (no profile error)
+  assert.equal(solid.results.q.ok, true);
+});
+
+await test("modelled threads: external M8, internal in a tapped hole, explicit pitch", () => {
+  const ext = B.rebuild({ features: [{ id: "c", type: "primitive", shape: "cylinder", dia: 8, h: 12, position: [0, 0, 0] }, { id: "t", type: "thread", face: { p: [4, 0, 6] } }] }, { cache: false });
+  okAll(ext, "ext");
+  const v = vol(ext.body), v0 = Math.PI * 16 * 12;
+  assert.ok(v < v0 * 0.9 && v > v0 * 0.7, "external groove removes 10–30 % " + v);
+  assert.equal(B.solidsOf(ext.body).length, 1);
+  const hole = (d) => [{ id: "b", type: "primitive", shape: "box", w: 20, d: 20, h: 10 }, { id: "h", type: "hole", kind: "simple", size: "custom", dia: d, through: true, points: [{ p: [0, 0, 10], n: [0, 0, 1] }] }];
+  const base = B.rebuild({ features: hole(5) }, { cache: false });
+  const int = B.rebuild({ features: [...hole(5), { id: "t", type: "thread", face: { p: [2.5, 0, 5] } }] }, { cache: false });
+  okAll(int, "int");
+  assert.ok(vol(int.body) < vol(base.body) - 20, "internal thread cuts into the wall");
+  const fine = B.rebuild({ features: [{ id: "c", type: "primitive", shape: "cylinder", dia: 8, h: 12 }, { id: "t", type: "thread", face: { p: [4, 0, 6] }, pitch: 0.75, length: 6 }] }, { cache: false });
+  okAll(fine, "fine");
+  assert.ok(vol(fine.body) > v, "shorter, finer thread removes less");
+  const miss = B.rebuild({ features: [{ id: "b", type: "primitive", shape: "box" }, { id: "t", type: "thread", face: { p: [0, 0, 20] } }] }, { cache: false });
+  assert.equal(miss.results.t.ok, false);
+});
+
+await test("multiple bodies: new body, move one body, per-body mesh and export, split → two parts", () => {
+  const r = B.rebuild({ features: [
+    { id: "a", type: "primitive", shape: "box", w: 10, d: 10, h: 10 },
+    { id: "b", type: "primitive", shape: "cylinder", dia: 10, h: 10, position: [30, 0, 0], op: "new" },
+    { id: "m", type: "move", body: 1, dx: 5 },
+  ] }, { cache: false });
+  okAll(r, "multi");
+  const parts = B.solidsOf(r.body);
+  assert.equal(parts.length, 2);
+  assert.ok(Math.abs(parts[1].boundingBox.bounds[0][0] - 30) < 1e-6, "only body 2 moved");
+  assert.ok(Math.abs(parts[0].boundingBox.bounds[0][0] + 5) < 1e-6);
+  const m = B.meshBody(r.body);
+  assert.equal(m.bodies.length, 2);
+  assert.ok(Math.abs(m.bodies[0].volume - 1000) < 1e-6);
+  assert.ok(m.faceBody.includes(1) && m.faceBody.includes(0));
+  const xml = new TextDecoder().decode(B.export3MF(r.body, { names: ["Box", "Peg"] }));
+  assert.ok(xml.includes('name="Box"') && xml.includes('name="Peg"') && (xml.match(/<item /g) || []).length === 2, "two 3MF objects");
+  const one = new DataView(B.exportSTL(r.body, { body: 0 }));
+  assert.equal(one.getUint32(80, true), 12, "body 1 alone is a 12-triangle box");
+  const join = B.rebuild({ features: [...r.body ? [] : [], { id: "a", type: "primitive", shape: "box", w: 10, d: 10, h: 10 }, { id: "b", type: "primitive", shape: "box", w: 10, d: 10, h: 10, position: [30, 0, 0], op: "new" }, { id: "c", type: "primitive", shape: "box", w: 40, d: 4, h: 2, position: [15, 0, 0] }] }, { cache: false });
+  assert.equal(B.solidsOf(join.body).length, 1, "a joining feature that bridges two bodies merges them");
+  const split = B.rebuild({ features: [{ id: "a", type: "primitive", shape: "box", w: 20, d: 20, h: 40 }, { id: "s", type: "split", axis: "z", offset: 20, keep: "both" }] }, { cache: false });
+  assert.equal(B.solidsOf(split.body).length, 2, "split keeps the halves as separate parts");
+});
+
+await test("constraint solver: rectangle, dimensions, conflicts, expressions, dragging", () => {
+  const shapes = [{ id: "p", kind: "poly", points: [[0, 0], [10, 1], [11, 8], [-1, 7]] }];
+  const e = (i) => ({ s: "p", e: i }), pt = (i) => ({ s: "p", p: i });
+  const cons = [
+    { type: "horizontal", e: e(0) }, { type: "vertical", e: e(1) }, { type: "horizontal", e: e(2) }, { type: "vertical", e: e(3) },
+    { type: "length", e: e(0), value: 20 }, { type: "fix", a: pt(0), x: 0, y: 0 },
+  ];
+  let r = solveSketch(shapes, cons);
+  assert.ok(r.ok && r.dof === 1, JSON.stringify(r));
+  const P = shapes[0].points;
+  assert.deepEqual(P[0], [0, 0]); assert.ok(Math.abs(P[1][0] - 20) < 1e-6 && Math.abs(P[1][1]) < 1e-6);
+  assert.ok(Math.abs(P[2][1] - P[3][1]) < 1e-6 && Math.abs(P[3][0]) < 1e-6);
+  // fully constrained with a parameter-driven height
+  const num = (v, d) => (v === "H" ? 12 : typeof v === "number" ? v : d);
+  r = solveSketch(shapes, [...cons, { type: "length", e: e(1), value: "H" }], num);
+  assert.ok(r.ok && r.dof === 0 && Math.abs(P[2][1] - 12) < 1e-6, JSON.stringify([r, P]));
+  // conflicting constraints are reported and the sketch is left as it was
+  const before = JSON.stringify(P);
+  r = solveSketch(shapes, [...cons, { type: "length", e: e(1), value: 12 }, { type: "distance", a: pt(0), b: pt(2), value: 5 }]);
+  assert.ok(r.conflicting && !r.ok); assert.equal(JSON.stringify(P), before);
+  // references to deleted geometry are flagged, not fatal
+  r = solveSketch(shapes, [{ type: "length", e: { s: "gone", e: 0 }, value: 3 }]);
+  assert.deepEqual(r.bad, [0]);
+  // perpendicular / parallel / equal / coincident / circles
+  const s2 = [{ id: "a", kind: "poly", open: true, points: [[0, 0], [10, 2]] }, { id: "b", kind: "poly", open: true, points: [[1, 1], [3, 9]] }, { id: "c", kind: "circle", cx: 5, cy: 5, d: 4 }, { id: "d", kind: "circle", cx: 20, cy: 5, d: 9 }];
+  r = solveSketch(s2, [{ type: "perpendicular", e1: { s: "a", e: 0 }, e2: { s: "b", e: 0 } }, { type: "coincident", a: { s: "a", p: 1 }, b: { s: "b", p: 0 } }, { type: "equal", e1: { s: "a", e: 0 }, e2: { s: "b", e: 0 } }, { type: "equal", s1: { s: "c" }, s2: { s: "d" } }, { type: "coincident", a: { s: "c", p: "c" }, b: { s: "a", p: 0 } }]);
+  assert.ok(r.ok, JSON.stringify(r));
+  const [A0, A1] = s2[0].points, [B0, B1] = s2[1].points;
+  const da = [A1[0] - A0[0], A1[1] - A0[1]], db = [B1[0] - B0[0], B1[1] - B0[1]];
+  assert.ok(Math.abs(da[0] * db[0] + da[1] * db[1]) < 1e-5 && Math.abs(Math.hypot(...da) - Math.hypot(...db)) < 1e-5);
+  assert.ok(Math.abs(s2[2].d - s2[3].d) < 1e-6 && Math.abs(s2[2].cx - A0[0]) < 1e-6);
+  // dragging a vertex of the constrained rectangle keeps it rectangular
+  const rect = [{ id: "p", kind: "poly", points: [[0, 0], [20, 0], [20, 10], [0, 10]] }];
+  r = solveSketch(rect, cons.slice(0, 4), undefined, { drag: { s: "p", p: 2, to: [25, 15] } });
+  const Q = rect[0].points;
+  assert.ok(r.ok && Math.abs(Q[2][0] - 25) < 1e-3 && Math.abs(Q[2][1] - 15) < 1e-3 && Math.abs(Q[1][0] - Q[2][0]) < 1e-6 && Math.abs(Q[3][1] - Q[2][1]) < 1e-6, JSON.stringify(Q));
+});
+
+await test("sketch constraints are applied by the rebuild (parameter drives a dimension)", () => {
+  const doc = { params: [{ name: "W", expr: "30" }], features: [
+    sk("s", [{ id: "p", kind: "poly", points: [[0, 0], [10, 0], [10, 10], [0, 10]] }], undefined, [{ type: "length", e: { s: "p", e: 0 }, value: "W" }, { type: "horizontal", e: { s: "p", e: 0 } }, { type: "vertical", e: { s: "p", e: 1 } }, { type: "horizontal", e: { s: "p", e: 2 } }, { type: "vertical", e: { s: "p", e: 3 } }, { type: "fix", a: { s: "p", p: 0 }, x: 0, y: 0 }]),
+    { id: "e", type: "extrude", sketch: "s", distance: 1 },
+  ] };
+  const r = B.rebuild(doc, { cache: false });
+  okAll(r, "constrained");
+  assert.ok(Math.abs(vol(r.body) - 300) < 1e-3, "30 × 10 × 1 " + vol(r.body));
+  assert.equal(r.sketches.s.dof, 1);
+  assert.deepEqual(doc.features[0].shapes[0].points[1], [10, 0], "the doc itself is not modified");
 });
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
