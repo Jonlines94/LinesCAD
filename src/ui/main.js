@@ -493,6 +493,7 @@ class App {
     d.addEventListener('pointerdown', (e) => {
       if (this.mode === 'dialog' && e.button === 0 && this.vp.manipHit(e)) { e.stopImmediatePropagation(); e.preventDefault(); this.startManipDrag(e); }
       else if (this.mode === 'pushpull' && e.button === 0 && this.ppDown(e)) { e.stopImmediatePropagation(); e.preventDefault(); }
+      else if (this.mode === 'measure' && e.button === 0 && this.annoDragStart(e)) { e.stopImmediatePropagation(); e.preventDefault(); }
     }, true);
     d.addEventListener('pointerup', (e) => { if (this.mode === 'pushpull') this.ppUp(e); });
     d.addEventListener('pointerdown', (e) => { if (this.mode === 'sketch') this.editor.onDown(e); });
@@ -523,7 +524,7 @@ class App {
     if (this.mode === 'dialog') {
       const t = PICKER_TYPES[this.editFeature()?.type];
       if (!t) return null;
-      return t === 'edges' ? { faces: false } : { edges: false, planarOnly: t === 'points' || t === 'face' };
+      return t === 'edges' ? { faces: false } : { edges: false, planarOnly: t === 'points' || (t === 'face' && this.editFeature()?.type !== 'pushpull') };
       // (cylface / joint: any face, checked on click)
       // (cylface: any face, checked on click)
     }
@@ -533,6 +534,7 @@ class App {
   onHover(e) {
     if (!e) return;
     if (this.mode === 'measure' && this.measure?.mode === 'tape') { this.tapeHover(e); return; }
+    if (this.mode === 'measure' && this.measure?.mode === 'dim') { this.dimHover(e); return; }
     const f = this.pickFilter();
     const p = f ? this.vp.pick(e, f) : null;
     const h = { face: p?.kind === 'face' ? p.index : -1, edge: p?.kind === 'edge' ? p.index : -1 };
@@ -566,6 +568,11 @@ class App {
         this.sessionChanged(); this.renderDialog(); this.updateHighlight(); return;
       }
       if (key === 'joint') { this.pickJointFace(ft, p); return; }
+      if (key === 'face' && ft.type === 'pushpull' && !md.faceInfo[p.index].planar) {
+        if (!/CYLI/.test(md.faceInfo[p.index].type || '')) { this.toast('Push/Pull works on flat faces and round shafts or holes'); return; }
+        ft.face = { ...this.ppTarget({ index: p.index, point: p.point, normal: p.normal, curved: true }).ref };
+        this.sessionChanged(); this.renderDialog(); return;
+      }
       if (key === 'face') {
         ft.face = ft.face && this.refIndex('faces', ft.face) === p.index ? null : this.faceRef(p.index);
         this.sessionChanged(); this.renderDialog(); return;
@@ -673,8 +680,9 @@ class App {
       const d = N(f.distance, 0), r = f.face;
       if (!r) { this.vp.setManipulator(null); this.vp.setPushPreview(null); return; }
       this.vp.setManipulator({ o: r.p, n: r.n, value: d, hot: !!this._manipDrag, label: `${fmt(d, 2)} mm · ${d >= 0 ? 'Pull' : 'Push'}` });
-      const fi = this.refIndex('faces', r);
-      this.vp.setPushPreview(!this.session?.preview && fi >= 0 ? { face: fi, d } : null);
+      const curved = /CYLI/.test(r.t || '');
+      const fi = curved ? this.cylFaceIndex(r.p) : this.refIndex('faces', r);
+      this.vp.setPushPreview(!this.session?.preview && fi >= 0 ? { face: fi, d, curved } : null);
       return;
     }
     this.vp.setPushPreview(null);
@@ -818,7 +826,7 @@ class App {
       const ft = this.editFeature(), key = PICKER_TYPES[ft?.type];
       faces = []; edges = [];
       if (key === 'points') this.vp.setMeasure({ points: (ft.points || []).map((q) => q.p) });
-      else if (key === 'face') { if (!this.session.preview && ft.face) faces = [this.refIndex('faces', ft.face)].filter((i) => i >= 0); }
+      else if (key === 'face') { if (!this.session.preview && ft.face) faces = [/CYLI/.test(ft.face.t || '') ? this.cylFaceIndex(ft.face.p) : this.refIndex('faces', ft.face)].filter((i) => i >= 0); }
       else if (key === 'cylface') { if (!this.session.preview && ft.face) faces = [this.cylFaceIndex(ft.face.p)].filter((i) => i >= 0); }
       else if (key === 'joint') { if (!this.session.preview) faces = [ft.moving, ft.fixed].filter(Boolean).map((r) => this.jointFaceIndex(r)).filter((i) => i >= 0); }
       else if (key && !this.session.preview && ft.target !== 'all') {

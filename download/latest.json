@@ -1,8 +1,8 @@
 {
-  "version": "0.7.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.7.0-portable.exe",
-  "sha256": "21c02d2919f5ec4f5b3fc9d3023b107824822016d0a0e01ca8e851c7e3e08669",
-  "size": 115330650,
+  "version": "0.8.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.8.0-portable.exe",
+  "sha256": "d5f4fe20302c3f2b213593ba0d7bdfd2d2cf4125286abbf8b140c90028e5eb5b",
+  "size": 115336306,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Tape measure works like SketchUp: measurements stay on the drawing; click an edge, the red/green axis or a bed edge and move away for a guide line (type the distance + Enter for exact). Sketch tools snap to guides.\nNew Push/Pull (P): drag a flat face or a sketch to add or remove material, or type the distance."
+  "notes": "Dimension tool (offset dimension lines), drag guides and measurements to move them, Push/Pull on round shafts and holes (type D for a diameter)."
 }

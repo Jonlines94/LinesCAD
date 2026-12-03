@@ -28,6 +28,8 @@ function lineLineMeet(a, b) {
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-4 ? p : null;
 }
 export { lineLineMeet };
+// the drawn dimension line of a kept measurement: its two points shifted by the offset
+function dimLine(m) { const o = m.off || [0, 0, 0]; return [m.a.map((v, k) => v + o[k]), m.b.map((v, k) => v + o[k])]; }
 
 export class Viewport {
   constructor(container) {
@@ -431,7 +433,16 @@ export class Viewport {
     const dims = A.dims || [];
     if (dims.length) {
       const seg = [], ends = [];
-      for (const m of dims) { seg.push(m.a, m.b); ends.push(m.a, m.b); }
+      for (const m of dims) {
+        const [A2, B2] = dimLine(m);
+        seg.push(A2, B2); ends.push(A2, B2);
+        const ol = Math.hypot(...(m.off || [0, 0, 0]));
+        if (ol > 1e-9) {
+          // extension lines from the measured points past the dimension line
+          const over = Math.min(2, ol * 0.2), u = m.off.map((v) => v / ol);
+          seg.push(m.a, A2.map((v, k) => v + u[k] * over), m.b, B2.map((v, k) => v + u[k] * over));
+        }
+      }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(seg.flat(), 3));
       const ln = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: T.measure, depthTest: false, transparent: true }));
       ln.renderOrder = 9; this.annoGroup.add(ln);
@@ -443,7 +454,8 @@ export class Viewport {
         el.className = 'vlabel meas kept' + (m.id === A.hot ? ' hot' : '');
         el.textContent = m.text;
         this.annoLayer.append(el);
-        this._annoLabels.push({ p: m.a.map((v, k) => (v + m.b[k]) / 2), el });
+        const [A2, B2] = dimLine(m);
+        this._annoLabels.push({ p: A2.map((v, k) => (v + B2[k]) / 2), el });
       }
     }
     this._placeLabels(this._annoLabels);
@@ -466,7 +478,7 @@ export class Viewport {
       const d = g.kind === 'line' ? segDist(g.p.map((v, k) => v - g.d[k] * span), g.p.map((v, k) => v + g.d[k] * span)) : (() => { const [x, y] = this.toScreen(g.p); return Math.hypot(x - mx, y - my) - 2; })();
       if (d < bd) { bd = d; best = g.id; }
     }
-    for (const m of A.dims || []) { const d = segDist(m.a, m.b); if (d < bd) { bd = d; best = m.id; } }
+    for (const m of A.dims || []) { const [A2, B2] = dimLine(m); const d = segDist(A2, B2); if (d < bd) { bd = d; best = m.id; } }
     return best;
   }
 
@@ -475,8 +487,23 @@ export class Viewport {
     for (const c of [...this.pushGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.pushGroup.remove(c); }
     const md = this.meshData;
     if (!pp || !md || !this.mesh || !md.faceInfo[pp.face] || Math.abs(pp.d) < 1e-9) { this.requestRender(); return; }
-    const fi = md.faceInfo[pp.face], n = fi.n, d = pp.d, off = n.map((v) => v * d);
+    const fi = md.faceInfo[pp.face], d = pp.d;
     const pos = this.mesh.geometry.getAttribute('position').array;
+    const col0 = d > 0 ? 0x2f8cff : 0xe5484d;
+    if (pp.curved || !fi.n) {
+      // round face: the surface moved along its own normals (new diameter)
+      const nrm = this.mesh.geometry.getAttribute('normal').array, tri = [];
+      for (const g of md.faceGroups) if (g.face === pp.face) for (let k = g.start; k < g.start + g.count; k++) { const i = md.triangles[k] * 3; tri.push(pos[i] + nrm[i] * d, pos[i + 1] + nrm[i + 1] * d, pos[i + 2] + nrm[i + 2] * d); }
+      if (tri.length) {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col0, transparent: true, opacity: 0.4, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+        m.renderOrder = 6; this.pushGroup.add(m);
+        const w = new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: col0, transparent: true, opacity: 0.25, depthTest: false }));
+        w.renderOrder = 7; this.pushGroup.add(w);
+      }
+      this.requestRender(); return;
+    }
+    const n = fi.n, off = n.map((v) => v * d);
     const tri = [];
     for (const g of md.faceGroups) if (g.face === pp.face) for (let k = g.start; k < g.start + g.count; k++) { const i = md.triangles[k] * 3; tri.push(pos[i] + off[0], pos[i + 1] + off[1], pos[i + 2] + off[2]); }
     const outline = [], walls = [];
@@ -630,7 +657,7 @@ export class Viewport {
     }
     if (faces && fh) {
       const f = this._triFace[fh.faceIndex];
-      if (f >= 0 && (!planarOnly || this.meshData.faceInfo[f].planar)) return { kind: 'face', index: f, point: fh.point.toArray() };
+      if (f >= 0 && (!planarOnly || this.meshData.faceInfo[f].planar)) return { kind: 'face', index: f, point: fh.point.toArray(), normal: fh.face ? fh.face.normal.toArray() : null };
     }
     return null;
   }
@@ -727,7 +754,7 @@ export class Viewport {
   // Tape-measure snapping: the best 3D point under the cursor.
   // Order: corner > marker / edge midpoint / circle centre (within 10 px) > point on an edge > exact point on a face >
   // point on a level plane (through `from`, else the ground Z=0). axis: {o, n} constrains to a line (axis lock).
-  snapPoint(ev, { from = null, markers = [], axis = null } = {}) {
+  snapPoint(ev, { from = null, markers = [], axis = null, exclude = null } = {}) {
     this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
     if (axis) {
       const P = this.ray.ray.origin, D = this.ray.ray.direction;
@@ -745,7 +772,7 @@ export class Viewport {
     for (const m of markers) consider(m, 'marker');
     const md = this.meshData;
     if (md) for (const e of md.edgeInfo) { if (e.type === 'LINE') consider(e.m, 'midpoint'); if (e.c) consider(e.c, 'centre'); }
-    const G = (this._anno?.guides || []).filter((g) => g.id !== '__preview');
+    const G = (this._anno?.guides || []).filter((g) => g.id !== '__preview' && g.id !== exclude);
     const gl = G.filter((g) => g.kind === 'line');
     for (const g of G) if (g.kind === 'point') consider(g.p, 'guide point');
     for (let i = 0; i < gl.length; i++) for (let j = i + 1; j < gl.length; j++) consider(lineLineMeet(gl[i], gl[j]), 'guide crossing');

@@ -583,5 +583,28 @@ await test("push/pull a face: pull adds, push removes, pushing through a pocket,
   assert.equal(bad.results.p.ok, false);
 });
 
+await test("push/pull a round shaft or hole changes its diameter; partial rounds are refused", async () => {
+  const shaft = { id: "c", type: "primitive", shape: "cylinder", dia: 12, h: 20, position: [0, 0, 0], op: "join" };
+  const up = B.rebuild({ features: [shaft, { id: "p", type: "pushpull", face: { p: [6, 0, 10], n: [1, 0, 0], t: "CYLINDRE" }, distance: 2 }], params: [] });
+  assert.ok(up.results.p.ok, up.results.p.error);
+  assert.ok(Math.abs(R.measureVolume(up.body) - Math.PI * 64 * 20) < 1e-3, "shaft Ø12 → Ø16");
+  const thin = B.rebuild({ features: [shaft, { id: "p", type: "pushpull", face: { p: [6, 0, 10], n: [1, 0, 0], t: "CYLINDRE" }, distance: -1.5 }], params: [] });
+  assert.ok(Math.abs(R.measureVolume(thin.body) - Math.PI * 4.5 * 4.5 * 20) < 1e-3, "shaft Ø12 → Ø9");
+  const box = { id: "b", type: "primitive", shape: "box", w: 30, d: 30, h: 10, position: [0, 0, 0], op: "join" };
+  const hole = { id: "h", type: "primitive", shape: "cylinder", dia: 6, h: 10, position: [0, 0, 0], op: "cut" };
+  const v0 = 30 * 30 * 10 - Math.PI * 9 * 10;
+  // a hole's face normal points into the hole: pushing (negative) removes material → bigger hole
+  const big = B.rebuild({ features: [box, hole, { id: "p", type: "pushpull", face: { p: [3, 0, 5], n: [-1, 0, 0], t: "CYLINDRE" }, distance: -1 }], params: [] });
+  assert.ok(big.results.p.ok, big.results.p.error);
+  assert.ok(Math.abs(R.measureVolume(big.body) - (30 * 30 * 10 - Math.PI * 16 * 10)) < 1e-3, "hole Ø6 → Ø8");
+  const small = B.rebuild({ features: [box, hole, { id: "p", type: "pushpull", face: { p: [3, 0, 5], n: [-1, 0, 0], t: "CYLINDRE" }, distance: 0.5 }], params: [] });
+  assert.ok(Math.abs(R.measureVolume(small.body) - (30 * 30 * 10 - Math.PI * 6.25 * 10)) < 1e-3, "hole Ø6 → Ø5");
+  assert.ok(v0 > 0);
+  // a filleted edge is a partial round: refused with a hint
+  const fil = B.rebuild({ features: [box, { id: "f", type: "fillet", target: "all", radius: 2 }, { id: "p", type: "pushpull", face: { p: [15 - 2 + 2 * Math.SQRT1_2, -15 + 2 - 2 * Math.SQRT1_2, 5], n: [Math.SQRT1_2, -Math.SQRT1_2, 0], t: "CYLINDRE" }, distance: 1 }], params: [] });
+  assert.equal(fil.results.p.ok, false);
+  assert.match(fil.results.p.error, /Fillet|round/);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

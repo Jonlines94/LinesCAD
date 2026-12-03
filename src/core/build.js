@@ -559,7 +559,8 @@ export function createBuilder(R, { oc } = {}) {
       const cy = ad.Cylinder(), ax = cy.Axis(), L = ax.Location(), D = ax.Direction();
       const loc = [L.X(), L.Y(), L.Z()], dir = [D.X(), D.Y(), D.Z()];
       const v1 = ad.FirstVParameter(), v2 = ad.LastVParameter();
-      const out = { r: cy.Radius(), loc, dir, v1: Math.min(v1, v2), v2: Math.max(v1, v2) };
+      const u1 = ad.FirstUParameter(), u2 = ad.LastUParameter();
+      const out = { r: cy.Radius(), loc, dir, v1: Math.min(v1, v2), v2: Math.max(v1, v2), full: Math.abs(u2 - u1) >= 2 * Math.PI - 1e-6 };
       cy.delete?.(); ax.delete?.(); L.delete?.(); D.delete?.();
       return out;
     } finally { ad.delete?.(); }
@@ -719,6 +720,27 @@ export function createBuilder(R, { oc } = {}) {
     } else if (f.type === 'pushpull') {
       // Push/Pull a flat face of the body along its normal: positive adds material, negative removes it.
       if (!body) throw new Error('Nothing to push or pull — create a body first');
+      if (f.face && /CYLI/.test(f.face.t || '')) {
+        // round shaft or hole: change its radius by d (positive = add material, negative = remove)
+        const d = num(f.distance, 0);
+        if (Math.abs(d) < 1e-6) throw new Error('Distance must not be zero');
+        const cyl = findCylinder(body, f.face.p);
+        if (!cyl) throw new Error('The round face is no longer on the body — pick it again');
+        if (!cyl.full) throw new Error('Only complete round faces (shafts and holes) can be pushed or pulled — change a rounded corner with Fillet');
+        let n = null;
+        try { n = arr(cyl.face.normalAt(f.face.p)); } catch { /* fall back to the stored normal */ }
+        if (!n || !n.every(Number.isFinite)) n = f.face.n || cyl.radial;
+        const shaft = V.dot(n, cyl.radial) > 0; // material inside: a shaft; outside: a hole
+        const r = cyl.r, r2 = r + (shaft ? d : -d);
+        if (shaft && r2 < 0.001) throw new Error(`The shaft is only Ø ${+(2 * r).toFixed(3)} mm — it cannot shrink by that much`);
+        const base = V.add(cyl.loc, V.mul(cyl.dir, cyl.v1)), h = cyl.v2 - cyl.v1;
+        const big = R.makeCylinder(Math.max(r, r2), h, base, cyl.dir);
+        const lo = Math.min(r, r2);
+        const ring = lo > 1e-6 ? big.cut(R.makeCylinder(lo, h, base, cyl.dir)) : big;
+        const op = f.op && f.op !== 'auto' ? f.op : d > 0 ? 'join' : 'cut';
+        body = combineChecked(body, ring, op, warn);
+        st.pushInfo = { r, r2, shaft };
+      } else {
       const face = f.face ? matchFace(body, f.face, true) : null;
       if (!face) throw new Error(f.face ? 'The face is no longer on the body — pick it again' : 'Pick a flat face to push or pull');
       const d = num(f.distance, 0);
@@ -727,6 +749,7 @@ export function createBuilder(R, { oc } = {}) {
       const solid = R.basicFaceExtrusion(face, new R.Vector(V.mul(n, d)));
       const op = f.op && f.op !== 'auto' ? f.op : d > 0 ? 'join' : 'cut';
       body = combineChecked(body, solid, op, warn);
+      }
     } else if (f.type === 'revolve') {
       const sc = st.sketchCache[f.sketch];
       if (!sc || !sc.drawing) throw new Error('Choose a sketch to revolve');
