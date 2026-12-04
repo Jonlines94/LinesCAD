@@ -1,8 +1,8 @@
 {
-  "version": "0.12.4",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.4-portable.exe",
-  "sha256": "228a8a2f5e6f5e5b57a29662654bfbf85198d2680cf11c660d779fdfdafd1b37",
-  "size": 115408163,
+  "version": "0.12.5",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.5-portable.exe",
+  "sha256": "9753ca9b3e6a5e3f120bfd82aeb964cce81915a7c45473fb4adec5bf97e47cff",
+  "size": 115406614,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Tape Measure works like SketchUp: measuring leaves nothing on the model (the length shows in the Length box), a click in free space leaves a guide point, tap Ctrl for measure only, hover a circle to snap to its centre, arrow keys lock X/Y/Z."
+  "notes": "Eraser removes a line drawn on a face (e.g. the inner circle on top of a part) so the face is one flat face again to draw on. Tape from a circle's edge leaves a dashed guide parallel to it at the distance you measure; guide points keep a dashed line back to where you measured from."
 }

@@ -752,6 +752,27 @@ await test("drawn lines stay as edges (SketchUp): pulling a ring around a cylind
   assert.ok(Math.abs(R.measureVolume(r.body) - Math.PI * (400 * 60 - 300 * 20)) < 1);
 });
 
+await test("erase: a drawn line inside a flat face heals the face (SketchUp Eraser); a corner cannot be erased", () => {
+  const base = [
+    { id: 's1', type: 'sketch', plane: 'XY', shapes: [{ id: 'c2', kind: 'circle', cx: 0, cy: 0, d: 40 }, { id: 'c3', kind: 'circle', cx: 0, cy: 0, d: 20 }] },
+    { id: 'e1', type: 'extrude', sketch: 's1', distance: 30, op: 'auto', regions: [[15, 0]] },
+    { id: 'e2', type: 'extrude', sketch: 's1', distance: 30, op: 'auto', regions: [[0, 0]] },
+    { id: 'pp', type: 'pushpull', face: { p: [0, 0, 0], n: [0, 0, -1], t: 'PLANE', q: [0, 0, 0] }, distance: -8, op: 'auto' },
+  ];
+  let r = B.rebuild({ features: base, params: [] });
+  const top = (b) => b.faces.filter((f) => f.geomType === 'PLANE' && Math.abs(f.center.toTuple()[2] - 30) < 1e-6).length;
+  assert.equal(top(r.body), 2);
+  const v0 = R.measureVolume(r.body);
+  const inner = r.body.edges.find((e) => e.geomType === 'CIRCLE' && Math.abs(e.pointAt(0.5).toTuple()[2] - 30) < 1e-6 && Math.abs(Math.hypot(...e.pointAt(0.5).toTuple().slice(0, 2)) - 10) < 1e-6);
+  r = B.rebuild({ features: [...base, { id: 'x', type: 'erase', edges: [{ p: inner.pointAt(0.5).toTuple(), t: 'CIRCLE' }] }], params: [] });
+  assert.ok(r.results.x.ok, JSON.stringify(r.results.x));
+  assert.equal(top(r.body), 1, 'top is one face again');
+  assert.ok(Math.abs(R.measureVolume(r.body) - v0) < 1e-6, 'erasing changes no material');
+  const outer = r.body.edges.find((e) => e.geomType === 'CIRCLE' && Math.abs(e.pointAt(0.5).toTuple()[2] - 30) < 1e-6);
+  r = B.rebuild({ features: [...base, { id: 'x', type: 'erase', edges: [{ p: outer.pointAt(0.5).toTuple(), t: 'CIRCLE' }] }], params: [] });
+  assert.ok(!r.results.x.ok && /corner/.test(r.results.x.error), JSON.stringify(r.results.x));
+});
+
 await test("pushpull through the whole part fails instead of leaving an empty body", () => {
   const doc = { features: [
     { id: 's', type: 'sketch', plane: 'XY', shapes: [{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 40 }] },

@@ -42,7 +42,7 @@ export const KEYMAPS = {
 };
 const ACTION_LABEL = {
   select: 'Select', line: 'Line on a face', rect: 'Rectangle on a face', circle: 'Circle on a face', arc: 'Arc on a face', pushpull: 'Push/Pull', move: 'Move / Copy', rotate: 'Rotate',
-  scale: 'Scale', offset: 'Offset a face outline', eraser: 'Eraser (guides, measurements)', tape: 'Tape measure / guides', orbit: 'Orbit', pan: 'Pan', zoom: 'Zoom', extents: 'Zoom extents',
+  scale: 'Scale', offset: 'Offset a face outline', eraser: 'Eraser (lines on faces, guides, measurements)', tape: 'Tape measure / guides', orbit: 'Orbit', pan: 'Pan', zoom: 'Zoom', extents: 'Zoom extents',
   sketch: 'Sketch', extrude: 'Extrude', fillet: 'Fillet', hole: 'Hole', joint: 'Joint', params: 'Parameters', delete: 'Delete selected parts / history item', palette: 'Command search', join: 'Join components',
 };
 
@@ -609,9 +609,10 @@ export function installTools(App) {
     // ======================================================== Eraser
     startEraser() {
       if (this.mode !== 'model') return;
-      this.mode = 'tool'; this.eraser = { down: false };
+      this.clearSel();
+      this.mode = 'tool'; this.eraser = { down: false, marked: new Set() };
       this.renderRibbon();
-      this.setHint('Eraser: click (or drag over) guides and kept measurements to delete them · parts: select and press Delete · in a sketch use Trim · Esc to finish');
+      this.setHint('Eraser: click (or drag over) a line drawn on a flat face to remove it — the face heals into one flat face again · also guides and measurements · whole parts: select and press Delete · Esc to finish');
       this.vp.dom.style.cursor = 'not-allowed';
       this.renderAnnotations();
     },
@@ -620,10 +621,41 @@ export function installTools(App) {
       if (id && id !== '__preview') { this.removeAnnotation(id); return true; }
       return false;
     },
+    // body edge under the cursor (index, and whether it is a drawn line inside a flat face)
+    eraserEdge(e) {
+      const h = this.vp.pick(e, { faces: true, edges: true });
+      if (h?.kind !== 'edge') return null;
+      const info = this.vp.meshData?.edgeInfo[h.index];
+      return info ? { index: h.index, seam: !!info.seam } : null;
+    },
     eraserMove(e) {
+      const E = this.eraser;
       const id = this.vp.annoHit?.(e, 8);
-      this.vp.dom.style.cursor = id ? 'pointer' : 'not-allowed';
-      if (this.eraser.down && id) this.eraserAt(e);
+      const ed = id ? null : this.eraserEdge(e);
+      this.vp.dom.style.cursor = id || ed?.seam ? 'pointer' : 'not-allowed';
+      const he = ed ? ed.index : -1;
+      if (he !== this.hover.edge) { this.hover = { face: -1, edge: he }; this.updateHighlight(); }
+      if (E.down && id) this.eraserAt(e);
+      if (E.down && ed?.seam && !E.marked.has(ed.index)) { E.marked.add(ed.index); this.sel.edges = [...E.marked]; this.updateHighlight(); }
+    },
+    eraserDown(e) {
+      const E = this.eraser; E.down = true;
+      const ed = this.vp.annoHit?.(e, 8) ? null : this.eraserEdge(e);
+      E.pressEdge = ed;
+      if (ed?.seam) { E.marked.add(ed.index); this.sel.edges = [...E.marked]; this.updateHighlight(); }
+    },
+    eraserUp() {
+      const E = this.eraser; E.down = false;
+      if (E.marked.size) {
+        const edges = [...E.marked].map((i) => this.edgeRef(i)).filter(Boolean);
+        E.marked = new Set(); this.sel.edges = [];
+        const f = { id: newId('f'), type: 'erase', name: this.nextName('erase'), edges };
+        this.insertFeature(f); this.commit();
+        this.toast(edges.length > 1 ? `${edges.length} lines erased — the faces joined up` : 'Line erased — the face is one flat face again');
+      } else if (E.pressEdge && !E.pressEdge.seam) {
+        this.toast('That line is a corner of the part, not a line drawn on a face — it cannot be erased (Push/Pull the face instead)');
+      }
+      E.pressEdge = null;
     },
 
     // ======================================================== Offset (F): inset a face's outline into a sketch on it
@@ -723,11 +755,11 @@ export function installTools(App) {
     },
     toolDown(e) {
       if (this.xf) this.xfDown(e);
-      if (this.eraser && e.button === 0) this.eraser.down = true;
+      if (this.eraser && e.button === 0) this.eraserDown(e);
     },
     toolUp(e) {
       if (this.xf) this.xfUp(e);
-      if (this.eraser) this.eraser.down = false;
+      if (this.eraser && this.eraser.down) this.eraserUp(e);
     },
   });
   // feature-type name lookup used in toasts

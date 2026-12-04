@@ -501,7 +501,7 @@ export class Viewport {
     for (const g of A.guides || []) {
       const hot = g.id === A.hot ? 'h' : 'n';
       if (g.kind === 'line') { const d = g.d; lines[hot].push(g.p.map((v, k) => v - d[k] * L), g.p.map((v, k) => v + d[k] * L)); }
-      else pts[hot].push(g.p);
+      else { pts[hot].push(g.p); if (g.from) lines[hot].push(g.from, g.p); } // SketchUp: dashed leader back to the start
     }
     for (const k of ['n', 'h']) {
       if (lines[k].length) {

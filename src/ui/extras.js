@@ -690,6 +690,13 @@ export function installExtras(App, { host, VERSION }) {
       if (h.snap === 'edge' && md && h.index != null) {
         const e = md.edgeInfo[h.index];
         if (e?.type === 'LINE' && V.dist(e.a, e.b) > 1e-6) return { d: V.norm(V.sub(e.b, e.a)), what: 'edge' };
+        // a circle / arc: the guide runs along its tangent at the clicked point (SketchUp's circles are
+        // polygons, so this is the segment you clicked), offset at 90° from it
+        if (e?.c && e.ax && h.point) {
+          const rad = V.sub(h.point, e.c);
+          const t = V.cross(e.ax, rad);
+          if (V.len(t) > 1e-9) return { d: V.norm(t), what: 'circle' };
+        }
         return null;
       }
       if (h.snap === 'on guide' && h.guide) { const g = (this.doc.annotations?.guides || []).find((x) => x.id === h.guide); if (g?.kind === 'line') return { d: g.d, what: 'guide' }; }
@@ -772,7 +779,7 @@ export function installExtras(App, { host, VERSION }) {
         const dist = V.dist(a, b);
         if (m.gmode !== 'measure' && this.tapeLoose(m.hover.snap)) {
           const id = newId('g');
-          this.editAnnotations((B) => B.guides.push({ id, kind: 'point', p: b }));
+          this.editAnnotations((B) => B.guides.push({ id, kind: 'point', p: b, from: a }));
           m.last = { kind: 'gpoint', id, a, dir: V.norm(V.sub(b, a)) };
           this.showResult(dist, '— guide point placed (type a length + Enter to move it)');
         } else { m.last = null; this.showResult(dist, '', V.sub(b, a)); }

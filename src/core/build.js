@@ -1113,6 +1113,16 @@ export function createBuilder(R, { oc } = {}) {
         const S = new Set(sel);
         body = compound(all.map((x, i) => (S.has(i) ? step(x.clone()) : x)));
       }
+    } else if (f.type === 'erase') {
+      // SketchUp Eraser on a line lying inside a flat face: the faces on both sides heal into one
+      if (!body) throw new Error('Nothing to erase');
+      const { found } = matchEdges(body, f.edges || []);
+      if (!found.length) throw new Error('The line is no longer on the part');
+      const seams = seamEdges(body);
+      const gone = found.filter((e) => seams.some((x) => x.isSame(e)));
+      if (!gone.length) throw new Error('Only a line lying inside a flat face can be erased — this one is a corner of the part');
+      if (gone.length < found.length) warn.push(`${found.length - gone.length} line(s) are corners of the part and stay`);
+      body = unifyKeeping(body, seams.filter((x) => !gone.some((g) => g.isSame(x))));
     } else if (f.type === 'delete') {
       if (!body) throw new Error('Nothing to delete');
       const all = solidsOf(body);
@@ -1404,10 +1414,12 @@ export function createBuilder(R, { oc } = {}) {
     const safe = (fn, d = null) => { try { return fn(); } catch { return d; } };
     const faceInfo = faces.map((f) => ({ c: arr(f.center), n: faceNormal(f), planar: f.geomType === 'PLANE', type: f.geomType, area: safe(() => R.measureArea(f), 0) }));
     const adjacency = safe(() => edgeAdjacency(body), new Map());
+    const seams = safe(() => seamEdges(body), []);
     faces.forEach((f, i) => { faceInfo[i].edges = safe(() => [...new Set(f.edges.map((x) => eIdx.get(x.hashCode)).filter((x) => x != null))], []); });
     const edgeInfo = edges.map((x) => {
       const a = safe(() => arr(x.startPoint)), b = safe(() => arr(x.endPoint)), m = arr(x.pointAt(0.5));
       const info = { m, a, b, len: safe(() => R.measureLength(x), 0), type: x.geomType, adj: adjacency.get(x.hashCode) || [] };
+      if (seams.some((y) => y.isSame(x))) info.seam = true; // a drawn line inside a flat face (erasable)
       if (x.geomType === 'CIRCLE') {
         // radius from three points on the arc
         const p = safe(() => arr(x.pointAt(0.25))), q = safe(() => arr(x.pointAt(0.75)));
@@ -1418,6 +1430,7 @@ export function createBuilder(R, { oc } = {}) {
             info.r = (A * B * C) / (4 * area);
             // centre: circumcentre of the three points (snap target for measuring)
             const u = V.sub(m, p), w = V.sub(q, p), nn = V.cross(u, w), n2 = V.dot(nn, nn);
+            if (n2 > 1e-18) info.ax = V.norm(nn);
             if (n2 > 1e-18) info.c = V.add(p, V.mul(V.add(V.mul(V.cross(nn, u), V.dot(w, w)), V.mul(V.cross(w, nn), V.dot(u, u))), 1 / (2 * n2)));
           }
         }
