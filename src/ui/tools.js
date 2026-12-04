@@ -594,6 +594,7 @@ export function installTools(App) {
         const box = el('div', { class: 'vcb', title: 'Measurements: type a value and press Enter (like SketchUp)' }, label, input);
         input.addEventListener('keydown', (ev) => {
           ev.stopPropagation();
+          if (ev.key === 'Enter' && this.mode === 'measure' && this.measure) { ev.preventDefault(); this.measure.typed = input.value.trim(); input.value = ''; input.blur(); if (this.measure.typed) this.tapeTyped(); return; }
           if (ev.key === 'Enter') { ev.preventDefault(); const s = input.value; if (this.mode === 'tool' && (this.offsetT ? this.offsetTyped(s) : this.xfTyped(s))) input.value = ''; input.blur(); this.vp.dom.focus?.(); }
           if (ev.key === 'Escape') { input.value = ''; input.blur(); }
         });

@@ -886,7 +886,11 @@ export class Viewport {
       }
       if (items.live) {
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(items.live.flat(), 3));
-        const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: items.liveColor ?? COL.measure, depthTest: false, transparent: true }));
+        const u = this.cam.unitsPerPixel || 0.1;
+        const l = new THREE.Line(g, items.dashed
+          ? new THREE.LineDashedMaterial({ color: items.liveColor ?? COL.measure, dashSize: u * 7, gapSize: u * 4, depthTest: false, transparent: true })
+          : new THREE.LineBasicMaterial({ color: items.liveColor ?? COL.measure, depthTest: false, transparent: true }));
+        if (items.dashed) l.computeLineDistances();
         l.renderOrder = 10;
         this.measureGroup.add(l);
       }
@@ -903,7 +907,7 @@ export class Viewport {
   // Tape-measure snapping: the best 3D point under the cursor.
   // Order: corner > marker / edge midpoint / circle centre (within 10 px) > point on an edge > exact point on a face >
   // point on a level plane (through `from`, else the ground Z=0). axis: {o, n} constrains to a line (axis lock).
-  snapPoint(ev, { from = null, markers = [], axis = null, exclude = null } = {}) {
+  snapPoint(ev, { from = null, markers = [], axis = null, exclude = null, centres = [] } = {}) {
     this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
     if (axis) {
       const P = this.ray.ray.origin, D = this.ray.ray.direction;
@@ -919,6 +923,8 @@ export class Viewport {
     let best = null, bd = 10;
     const consider = (p, snap) => { if (!p || this._clipped(new THREE.Vector3(...p))) return; const [sx, sy] = this.toScreen(p); const dd = Math.hypot(sx - mx, sy - my); if (dd < bd) { bd = dd; best = { point: p, snap }; } };
     for (const m of markers) consider(m, 'marker');
+    // circle centres woken up by hovering the circle (SketchUp): they snap from 24 px away
+    if (centres.length) { const b0 = bd; bd = 24; for (const c of centres) consider(c, 'centre'); if (!best) bd = b0; }
     const md = this.meshData;
     if (md) for (const e of md.edgeInfo) { if (e.type === 'LINE') consider(e.m, 'midpoint'); if (e.c) consider(e.c, 'centre'); }
     const G = (this._anno?.guides || []).filter((g) => g.id !== '__preview' && g.id !== exclude);

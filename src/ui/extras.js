@@ -400,7 +400,7 @@ export function installExtras(App, { host, VERSION }) {
         [`Modelling — ${presetRows(this.keyPreset()).label} keys (change in Settings)`, [...presetRows(this.keyPreset()).model, ['Ctrl+A', 'Select all parts'], ['Double-click a part', 'Select the whole part'], ['Drag a box', '→ window (inside only) · ← crossing (touching)'], ['Double-click history', 'Edit feature'], ['Enter / Esc', 'OK / cancel a dialog']]],
         ['Move · Rotate · Scale', [['Click, click', 'From point, to point (or press, drag, release)'], ['→ ← ↑', 'Lock to the red X / green Y / blue Z axis (↓ unlocks)'], ['Ctrl (tap)', 'Copy instead of move'], ['Type + Enter', 'Distance · x,y,z · angle · scale factor, 50% or 40mm'], ['x5 / /5 after a copy', '5 copies at that spacing / 5 copies dividing it'], ['Alt', 'No angle / scale snapping'], ['Esc', 'Cancel the operation, then the tool']]],
         ['Sketch', [...Object.entries(KEYMAPS[this.keyPreset()].sketch).filter(([k]) => k !== ' ').map(([k, t]) => [k.toUpperCase(), { '@dimension': 'Dimension', '@hole': 'Toggle hole / profile', '@pushpull': 'Finish and Push/Pull', '@extrude': 'Finish and Extrude', '@palette': 'Command search', poly: 'Line / polyline', rect2: 'Rectangle', circle: 'Circle', arc: 'Arc (start, end, bulge)', polygon: 'Polygon', text: 'Text', path: 'Path (open, for sweeps)', spline: 'Spline', offset: 'Offset', trim: 'Trim', project: 'Project body edges' }[t] || t]), ['A while drawing a line', 'Switch to tangent arcs'], ['Drag a vertex', 'Reshape (respects constraints)'], ['Drag', 'Move a shape (Alt: no snap)'], ['Arrows', 'Nudge by grid (Shift ×10, Alt ×0.1)'], ['Ctrl+D', 'Duplicate shape'], ['Click a dimension', 'Edit it in place'], ['Enter', 'Finish sketch'], ['Esc', 'Cancel tool / deselect / finish']]],
-        ['Measure (M)', [['T / D', 'Switch Tape / Object · Dimension'], ['Drag a guide or measurement', 'Move it (snaps); type a number after for an exact move'], ['Click', 'Add a point (snaps to corners, midpoints, centres, faces, grid)'], ['Type + Enter', 'Measure out an exact length'], ['Shift', 'Lock to the nearest axis'], ['X / Y / Z', 'Lock to an axis'], ['Alt', 'Free point (no grid snap)'], ['Backspace', 'Undo point'], ['Esc', 'Clear / finish']]],
+        ['Measure (M)', [['T / D', 'Switch Tape / Object · Dimension'], ['Ctrl (tap)', 'Tape: guides on / measure only'], ['Drag a guide or dimension', 'Move it (snaps); type a number after for an exact move'], ['Click', 'Add a point (snaps to corners, midpoints, centres, faces, grid)'], ['Type + Enter', 'Guide point at an exact length'], ['→ ← ↑', 'Lock to X / Y / Z'], ['Shift', 'Lock to the nearest axis'], ['X / Y / Z', 'Lock to an axis'], ['Alt', 'Free point (no grid snap)'], ['Backspace', 'Undo point'], ['Esc', 'Clear / finish']]],
         ['Electronics', [['N / C', 'Network / circuit designer'], ['W', 'Connect devices (network) · draw wires (circuit)'], ['T', 'Trace the path between two devices'], ['R', 'Rotate part (also while placing)'], ['/', 'Flip the bend of the wire being drawn'], ['F5', 'Live simulation on / off'], ['Click a switch', 'Toggle it (hold a push button)'], ['Shift + place', 'Keep placing the same part'], ['Ctrl+D / Ctrl+A', 'Duplicate / select all'], ['Space or right drag', 'Pan']]],
         ['Mouse', [['Middle drag', this.vp.cam.preset === 'fusion' ? 'Pan (Shift: orbit)' : 'Orbit (Shift: pan)'], ['Right drag', 'Pan (Shift: orbit)'], ['Left drag', this.settings.leftOrbit ? 'Orbit (Shift: pan)' : 'Selection box (Orbit / Pan / Zoom tools: navigate)'], ['Wheel', 'Zoom at cursor'], ['Double-click wheel', this.vp.cam.preset === 'fusion' ? 'Fit all' : 'Centre the view there']]],
         ['Fields', [['Expressions', 'Any number field: 20/2+3, 1in, W*2, sqrt(…)'], ['Up / Down', 'Step value (Shift ×10, Alt ×0.1)']]],
@@ -572,7 +572,8 @@ export function installExtras(App, { host, VERSION }) {
     },
 
     // ======================================================== measure
-    // Tape (SketchUp-style): click two points → the distance stays on the drawing; click an edge, the X/Y
+    // Tape (SketchUp-style): click two points → the length shows in the measurements box (nothing kept; a free
+    // end leaves a guide point unless Ctrl switched to measure only); click an edge, the X/Y
     // axis, a bed edge or a guide and move away → a parallel guide line follows the cursor (click or type
     // the offset + Enter). Guides and kept measurements live in doc.annotations, so they are saved,
     // undoable and used as snap points by the tape and the sketch tools.
@@ -581,7 +582,8 @@ export function installExtras(App, { host, VERSION }) {
       this.clearSel();
       this.mode = 'measure';
       const mode = this._measureMode || 'tape';
-      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, start: null, hover: null, lock: null, typed: '', last: null, hot: null, guidePrev: null };
+      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, start: null, hover: null, lock: null, typed: '', last: null, hot: null, guidePrev: null, gmode: this._tapeGuides === false ? 'measure' : 'guide', woke: [] };
+      this.showVCB(); this._vcb.label.textContent = 'Length'; this.setVCB('');
       this.renderRibbon();
       this.measureHint();
       this.refreshMeasure();
@@ -596,9 +598,11 @@ export function installExtras(App, { host, VERSION }) {
             : 'Dimension: click an edge (whole edge) or two points, then move out and click to place the dimension line · drag a dimension or guide to move it');
         return;
       }
-      if (m.start?.src) this.setHint(`Guide line parallel to the ${m.start.src.what}: move away and click — or type the distance + Enter · Esc cancel`);
-      else if (m.start) this.setHint('Click the second point — the measurement stays on the drawing · type a length + Enter to measure out · X Y Z or Shift lock an axis · Esc cancel');
-      else this.setHint('Tape: click a point, then another → the distance stays · click an edge, the red/green axis, a bed edge or a guide and move away → guide line · drag a guide or measurement to move it · hover + Delete removes it');
+      const g = m.gmode !== 'measure';
+      const ctrl = `Ctrl = ${g ? 'measure only (no guides)' : 'create guides'}`;
+      if (m.start?.src) this.setHint(g ? `Guide line parallel to the ${m.start.src.what}: move away and click — or type the distance + Enter · ${ctrl} · Esc cancel` : `Measuring from the ${m.start.src.what}: move to a point and click · ${ctrl} · Esc cancel`);
+      else if (m.start) this.setHint(g ? `Click to measure to a point — a click in free space places a guide point · type a distance + Enter · arrows / X Y Z lock an axis · ${ctrl} · Esc cancel` : `Click the second point — the length shows in the measurements box · arrows / X Y Z lock an axis · ${ctrl} · Esc cancel`);
+      else this.setHint(g ? `Tape (guides): click a point (hover a circle to find its centre), then another to measure · click an edge or axis and move away → guide line · ${ctrl} · hover a guide + Delete removes it` : `Tape (measure only): click two points — nothing is added to the model · ${ctrl}`);
     },
     setMeasureMode(mode) {
       const m = this.measure; if (!m) return;
@@ -609,7 +613,7 @@ export function installExtras(App, { host, VERSION }) {
       this.measureHint(); this.refreshMeasure(); this.updateHighlight(); this.renderAnnotations();
     },
     endMeasure() {
-      this.measure = null;
+      this.measure = null; this.hideVCB();
       if (this.mode === 'measure') this.mode = 'model';
       this.vp.setMeasure(null); this.vp.setLabels([]); this.vp.setCursorPoint(null);
       this.hidePanel(); this.setHint(''); this.renderRibbon(); this.updateHighlight(); this.renderAnnotations();
@@ -664,7 +668,10 @@ export function installExtras(App, { host, VERSION }) {
     tapeSnap(ev) {
       const m = this.measure, last = m.start?.p || null;
       const markers = (this.doc.annotations?.dims || []).flatMap((d) => [d.a, d.b]);
-      const free = this.vp.snapPoint(ev, { from: last, markers });
+      const free = this.vp.snapPoint(ev, { from: last, markers, centres: m.woke });
+      // SketchUp: hovering a circle's edge wakes up its centre, which then snaps from further away
+      const e = free?.snap === 'edge' && free.index != null ? this.vp.meshData?.edgeInfo[free.index] : null;
+      if (e?.c && e.r && !m.woke.some((c) => V.dist(c, e.c) < 1e-6)) { m.woke = [e.c, ...m.woke].slice(0, 4); }
       let h = free ? { ...free, free: free.point } : null;
       const ax = this.tapeAxis(ev);
       if (ax && free) {
@@ -736,7 +743,7 @@ export function installExtras(App, { host, VERSION }) {
       if (!m.start) {
         if (m.hot && !m.hover) return;
         if (!m.hover) return;
-        m.start = { p: m.hover.point, snap: m.hover.snap, src: m.hover.src || null };
+        m.start = { p: m.hover.point, snap: m.hover.snap, src: m.hover.src || null }; m.result = null;
         m.typed = ''; m.last = null; m.guidePrev = null; m.lock = m.start.src ? null : m.lock;
         if (m.hot) { m.hot = null; this.renderAnnotations(); }
         this.measureHint(); this.refreshMeasure();
@@ -746,7 +753,10 @@ export function installExtras(App, { host, VERSION }) {
     },
     tapeFinish() {
       const m = this.measure, st = m.start; if (!st) return;
-      if (st.src) {
+      if (st.src && m.gmode === 'measure') {
+        const g = m.guidePrev; if (!g) return;
+        this.showResult(g.dist, `from the ${st.src.what}`);
+      } else if (st.src) {
         const g = m.guidePrev; if (!g) return;
         const p = g.p.map((v) => Math.round(v * 1e6) / 1e6);
         const id = newId('g');
@@ -756,10 +766,16 @@ export function installExtras(App, { host, VERSION }) {
       } else {
         const end = m.hover?.point; if (!end) return;
         if (V.dist(st.p, end) < 1e-6) { m.start = null; this.measureHint(); this.refreshMeasure(); return; }
-        const id = newId('m'), gp = this.tapeLoose(m.hover.snap) ? newId('g') : null;
+        // SketchUp: measuring leaves nothing behind — the length goes to the measurements box;
+        // ending in free space (with guides on) places a guide point there
         const a = st.p.map((v) => Math.round(v * 1e6) / 1e6), b = end.map((v) => Math.round(v * 1e6) / 1e6);
-        this.editAnnotations((B) => { B.dims.push({ id, a, b, ...(gp ? { gp } : {}) }); if (gp) B.guides.push({ id: gp, kind: 'point', p: b }); });
-        m.last = { kind: 'dim', id, a, dir: V.norm(V.sub(b, a)), gp };
+        const dist = V.dist(a, b);
+        if (m.gmode !== 'measure' && this.tapeLoose(m.hover.snap)) {
+          const id = newId('g');
+          this.editAnnotations((B) => B.guides.push({ id, kind: 'point', p: b }));
+          m.last = { kind: 'gpoint', id, a, dir: V.norm(V.sub(b, a)) };
+          this.showResult(dist, '— guide point placed (type a length + Enter to move it)');
+        } else { m.last = null; this.showResult(dist, '', V.sub(b, a)); }
       }
       m.start = null; m.typed = ''; m.guidePrev = null; m.lock = null;
       this.vp.setMeasure(null);
@@ -782,6 +798,7 @@ export function installExtras(App, { host, VERSION }) {
         m.guidePrev = { ...g, dist: Math.abs(len), p: V.add(m.start.p, V.mul(V.mul(g.dir, Math.sign(len) || 1), Math.abs(len))) };
         this.tapeFinish(); return;
       }
+      if (m.start && m.gmode === 'measure') { this.toast('Measure only: Ctrl switches guides back on to place a point at a typed distance'); m.typed = ''; return; }
       if (m.start) {
         if (len === 0) { this.toast('Type a length other than 0'); return; }
         const last = m.start.p;
@@ -806,6 +823,12 @@ export function installExtras(App, { host, VERSION }) {
       if (L.kind === 'dimoff') {
         this.editAnnotations((B) => { const d = B.dims.find((x) => x.id === L.id); if (d) d.off = V.mul(L.dir, len).map((v) => Math.round(v * 1e6) / 1e6); });
         this.toast(`Dimension line set ${fmt(len, 2)} mm out`); m.typed = ''; this.refreshMeasure(); return;
+      }
+      if (L.kind === 'gpoint') {
+        if (len === 0) return;
+        const p = V.add(L.a, V.mul(L.dir, len)).map((v) => Math.round(v * 1e6) / 1e6);
+        this.editAnnotations((B) => { const g = B.guides.find((x) => x.id === L.id); if (g) g.p = p; });
+        this.showResult(Math.abs(len), '— guide point moved'); m.typed = ''; this.refreshMeasure(); return;
       }
       if (L.kind === 'guide') {
         const p = V.add(L.o, V.mul(L.dir, len)).map((v) => Math.round(v * 1e6) / 1e6);
@@ -842,8 +865,13 @@ export function installExtras(App, { host, VERSION }) {
       } else if (m.hover && m.hover.snap) {
         labels.push({ p: m.hover.point, text: m.hover.src ? `${m.hover.snap} — click, move away: guide` : m.hover.snap, cls: 'meas live' });
       }
-      this.vp.setMeasure({ points, live, liveColor });
+      if (m.result && !st) labels.push({ p: m.result.p, text: m.result.text, cls: 'meas' });
+      for (const c of m.woke) points.push(c);
+      this.vp.setMeasure({ points, live, liveColor, dashed: true });
       this.vp.setLabels(labels);
+      if (st?.src && m.guidePrev) this.setVCB(m.typed || fmt(m.guidePrev.dist, 2));
+      else if (st && m.hover) this.setVCB(m.typed || fmt(V.dist(st.p, m.hover.point), 2));
+      else if (m.typed) this.setVCB(m.typed);
       const lv = document.getElementById('m-live');
       if (lv) {
         if (st?.src) lv.textContent = m.guidePrev ? `Offset ${fmt(m.guidePrev.dist, 3)} mm from the ${st.src.what}` : 'Move away from the line…';
@@ -851,9 +879,29 @@ export function installExtras(App, { host, VERSION }) {
         else lv.textContent = st ? 'Move the cursor…' : 'Click a point or a line to start';
       }
     },
+    // the length of a finished measurement: measurements box + a label at the end point
+    showResult(dist, note, delta) {
+      const m = this.measure; if (!m) return;
+      this.setVCB(fmt(dist, 2));
+      const end = m.hover?.point || m.guidePrev?.p;
+      m.result = end ? { p: end, text: `${fmt(dist, 2)} mm` } : null;
+      const d = delta ? `  (Δ ${delta.map((x) => fmt(x, 2)).join(', ')})` : '';
+      this.toast(`Length ${fmt(dist, 2)} mm${d} ${note || ''}`.trim());
+    },
+    toggleTapeGuides() {
+      const m = this.measure; if (!m || m.mode !== 'tape') return;
+      m.gmode = m.gmode === 'measure' ? 'guide' : 'measure'; this._tapeGuides = m.gmode !== 'measure';
+      this.toast(m.gmode === 'measure' ? 'Tape: measure only — no guides are created (Ctrl to switch back)' : 'Tape: creates guide lines and guide points (Ctrl for measure only)');
+      this.measureHint(); this.refreshMeasure();
+    },
     measureKey(e) {
       const m = this.measure; if (!m) return false;
       const k = e.key;
+      if (m.mode === 'tape' && !m.typed) {
+        const ax = { ArrowRight: 0, ArrowLeft: 1, ArrowUp: 2 }[k];
+        if (ax != null && m.start && !m.start.src) { m.lock = m.lock === ax ? null : ax; this.refreshMeasure(); return true; }
+        if (k === 'ArrowDown' && m.lock != null) { m.lock = null; this.refreshMeasure(); return true; }
+      }
       if (k === 't' || k === 'T') { this.setMeasureMode(m.mode === 'tape' ? 'object' : 'tape'); return true; }
       if (k === 'd' || k === 'D') { this.setMeasureMode(m.mode === 'dim' ? 'tape' : 'dim'); return true; }
       if (m.mode === 'object') return false;
@@ -1124,7 +1172,9 @@ export function installExtras(App, { host, VERSION }) {
         el('li', { text: 'Move out to the side and click to place the dimension line — or type how far out + Enter.' }),
         el('li', { text: 'Drag any dimension (or tape measurement) to move its line; type a number straight after for an exact offset.' })));
       else out.append(el('ul', { class: 'mhelp' },
-        el('li', { text: 'Click a point, then another: the distance stays on the drawing (and a guide point marks a free end).' }),
+        el('li', { text: 'Click a point, then another: the length shows in the Length box at the bottom right — nothing is added to the model (like SketchUp). Hover a circle to make its centre snap.' }),
+        el('li', { text: 'With guides on, a click in free space (on a face or the ground) leaves a guide point there; type a length + Enter right after to move it. Tap Ctrl for measure only (no guides).' }),
+        el('li', { text: 'Arrow keys lock the direction: → red (X), ← green (Y), ↑ blue (Z), ↓ unlock. Kept dimensions are made with Dimension (D).' }),
         el('li', { text: 'Click an edge, the red/green axis, a bed edge or a guide, move away: a parallel guide line follows — click, or type the offset + Enter.' }),
         el('li', { text: 'Double-click an edge for a guide right on it. Typing right after changes the last one.' }),
         el('li', { text: 'Drag a guide or measurement to move it (it snaps); type a number straight after for an exact move.' }),

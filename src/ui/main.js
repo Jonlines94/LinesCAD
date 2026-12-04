@@ -1823,7 +1823,9 @@ class App {
 
   // ============================================================ keyboard
   bindKeys() {
+    window.addEventListener('keyup', (e) => { if (e.key === 'Control' && this._ctrlTap && this.mode === 'measure') this.toggleTapeGuides(); this._ctrlTap = false; });
     window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Control') this._ctrlTap = false;
       if ($('#modal-root').children.length) return;
       const tag = e.target.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -1848,6 +1850,7 @@ class App {
       if (ctrl && k === 'd' && this.mode === 'sketch') { e.preventDefault(); this.editor.duplicate(); return; }
       if (ctrl && k === 'a' && this.mode === 'model') { e.preventDefault(); this.selectAll(); this.setHint(this.partsHint()); return; }
       if (this.mode === 'tool' && e.key === 'Control' && !e.repeat) { this.toolKey(e); return; } // SketchUp: tap Ctrl to copy
+      this._ctrlTap = this.mode === 'measure' && e.key === 'Control' && !e.repeat; // tape: a Ctrl tap (released alone) toggles guides
       if (ctrl) return;
       if (e.key === '?') { this.shortcuts(); return; }
       if (this.mode === 'sketch') {
