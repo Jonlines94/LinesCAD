@@ -1,8 +1,8 @@
 {
-  "version": "0.12.10",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.10-portable.exe",
-  "sha256": "3274ece44833529818a65ab2eca63e4352ba10903ca671e61ddd11ee6a7a7a05",
-  "size": 115409826,
+  "version": "0.12.11",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.11-portable.exe",
+  "sha256": "e4589d6054e5ccdef8344678aab43cfd42ee2995cbf99ffd543b27b2aefcd415",
+  "size": 115410695,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Guide line crossings now snap on every face and sketch plane, even when the guides run in front of or behind it - draw a circle, rectangle or line from the crossing and Push/Pull it."
+  "notes": "Line tool works like SketchUp: a line started on an edge or corner draws on the face you move across, lines are kept as you draw them, a line ending on an edge or another line finishes there and splits the face so you can Push/Pull the piece, and lines lock straight to the previous point."
 }

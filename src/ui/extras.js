@@ -1549,6 +1549,21 @@ export function installExtras(App, { host, VERSION }) {
       }
       return best || cands[0];
     },
+    // the flat face of the part that contains a point (on its plane and inside its outline), or null
+    faceAtPoint(q) {
+      const md = this.vp.meshData; if (!md) return null;
+      const P = md.vertices, T = md.triangles, vx = (i) => [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
+      for (const g of md.faceGroups) {
+        const fi = md.faceInfo[g.face]; if (g.face < 0 || !fi?.planar || !fi.n) continue;
+        if (Math.abs(V.dot(V.sub(q, fi.c), fi.n)) > 1e-4) continue;
+        for (let k = g.start; k + 2 < g.start + g.count; k += 3) {
+          const A = vx(T[k]), B = vx(T[k + 1]), C = vx(T[k + 2]);
+          const s1 = V.dot(V.cross(V.sub(B, A), V.sub(q, A)), fi.n), s2 = V.dot(V.cross(V.sub(C, B), V.sub(q, B)), fi.n), s3 = V.dot(V.cross(V.sub(A, C), V.sub(q, C)), fi.n);
+          if ((s1 >= -1e-9 && s2 >= -1e-9 && s3 >= -1e-9) || (s1 <= 1e-9 && s2 <= 1e-9 && s3 <= 1e-9)) return g.face;
+        }
+      }
+      return null;
+    },
     // second point of a Line started off any face: snaps like the Tape (axes, guides, crossings, the part)
     lineSecond(e) {
       const D = this.draw, h = this.vp.snapPoint(e, { from: D.p1 });
@@ -1575,11 +1590,34 @@ export function installExtras(App, { host, VERSION }) {
       const tool = this.draw?.tool || 'rect2';
       if (this.draw?.p1) {
         const h = this.lineSecond(e); if (!h) return;
-        const a = this.draw.p1, b = h.point;
+        const a = this.draw.p1; let b = h.point;
         if (V.dist(a, b) < 1e-6) return;
+        // a flat face of the part that holds the start point and the cursor wins (the line is drawn on it)
+        const md = this.vp.meshData, pf = this.vp.pick(e, { edges: false, planarOnly: true });
+        let face = null;
+        for (const fi of [this.faceAtPoint(V.mul(V.add(a, b), 0.5)), pf?.kind === 'face' ? pf.index : null, this.draw.face1]) {
+          if (fi == null || !md?.faceInfo[fi]?.n) continue;
+          const n = md.faceInfo[fi].n, o = fi === pf?.index ? pf.point : this.draw.p1;
+          if (Math.abs(V.dot(V.sub(a, o), n)) > 1e-4) continue;
+          if (Math.abs(V.dot(V.sub(b, a), n)) > 1e-4) { if (fi !== pf?.index) continue; b = pf.point; const sn = this.drawSnap(e, pf); if (sn && !sn.space) b = sn.point; }
+          face = fi; break;
+        }
+        this.vp.setMeasure(null);
+        if (face != null) {
+          this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.vp.setLabels([]); this.hover = { face: -1, edge: -1 };
+          const same = this.coplanarSketch(md.faceInfo[face].n, a);
+          if (same) this.enterSketch(same, false, undefined, { keepView: true });
+          else this.createSketchOnFace(face, { keepView: true });
+          if (!this.session) return;
+          this.session.quick = true;
+          this.editor.setTool('poly');
+          const fr = this.frame, uv = (q) => { const rel = V.sub(q, fr.o); return [V.dot(rel, fr.x), V.dot(rel, fr.y)]; };
+          this.editor.onClick(e, uv(a)); this.editor.onClick(e, uv(b));
+          this.setHint(`${TOOL_HINT.poly} · end on an edge or line to finish it · Enter or P when done → Push/Pull it · Esc to finish`);
+          return;
+        }
         const pl = this.linePlane(a, b, [...(this.draw.g1 || []), ...(h.guides || (h.guide ? [h.guide] : []))]);
         if (!pl) { this.toast('That line is not flat on any axis plane — follow a red / green / blue axis or end on a guide, then go on from there'); return; }
-        this.vp.setMeasure(null);
         this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.vp.setLabels([]); this.hover = { face: -1, edge: -1 };
         const same = this.coplanarSketch(pl.n, a);
         if (same) this.enterSketch(same, false, undefined, { keepView: true });
@@ -1594,11 +1632,14 @@ export function installExtras(App, { host, VERSION }) {
       }
       const p0 = this.vp.pick(e, { edges: false, planarOnly: true });
       const sn0 = this.drawSnap(e, p0);
-      if (tool === 'poly' && (sn0?.space || (!p0 && this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1])))) {
-        // SketchUp: a line's plane is only known once its second point is — wait for it
+      const onEdge = sn0 && !sn0.space && /corner|edge|midpoint|centre|center|origin/.test(sn0.snap || '');
+      if (tool === 'poly' && (sn0?.space || onEdge || (!p0 && this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1])))) {
+        // SketchUp: a line's plane is only known once its second point is — wait for it (a point on an edge
+        // or corner belongs to several faces: the second point says which one is being drawn on)
         const at = sn0 ? sn0.point : this.vp.snapPoint(e, {})?.point;
         if (!at) return;
         this.draw.p1 = at.map((v) => Math.round(v * 1e6) / 1e6); this.draw.g1 = sn0?.guides || (sn0?.guide ? [sn0.guide] : []);
+        this.draw.face1 = p0?.kind === 'face' ? p0.index : null;
         this.setHint('Line: click the next point — follow a red / green / blue axis, a guide or a crossing · Esc cancels');
         return;
       }

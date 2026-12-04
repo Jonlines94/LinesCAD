@@ -306,6 +306,7 @@ export class SketchEditor {
   get feature() { return this.app.editFeature(); }
 
   setTool(t) {
+    if (this.tool === 'poly' && t !== 'poly') this.endChain();
     this.tool = t;
     this.pts = [];
     this.bulges = {};
@@ -369,7 +370,26 @@ export class SketchEditor {
         for (const ax of [{ p: [0, 0], d: [1, 0] }, { p: [0, 0], d: [0, 1] }]) { const q = meet(gl[i], ax); if (q) consider(q); }
       }
     }
+    this._bodyLines = bodyLines;
     if (best) return best;
+    // SketchUp axis inference: in line with the previous point (horizontal / vertical in the sketch)
+    const L = (this.tool === 'poly' || this.tool === 'path' || this.tool === 'arc') && this.pts.length ? this.pts[this.pts.length - 1] : null;
+    const ax = L ? (Math.abs(uv[1] - L[1]) < tol ? 1 : Math.abs(uv[0] - L[0]) < tol ? 0 : null) : null;
+    if (ax != null) {
+      // where that line meets an edge of the part or a guide near the cursor, else grid along it
+      let q0 = null, qd = tol;
+      const segs = [...bodyLines, ...gl.map((G) => [[G.p[0] - G.d[0] * 1e5, G.p[1] - G.d[1] * 1e5], [G.p[0] + G.d[0] * 1e5, G.p[1] + G.d[1] * 1e5]])];
+      for (const [a, b] of segs) {
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        if (ax === 1 ? Math.abs(dy) < 1e-12 : Math.abs(dx) < 1e-12) continue;
+        const t = ax === 1 ? (L[1] - a[1]) / dy : (L[0] - a[0]) / dx;
+        if (t < -1e-9 || t > 1 + 1e-9) continue;
+        const q = ax === 1 ? [a[0] + dx * t, L[1]] : [L[0], a[1] + dy * t];
+        const d = Math.hypot(q[0] - uv[0], q[1] - uv[1]); if (d < qd) { qd = d; q0 = q; }
+      }
+      if (q0) return q0;
+      return ax === 1 ? [Math.round(uv[0] / g) * g, L[1]] : [L[0], Math.round(uv[1] / g) * g];
+    }
     // on an edge of the part (nearest point on it)
     {
       let q0 = null, qd = tol;
@@ -530,6 +550,7 @@ export class SketchEditor {
       if (!last || last[0] !== uv[0] || last[1] !== uv[1]) {
         if (last && this.arcMode) { const b = this._segBulge(uv); if (b) this.bulges[this.pts.length - 1] = +b.toFixed(6); }
         this.pts.push(uv);
+        if (t === 'poly' && this.pts.length >= 2 && this._onGeom(uv)) { this.endChain(); return; }
       }
       this._preview();
       return;
@@ -753,6 +774,30 @@ export class SketchEditor {
     this.app.toast('Duplicated — drag or use the arrow keys to place it');
   }
 
+  // SketchUp: lines are kept as you draw them — a chain that was not closed is saved as an open path
+  // (it still splits the face / area it crosses) when you stop: Esc, Enter, another tool, P, finishing
+  endChain() {
+    if (this.tool !== 'poly' || this.pts.length < 2) return false;
+    const pts = this.pts.filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+    if (pts.length < 2) { this.pts = []; this.bulges = {}; this.vp.setPreview(null); return false; }
+    const bul = {}; for (const [k, v] of Object.entries(this.bulges)) if (+k < pts.length - 1 && v) bul[k] = v;
+    this._add({ kind: 'poly', open: true, points: pts.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]), ...(Object.keys(bul).length ? { bulges: bul } : {}) });
+    this.bulges = {};
+    return true;
+  }
+  // does a point lie on an edge of the part in this plane or on another drawn shape? (a line ending there
+  // joins it, like SketchUp, so the chain ends and the area it closes can be pulled)
+  _onGeom(uv) {
+    const near = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; if (L2 < 1e-18) return Math.hypot(uv[0] - a[0], uv[1] - a[1]) < 1e-3; const t = Math.max(0, Math.min(1, ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / L2)); return Math.hypot(a[0] + dx * t - uv[0], a[1] + dy * t - uv[1]) < 1e-3; };
+    for (const [a, b] of this._bodyLines || []) if (near(a, b)) return true;
+    for (const sh of this.geomShapes()) {
+      if (sh.construction) continue;
+      const o = shapeOutline(sh); if (o.length < 2) continue;
+      const open = (sh.kind === 'poly' || sh.kind === 'spline') && sh.open;
+      for (let i = 0; i < o.length - (open ? 1 : 0); i++) if (near(o[i], o[(i + 1) % o.length])) return true;
+    }
+    return false;
+  }
   closePoly() {
     const pts = this.pts.filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
     if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
@@ -765,6 +810,7 @@ export class SketchEditor {
   // Esc: cancel current tool input; returns true if something was cancelled
   cancel() {
     if (this.cpicks.length) { this.cpicks = []; this.vp.setPreview(null); return true; }
+    if (this.endChain()) return true;
     if (this.pts.length) { this.pts = []; this.bulges = {}; this.vp.setPreview(null); return true; }
     if (this.tool !== 'select') { this.setTool('select'); return true; }
     if (this.selected) { this.select(null); return true; }
@@ -772,7 +818,7 @@ export class SketchEditor {
   }
 
   onKey(e) {
-    if (e.key === 'Enter' && this.tool === 'poly' && this.pts.length >= 3) { this.closePoly(); return true; }
+    if (e.key === 'Enter' && this.tool === 'poly' && this.pts.length >= 2) { this.endChain(); return true; }
     if (e.key === 'Enter' && this.tool === 'path' && this.pts.length >= 2) { this.finishPath(); return true; }
     if (e.key === 'Enter' && this.tool === 'spline' && this.pts.length >= 2) { this.finishSpline(false); return true; }
     if ((e.key === 'a' || e.key === 'A') && (this.tool === 'poly' || this.tool === 'path')) { this.toggleArc(); return true; }
