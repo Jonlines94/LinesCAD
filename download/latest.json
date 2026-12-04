@@ -1,8 +1,8 @@
 {
-  "version": "0.12.2",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.2-portable.exe",
-  "sha256": "e4be09b64768c18e5b3e5480d0e37606a59977576b2f8e070c80887f426752c6",
-  "size": 115404242,
+  "version": "0.12.3",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.3-portable.exe",
+  "sha256": "6e756a2f38adaf1780285666f66cfd8ba5277f4ec8b89533f58de111f022ca61",
+  "size": 115406230,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Push/Pull fix: pushing a face further than the part is thick (e.g. a double-click repeating the last push) no longer makes the part jump back to its old shape. It is refused with a message and your last push stays."
+  "notes": "Push/Pull keeps what you draw (like SketchUp): lines and circles you pull stay as edges on the faces, so e.g. a ring pulled up round a cylinder keeps the inner circle on top and bottom, and each area can be pushed or pulled again on its own."
 }

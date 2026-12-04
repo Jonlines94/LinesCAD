@@ -498,6 +498,7 @@ export function createBuilder(R, { oc } = {}) {
   }
   function matchFace(body, ref, planarOnly) {
     let best = null, bd = Infinity;
+    const cands = [];
     for (const f of body.faces) {
       if (planarOnly && f.geomType !== 'PLANE') continue;
       if (ref.t && f.geomType !== ref.t) continue;
@@ -505,7 +506,17 @@ export function createBuilder(R, { oc } = {}) {
       const n = faceNormal(f);
       if (ref.n && (!n || V.dot(n, V.norm(ref.n)) < 0.999)) continue;
       const d = V.dist(c, ref.p);
+      cands.push([f, d]);
       if (d < bd) { bd = d; best = f; }
+    }
+    // q: a point picked on the face — tells apart faces that share a centre (a disc inside a ring)
+    if (ref.q && cands.length > 1) {
+      let qb = null, qd = Infinity;
+      for (const [f, d] of cands) {
+        let g = Infinity; try { g = R.measureDistanceBetween(R.makeVertex(ref.q), f); } catch { /* skip */ }
+        if (g < 1e-4 && d < qd) { qd = d; qb = f; }
+      }
+      if (qb) return qb;
     }
     return best;
   }
@@ -522,16 +533,76 @@ export function createBuilder(R, { oc } = {}) {
     return [shape];
   }
   const compound = (list) => (list.length === 1 ? list[0] : R.makeCompound(list));
+  // ---- SketchUp-style seams: lines drawn on a face stay as edges that split it, even after booleans.
+  // A seam is an edge between two coplanar faces of the same shape (OpenCascade's clean-up would
+  // merge them, so booleans run unsimplified and the clean-up keeps those edges).
+  const seamCache = new WeakMap();
+  function seamEdges(shape) {
+    if (seamCache.has(shape)) return seamCache.get(shape);
+    const groups = new Map();
+    for (const f of shape.faces) {
+      if (f.geomType !== 'PLANE') continue;
+      const n = faceNormal(f); if (!n) continue;
+      let c; try { c = arr(f.center); } catch { continue; }
+      const key = n.map((v) => Math.round(v * 1e5)).join(',') + '|' + Math.round(V.dot(n, c) * 1e4);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(f);
+    }
+    const out = [];
+    for (const fs of groups.values()) {
+      if (fs.length < 2) continue;
+      const es = fs.map((f) => f.edges);
+      for (let i = 0; i < fs.length; i++) for (const e of es[i]) {
+        if (out.some((x) => x.isSame(e))) continue;
+        if (es.some((list, j) => j !== i && list.some((x) => x.isSame(e)))) out.push(e);
+      }
+    }
+    seamCache.set(shape, out);
+    return out;
+  }
+  // edges of a solid's caps (faces parallel to the sketch plane): the outline of pulled sketch areas
+  function capEdges(solid, n) {
+    const out = [];
+    for (const f of solid.faces) { const fn = f.geomType === 'PLANE' && faceNormal(f); if (fn && Math.abs(V.dot(fn, n)) > 0.999999) out.push(...f.edges); }
+    return out;
+  }
+  function edgeBox(e) { const b = e.boundingBox.bounds; return [b[0].map((v) => v - 1e-4), b[1].map((v) => v + 1e-4)]; }
+  const inBox = (p, b) => p.every((v, k) => v >= b[0][k] && v <= b[1][k]);
+  function onEdge(p, k, kb) {
+    if (!inBox(p, kb)) return false;
+    try { return R.measureDistanceBetween(R.makeVertex(p), k) < 1e-5; } catch { return false; }
+  }
+  function unifyKeeping(shape, keep) {
+    const occ = R.getOC();
+    const U = new occ.ShapeUpgrade_UnifySameDomain(shape.wrapped, true, true, false);
+    const kb = keep.map(edgeBox);
+    for (const e of shape.edges) {
+      let pts; try { pts = [0, 0.5, 1].map((t) => arr(e.pointAt(t))); } catch { continue; }
+      if (keep.some((k, i) => pts.every((p) => onEdge(p, k, kb[i])))) U.KeepShape(e.wrapped);
+    }
+    U.Build();
+    const out = R.cast(U.Shape());
+    U.delete();
+    return out;
+  }
+  function bool(a, b, op, extraKeep) {
+    const keep = [...seamEdges(a), ...(extraKeep || [])];
+    if (!keep.length) return op === 'cut' ? a.cut(b) : op === 'intersect' ? a.intersect(b) : a.fuse(b);
+    const raw = op === 'cut' ? a.cut(b, { simplify: false }) : op === 'intersect' ? a.intersect(b, { simplify: false }) : a.fuse(b, { simplify: false });
+    try { return unifyKeeping(raw, keep); } catch { return op === 'cut' ? a.cut(b) : op === 'intersect' ? a.intersect(b) : a.fuse(b); }
+  }
+
   // own: (push/pull, op 'auto') new material belongs to the one component it overlaps most;
-  // otherwise an explicit Join merges every component it touches
-  function combine(body, solid, op, own) {
+  // otherwise an explicit Join merges every component it touches.
+  // keep: extra edges to keep as seams (the outline of pulled sketch areas)
+  function combine(body, solid, op, own, keep) {
     if (op === 'new') return body ? compound([...solidsOf(body), ...solidsOf(solid)]) : solid;
     if (op === 'cut' && !body) throw new Error('Nothing to cut — create a body first');
     if (op === 'intersect' && !body) throw new Error('Nothing to intersect');
     if (!body) return solid;
     const parts = solidsOf(body);
     if (parts.length <= 1) {
-      const out = op === 'cut' ? body.cut(solid) : op === 'intersect' ? body.intersect(solid) : body.fuse(solid);
+      const out = bool(body, solid, op === 'cut' || op === 'intersect' ? op : 'fuse', keep);
       // a cut / intersection that leaves nothing must fail, not produce an empty (invisible) body
       if (op !== 'join' && op !== 'fuse') { let v = 1; try { v = R.measureVolume(out); } catch { /* keep */ } if (!(v > 1e-9)) throw new Error(op === 'cut' ? 'That removes the whole part — push less than its thickness' : 'Nothing is left after the intersection'); }
       return out;
@@ -543,7 +614,7 @@ export function createBuilder(R, { oc } = {}) {
       const out = [];
       for (const p of parts) {
         if (op === 'cut' && !touch(p)) { out.push(p); continue; }
-        try { out.push(...solidsOf(op === 'cut' ? p.cut(solid) : p.intersect(solid)).filter((x) => { try { return R.measureVolume(x) > 1e-9; } catch { return true; } })); } catch { out.push(p); }
+        try { out.push(...solidsOf(bool(p, solid, op, keep)).filter((x) => { try { return R.measureVolume(x) > 1e-9; } catch { return true; } })); } catch { out.push(p); }
       }
       if (!out.length) throw new Error(op === 'cut' ? 'The cut removes everything' : 'Nothing is left after the intersection');
       return compound(out);
@@ -552,7 +623,7 @@ export function createBuilder(R, { oc } = {}) {
       const hit = parts.map((p, i) => (touch(p) ? i : -1)).filter((i) => i >= 0);
       if (!hit.length) return compound([...parts, ...solidsOf(solid)]);
       let merged = solid;
-      for (const i of hit) merged = merged.fuse(parts[i]);
+      for (const i of hit) merged = bool(parts[i], merged, 'fuse', keep);
       const out = [];
       parts.forEach((p, i) => { if (i === hit[0]) out.push(...solidsOf(merged)); else if (!hit.includes(i)) out.push(p); });
       return compound(out);
@@ -565,14 +636,14 @@ export function createBuilder(R, { oc } = {}) {
     });
     if (best < 0) return compound([...parts, ...solidsOf(solid)]);
     const out = [...parts];
-    out.splice(best, 1, ...solidsOf(parts[best].fuse(solid)));
+    out.splice(best, 1, ...solidsOf(bool(parts[best], solid, 'fuse', keep)));
     return compound(out);
   }
 
   // Join/cut that leaves the body unchanged (the new solid lies inside it / misses it): say so,
   // so an extrude that went the "wrong" way is not silently invisible.
-  function combineChecked(body, solid, op, warn, own) {
-    const out = combine(body, solid, op, own);
+  function combineChecked(body, solid, op, warn, own, keep) {
+    const out = combine(body, solid, op, own, keep);
     if (body && (op === 'join' || op === 'cut' || !op)) {
       try {
         const v0 = R.measureVolume(body), v1 = R.measureVolume(out);
@@ -921,7 +992,7 @@ export function createBuilder(R, { oc } = {}) {
         op = 'join';
         if (body) { try { const vs = R.measureVolume(solid), vc = R.measureVolume(body.intersect(solid)); if (vc > 0.5 * vs) op = 'cut'; } catch { /* join */ } }
       }
-      body = combineChecked(body, solid, op, warn, own);
+      body = combineChecked(body, solid, op, warn, own, own ? capEdges(solid, sc.frame.n) : null);
     } else if (f.type === 'pushpull') {
       // Push/Pull a flat face of the body along its normal: positive adds material, negative removes it.
       if (!body) throw new Error('Nothing to push or pull — create a body first');

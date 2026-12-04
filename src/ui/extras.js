@@ -1289,7 +1289,7 @@ export function installExtras(App, { host, VERSION }) {
     ppTarget(h) {
       if (h.kind === 'cell') return { face: -1, cell: { id: h.id, uv: h.uv, tris: h.tris }, n: h.n, o: h.point };
       const md = this.vp.meshData, fi = md.faceInfo[h.index];
-      if (!h.curved) return { face: h.index, ref: this.faceRef(h.index), n: fi.n, o: h.point };
+      if (!h.curved) return { face: h.index, ref: { ...this.faceRef(h.index), q: h.point.map((v) => Math.round(v * 1e4) / 1e4) }, n: fi.n, o: h.point };
       const n = V.norm(h.normal || [0, 0, 1]);
       const ce = (fi.edges || []).map((i) => md.edgeInfo[i]).find((x) => x && x.r && x.c);
       const r = ce ? ce.r : null, s = ce ? (V.dot(n, V.sub(h.point, ce.c)) >= 0 ? 1 : -1) : 1;

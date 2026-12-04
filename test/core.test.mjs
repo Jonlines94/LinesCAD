@@ -734,6 +734,24 @@ await test("move: pivot rotation, scale, copies; delete removes components", () 
 });
 
 
+await test("drawn lines stay as edges (SketchUp): pulling a ring around a cylinder keeps the inner circle; the disc pushes on its own", () => {
+  const base = [
+    { id: 's1', type: 'sketch', plane: 'XY', shapes: [{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 20 }] },
+    { id: 'e1', type: 'extrude', sketch: 's1', distance: 60, op: 'auto', regions: [[0, 0]] },
+    { id: 's2', type: 'sketch', plane: 'XY', shapes: [{ id: 'c2', kind: 'circle', cx: 0, cy: 0, d: 40 }, { id: 'c3', kind: 'circle', cx: 0, cy: 0, d: 20 }] },
+    { id: 'e2', type: 'extrude', sketch: 's2', distance: 60, op: 'auto', regions: [[15, 0]] },
+  ];
+  let r = B.rebuild({ features: base, params: [] });
+  const planes = r.body.faces.filter((f) => f.geomType === 'PLANE');
+  assert.equal(planes.length, 4, 'top and bottom are each split into disc + ring');
+  const push = (q, d) => ({ id: 'p', type: 'pushpull', face: { p: [0, 0, 60], n: [0, 0, 1], t: 'PLANE', q }, distance: d, op: 'auto' });
+  r = B.rebuild({ features: [...base, push([0, 0, 60], 10)], params: [] });
+  assert.ok(Math.abs(R.measureVolume(r.body) - Math.PI * (400 * 60 + 100 * 10)) < 1);
+  assert.equal(r.body.faces.filter((f) => f.geomType === 'PLANE').length, 4, 'bottom seam survives a later push/pull');
+  r = B.rebuild({ features: [...base, push([15, 0, 60], -20)], params: [] });
+  assert.ok(Math.abs(R.measureVolume(r.body) - Math.PI * (400 * 60 - 300 * 20)) < 1);
+});
+
 await test("pushpull through the whole part fails instead of leaving an empty body", () => {
   const doc = { features: [
     { id: 's', type: 'sketch', plane: 'XY', shapes: [{ id: 'c', kind: 'circle', cx: 0, cy: 0, d: 40 }] },
