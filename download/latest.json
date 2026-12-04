@@ -1,8 +1,8 @@
 {
-  "version": "0.12.8",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.8-portable.exe",
-  "sha256": "9a9ebc18337ec319bfa90164807f3af3ae604e0c13af101b22745e65f384a8e9",
-  "size": 115408434,
+  "version": "0.12.9",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.9-portable.exe",
+  "sha256": "c0969d4c52f43528a92d6dc14801b4fa7287788441c792daf53d856d35ec5bde",
+  "size": 115411054,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Every tape measurement now leaves a dashed guide line. Ctrl+scroll / Ctrl+click no longer switch the tape to measure-only by accident, the tape always starts in guide-line mode, and the Measure panel shows what it leaves (Guide line / Guide point / Nothing)."
+  "notes": "Tape guide lines now go at 90 degrees to the measurement, through the point where you stop (parallel to the edge you measured from), like SketchUp \u2014 shown live while you move. Type a length + Enter to set it exactly."
 }

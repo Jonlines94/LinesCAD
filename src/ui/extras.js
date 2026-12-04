@@ -762,7 +762,7 @@ export function installExtras(App, { host, VERSION }) {
       if (!m.start) {
         if (m.hot && !m.hover) return;
         if (!m.hover) return;
-        m.start = { p: m.hover.point, snap: m.hover.snap, src: m.hover.src || null }; m.result = null;
+        m.start = { p: m.hover.point, snap: m.hover.snap, src: m.hover.src || null, face: m.hover.snap === 'face' ? m.hover.index : null }; m.result = null;
         m.typed = ''; m.last = null; m.guidePrev = null; m.lock = m.start.src ? null : m.lock;
         if (m.hot) { m.hot = null; this.renderAnnotations(); }
         this.measureHint(); this.refreshMeasure();
@@ -789,21 +789,19 @@ export function installExtras(App, { host, VERSION }) {
         // ending in free space (with guides on) places a guide point there
         const a = st.p.map((v) => Math.round(v * 1e6) / 1e6), b = end.map((v) => Math.round(v * 1e6) / 1e6);
         const dist = V.dist(a, b);
-        if (m.gmode !== 'measure' && this.tapeLoose(m.hover.snap)) {
-          // guide lines mode: a guide line through both points (any direction) plus a point where you stopped;
-          // guide points mode: just the point, with a dashed leader back to the start
-          const id = newId('g'), lid = m.gmode === 'line' && !this.lineExists(a, b) ? newId('g') : null, dir = V.norm(V.sub(b, a));
-          this.editAnnotations((B) => {
-            if (lid) B.guides.push({ id: lid, kind: 'line', p: a, d: dir.map((v) => Math.round(v * 1e9) / 1e9) });
-            B.guides.push({ id, kind: 'point', p: b, ...(lid ? {} : { from: a }) });
+        if (m.gmode !== 'measure') {
+          // guide lines: a dashed line through the end point at 90° to the tape (SketchUp), plus a guide point
+          // there when it ends in free space; guide points: just the point, with a leader back to the start
+          const id = newId('g'), dir = V.norm(V.sub(b, a)), loose = this.tapeLoose(m.hover.snap);
+          const pd = m.gmode === 'line' ? this.perpGuideDir(st, b).map((v) => Math.round(v * 1e9) / 1e9) : null;
+          const lid = pd && !this.lineExists(b, V.add(b, pd)) ? newId('g') : null;
+          const pid = loose || m.gmode === 'point' ? id : null;
+          if (lid || pid) this.editAnnotations((B) => {
+            if (lid) B.guides.push({ id: lid, kind: 'line', p: b, d: pd });
+            if (pid) B.guides.push({ id, kind: 'point', p: b, ...(m.gmode === 'point' ? { from: a } : {}) });
           });
-          m.last = { kind: 'gpoint', id, a, dir };
-          this.showResult(dist, `— ${lid ? 'guide line + point' : 'guide point'} placed (type a length + Enter to move the point)`);
-        } else if (m.gmode === 'line' && !this.lineExists(a, b)) {
-          // between two points of the part: a guide line through both (SketchUp-style construction line)
-          const lid = newId('g'), dir = V.norm(V.sub(b, a)).map((v) => Math.round(v * 1e9) / 1e9);
-          this.editAnnotations((B) => B.guides.push({ id: lid, kind: 'line', p: a, d: dir }));
-          m.last = null; this.showResult(dist, '— guide line placed through both points', V.sub(b, a));
+          m.last = { kind: 'gpoint', id: pid, lid, a, dir, pd };
+          this.showResult(dist, lid ? '— guide line placed at 90° (type a length + Enter to move it)' : pid ? '— guide point placed (type a length + Enter to move it)' : '', loose ? null : V.sub(b, a));
         } else { m.last = null; this.showResult(dist, '', V.sub(b, a)); }
       }
       m.start = null; m.typed = ''; m.guidePrev = null; m.lock = null;
@@ -811,6 +809,33 @@ export function installExtras(App, { host, VERSION }) {
       this.measureHint(); this.refreshMeasure(); this.renderAnnotations();
     },
     // Enter after typing: exact offset / length now, or resize the one just made (SketchUp's VCB)
+    // SketchUp tape from a point: the guide goes through the end point at 90° to the tape — parallel to a
+    // straight line of the part (or a guide) through the start that is square to the tape, else in the start
+    // face, else along the axis square to the tape that shows best on screen
+    perpGuideDir(st, b) {
+      const a = st.p, dir = V.norm(V.sub(b, a));
+      const me = this.vp.camera.matrixWorld.elements, view = V.norm([-me[8], -me[9], -me[10]]);
+      const square = (u) => { const w = V.sub(u, V.mul(dir, V.dot(u, dir))); return V.len(w) > 0.95 ? V.norm(w) : null; };
+      const vis = (u) => 1 - Math.abs(V.dot(u, view));
+      let best = null, bs = -1;
+      const onSeg = (q, e) => { const L = V.dist(e.a, e.b); if (L < 1e-9) return false; const u = V.norm(V.sub(e.b, e.a)), w = V.sub(q, e.a), t = V.dot(w, u); return t > -1e-5 && t < L + 1e-5 && V.len(V.sub(w, V.mul(u, t))) < 1e-4; };
+      for (const e of this.vp.meshData?.edgeInfo || []) {
+        if (e.type !== 'LINE' || !e.a || !e.b || !onSeg(a, e)) continue;
+        const u = square(V.norm(V.sub(e.b, e.a))); if (u && vis(u) + 1 > bs) { bs = vis(u) + 1; best = u; }
+      }
+      for (const g of this.doc.annotations?.guides || []) {
+        if (g.kind !== 'line') continue;
+        const w = V.sub(a, g.p); if (V.len(V.sub(w, V.mul(g.d, V.dot(w, g.d)))) > 1e-4) continue;
+        const u = square(g.d); if (u && vis(u) + 1 > bs) { bs = vis(u) + 1; best = u; }
+      }
+      if (best) return best;
+      const fn = st.face != null ? this.vp.meshData?.faceInfo[st.face]?.n : null;
+      if (fn && Math.abs(V.dot(fn, dir)) < 0.9) { const u = V.cross(fn, dir); if (V.len(u) > 1e-6) return V.norm(u); }
+      for (const ax of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) { const u = square(ax); if (u && vis(u) > bs) { bs = vis(u); best = u; } }
+      if (best) return best;
+      const u = V.cross(dir, Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
+      return V.norm(u);
+    },
     // is there already a guide line through both points? (then a second one would be invisible)
     lineExists(a, b) {
       const d = V.norm(V.sub(b, a));
@@ -862,8 +887,8 @@ export function installExtras(App, { host, VERSION }) {
       if (L.kind === 'gpoint') {
         if (len === 0) return;
         const p = V.add(L.a, V.mul(L.dir, len)).map((v) => Math.round(v * 1e6) / 1e6);
-        this.editAnnotations((B) => { const g = B.guides.find((x) => x.id === L.id); if (g) g.p = p; });
-        this.showResult(Math.abs(len), '— guide point moved'); m.typed = ''; this.refreshMeasure(); return;
+        this.editAnnotations((B) => { for (const g of B.guides) if (g.id === L.id || g.id === L.lid) g.p = p; });
+        this.showResult(Math.abs(len), L.lid ? '— guide line moved' : '— guide point moved'); m.typed = ''; this.refreshMeasure(); return;
       }
       if (L.kind === 'guide') {
         const p = V.add(L.o, V.mul(L.dir, len)).map((v) => Math.round(v * 1e6) / 1e6);
@@ -892,6 +917,7 @@ export function installExtras(App, { host, VERSION }) {
         }
       } else if (st) {
         points = [st.p];
+        if (m.hover && m.gmode === 'line' && V.dist(st.p, m.hover.point) > 1e-6) this.renderAnnotations({ kind: 'line', p: m.hover.point, d: this.perpGuideDir(st, m.hover.point) });
         if (m.hover) {
           live = [st.p, m.hover.point];
           liveColor = m.hover.axis != null ? [0xe5484d, 0x3fb950, 0x3d8bfd][m.hover.axis] : undefined;
@@ -1216,7 +1242,7 @@ export function installExtras(App, { host, VERSION }) {
         el('li', { text: 'Drag any dimension (or tape measurement) to move its line; type a number straight after for an exact offset.' })));
       else out.append(el('ul', { class: 'mhelp' },
         el('li', { text: 'Click a point, then another: the length shows in the Length box at the bottom right — nothing is added to the model (like SketchUp). Hover a circle to make its centre snap.' }),
-        el('li', { text: 'Start anywhere — the ground, a corner, a guide point or crossing in mid-air. Ending in free space leaves a guide line through both points (any direction) and a guide point; type a length + Enter to set it exactly. Tap Ctrl to cycle guide lines → guide points → measure only.' }),
+        el('li', { text: 'Start anywhere — a corner, an edge, a face, the ground, a guide point or crossing in mid-air — and move out: a dashed guide line appears where you stop, at 90° to the tape (parallel to the line you measured from). Type a length + Enter to set it exactly. Tap Ctrl to cycle guide lines → guide points → measure only.' }),
         el('li', { text: 'Moving in line with the red / green / blue axis snaps to it ("on blue axis" goes straight up). Arrow keys lock it: → X, ← Y, ↑ Z, ↓ unlock. Kept dimensions are made with Dimension (D).' }),
         el('li', { text: 'Click an edge, the red/green axis, a bed edge or a guide, move away: a parallel guide line follows — click, or type the offset + Enter.' }),
         el('li', { text: 'Double-click an edge for a guide right on it. Typing right after changes the last one.' }),
