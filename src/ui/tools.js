@@ -610,9 +610,9 @@ export function installTools(App) {
     startEraser() {
       if (this.mode !== 'model') return;
       this.clearSel();
-      this.mode = 'tool'; this.eraser = { down: false, marked: new Set() };
+      this.mode = 'tool'; this.eraser = { down: false, marked: new Set(), skMarks: [] };
       this.renderRibbon();
-      this.setHint('Eraser: click (or drag over) a line drawn on a flat face to remove it — the face heals into one flat face again · also guides and measurements · whole parts: select and press Delete · Esc to finish');
+      this.setHint('Eraser: click (or drag over) lines you have drawn to remove them, one segment at a time — lines on a solid\'s face heal it into one flat face · also guides and measurements · whole parts: select and press Delete · Esc to finish');
       this.vp.dom.style.cursor = 'not-allowed';
       this.renderAnnotations();
     },
@@ -621,6 +621,72 @@ export function installTools(App) {
       if (id && id !== '__preview') { this.removeAnnotation(id); return true; }
       return false;
     },
+    // a drawn sketch line (shown in the model) under the cursor: {fid, sid, a, b, used}
+    eraserSketchHit(e) {
+      const r = this.vp.dom.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const consumed = this.consumedSketches();
+      const refd = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
+      const me = this.vp.camera.matrixWorld.elements, view = [-me[8], -me[9], -me[10]], cam = [me[12], me[13], me[14]];
+      const fh = this.vp.pick(e, { edges: false });
+      const faceDepth = fh?.kind === 'face' ? V.dot(V.sub(fh.point, cam), view) : Infinity;
+      let best = null, bd = 8;
+      for (const f of this.doc.features) {
+        if (f.type !== 'sketch' || f.suppressed || consumed.has(f.id)) continue;
+        const sd = this.sketchData[f.id]; if (!sd) continue;
+        for (const sh of sd.shapes) {
+          const L = sh.lines; if (!L) continue;
+          for (let k = 0; k + 5 < L.length; k += 6) {
+            const a = [L[k], L[k + 1], L[k + 2]], b = [L[k + 3], L[k + 4], L[k + 5]];
+            const [ax, ay] = this.vp.toScreen(a), [bx, by] = this.vp.toScreen(b);
+            const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+            const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / l2)) : 0;
+            const d = Math.hypot(ax + dx * t - mx, ay + dy * t - my); if (d >= bd) continue;
+            const q = V.add(a, V.mul(V.sub(b, a), t));
+            if (V.dot(V.sub(q, cam), view) > faceDepth + 0.5) continue; // behind the part
+            bd = d; best = { fid: f.id, sid: sh.id, a, b, q, used: refd.has(f.id) };
+          }
+        }
+      }
+      return best;
+    },
+    // remove the segment of a drawn shape that passes through world point q (SketchUp erases one line at a time)
+    eraseSketchSegment(fid, sid, q) {
+      const f = this.doc.features.find((x) => x.id === fid); if (!f) return false;
+      const i0 = f.shapes.findIndex((x) => x.id === sid); if (i0 < 0) return false;
+      const sh = f.shapes[i0], fr = this.sketchFrame(f), rel = V.sub(q, fr.o), uv = [V.dot(rel, fr.x), V.dot(rel, fr.y)];
+      const num = (v) => (typeof v === 'number' ? v : Number(v));
+      let pts = null, closed = false, bul = {};
+      if (sh.kind === 'poly' && (sh.points || []).every((p) => Number.isFinite(num(p[0])) && Number.isFinite(num(p[1])))) {
+        pts = sh.points.map((p) => [num(p[0]), num(p[1])]); closed = !sh.open; bul = sh.bulges || {};
+      } else if (sh.kind === 'rect' && !(num(sh.r) > 0) && [sh.cx, sh.cy, sh.w, sh.h].every((v) => Number.isFinite(num(v)))) {
+        const cx = num(sh.cx), cy = num(sh.cy), w = num(sh.w) / 2, h = num(sh.h) / 2, an = (num(sh.angle) || 0) * Math.PI / 180, c = Math.cos(an), sn = Math.sin(an);
+        pts = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => [cx + x * c - y * sn, cy + x * sn + y * c]); closed = true;
+      }
+      const dropC = () => { if (f.constraints) f.constraints = f.constraints.filter((c) => !JSON.stringify(c).includes(`"${sid}"`)); };
+      if (!pts || pts.length < 2) { f.shapes.splice(i0, 1); dropC(); return true; }
+      const n = pts.length, segs = closed ? n : n - 1;
+      let si = 0, sd = Infinity;
+      for (let i = 0; i < segs; i++) {
+        const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / l2)) : 0;
+        const d = Math.hypot(a[0] + dx * t - uv[0], a[1] + dy * t - uv[1]) - (bul[i] ? 1e-6 : 0);
+        if (d < sd) { sd = d; si = i; }
+      }
+      const base = { ...sh }; delete base.radii; delete base.bulges; delete base.w; delete base.h; delete base.r; delete base.angle; delete base.cx; delete base.cy;
+      const mk = (P, B) => ({ ...base, id: newId(), kind: 'poly', open: true, points: P.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]), ...(Object.keys(B).length ? { bulges: B } : {}) });
+      const out = [];
+      if (closed) {
+        const order = [...Array(n)].map((_, k) => (si + 1 + k) % n), B = {};
+        for (let k = 0; k < n - 1; k++) if (bul[order[k]]) B[k] = bul[order[k]];
+        out.push(mk(order.map((k) => pts[k]), B));
+      } else {
+        const L = pts.slice(0, si + 1), R = pts.slice(si + 1), BL = {}, BR = {};
+        for (const [k, v] of Object.entries(bul)) { if (+k < si) BL[k] = v; else if (+k > si) BR[+k - si - 1] = v; }
+        if (L.length >= 2) out.push(mk(L, BL)); if (R.length >= 2) out.push(mk(R, BR));
+      }
+      f.shapes.splice(i0, 1, ...out); dropC();
+      return true;
+    },
     // body edge under the cursor (index, and whether it is a drawn line inside a flat face)
     eraserEdge(e) {
       const h = this.vp.pick(e, { faces: true, edges: true });
@@ -628,11 +694,25 @@ export function installTools(App) {
       const info = this.vp.meshData?.edgeInfo[h.index];
       return info ? { index: h.index, seam: !!info.seam } : null;
     },
+    eraserMarkSketch(sk) {
+      const E = this.eraser; if (!sk || sk.used) return;
+      const key = `${sk.sid}:${sk.q.map((v) => v.toFixed(3)).join()}`;
+      if (E.skMarks.some((m) => m.sid === sk.sid && V.dist(m.a, sk.a) < 1e-6 && V.dist(m.b, sk.b) < 1e-6)) return;
+      E.skMarks.push({ ...sk, key }); this.eraserShowMarks();
+    },
+    eraserShowMarks(hover) {
+      const E = this.eraser, live = [];
+      for (const m of [...E.skMarks, ...(hover && !hover.used ? [hover] : [])]) live.push(m.a, m.b);
+      this.vp.setMeasure(live.length ? { live, liveColor: 0xe5484d } : null);
+    },
     eraserMove(e) {
       const E = this.eraser;
       const id = this.vp.annoHit?.(e, 8);
+      const sk = id ? null : this.eraserSketchHit(e);
       const ed = id ? null : this.eraserEdge(e);
-      this.vp.dom.style.cursor = id || ed?.seam ? 'pointer' : 'not-allowed';
+      this.vp.dom.style.cursor = id || (sk && !sk.used) || ed?.seam ? 'pointer' : 'not-allowed';
+      this.eraserShowMarks(sk);
+      if (E.down && sk) this.eraserMarkSketch(sk);
       const he = ed ? ed.index : -1;
       if (he !== this.hover.edge) { this.hover = { face: -1, edge: he }; this.updateHighlight(); }
       if (E.down && id) this.eraserAt(e);
@@ -640,22 +720,40 @@ export function installTools(App) {
     },
     eraserDown(e) {
       const E = this.eraser; E.down = true;
-      const ed = this.vp.annoHit?.(e, 8) ? null : this.eraserEdge(e);
-      E.pressEdge = ed;
+      const ann = this.vp.annoHit?.(e, 8);
+      const sk = ann ? null : this.eraserSketchHit(e);
+      const ed = ann ? null : this.eraserEdge(e);
+      E.pressEdge = ed; E.pressSketch = sk;
+      if (sk) this.eraserMarkSketch(sk);
       if (ed?.seam) { E.marked.add(ed.index); this.sel.edges = [...E.marked]; this.updateHighlight(); }
     },
     eraserUp() {
       const E = this.eraser; E.down = false;
+      const marks = E.skMarks; E.skMarks = [];
+      this.vp.setMeasure(null);
+      let nSk = 0;
+      // drawn lines first (one segment each), then lines in the part's faces — one undo step for all of it
+      for (const m of marks) if (this.eraseSketchSegment(m.fid, m.sid, m.q)) nSk++;
+      if (nSk) {
+        // a sketch with nothing left in it and nothing built from it goes too
+        const refd = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
+        this.doc.features = this.doc.features.filter((f) => !(f.type === 'sketch' && !f.shapes.length && !refd.has(f.id)));
+      }
       if (E.marked.size) {
         const edges = [...E.marked].map((i) => this.edgeRef(i)).filter(Boolean);
         E.marked = new Set(); this.sel.edges = [];
         const f = { id: newId('f'), type: 'erase', name: this.nextName('erase'), edges };
         this.insertFeature(f); this.commit();
-        this.toast(edges.length > 1 ? `${edges.length} lines erased — the faces joined up` : 'Line erased — the face is one flat face again');
+        this.toast(edges.length + nSk > 1 ? `${edges.length + nSk} lines erased` : 'Line erased — the face is one flat face again');
+      } else if (nSk) {
+        this.commit(); this.renderSketchLines();
+        this.toast(nSk > 1 ? `${nSk} lines erased` : 'Line erased');
+      } else if (E.pressSketch?.used) {
+        this.toast('That line belongs to a shape you have already pushed or pulled — undo the Push/Pull to change it, or erase the line on the part itself');
       } else if (E.pressEdge && !E.pressEdge.seam) {
         this.toast('That line is a corner of the part, not a line drawn on a face — it cannot be erased (Push/Pull the face instead)');
       }
-      E.pressEdge = null;
+      E.pressEdge = null; E.pressSketch = null;
     },
 
     // ======================================================== Offset (F): inset a face's outline into a sketch on it
