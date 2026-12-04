@@ -730,7 +730,18 @@ export function installExtras(App, { host, VERSION }) {
         m.hover = h ? { ...h, src } : null;
         const hot = this.vp.annoHit(ev);
         if (hot !== m.hot) { m.hot = hot; this.renderAnnotations(); }
-      } else if (m.start.src) {
+      } else if (m.start.src || m.start.srcSaved) {
+        // started on an edge / guide: moving away from it = parallel guide; moving along it = a plain
+        // tape from the clicked point (guide line through both points)
+        const S = m.start.src || m.start.srcSaved;
+        const h0 = this.tapeSnap(ev);
+        if (h0) {
+          const v = V.sub(h0.point, m.start.p), al = Math.abs(V.dot(v, S.d)), pe = V.len(V.sub(v, V.mul(S.d, V.dot(v, S.d))));
+          const along = al > 1e-6 && pe < 0.35 * al;
+          if (along && m.start.src) { m.start.srcSaved = m.start.src; m.start.src = null; m.guidePrev = null; }
+          else if (!along && !m.start.src) { m.start.src = m.start.srcSaved; m.start.srcSaved = null; }
+        }
+        if (!m.start.src) { m.hover = this.tapeSnap(ev); this.vp.setCursorPoint(m.hover ? m.hover.point : null); this.drawTape(); return; }
         const h = this.tapeSnap(ev);
         m.hover = h;
         const o = m.start.p, d = m.start.src.d;
@@ -781,13 +792,18 @@ export function installExtras(App, { host, VERSION }) {
         if (m.gmode !== 'measure' && this.tapeLoose(m.hover.snap)) {
           // guide lines mode: a guide line through both points (any direction) plus a point where you stopped;
           // guide points mode: just the point, with a dashed leader back to the start
-          const id = newId('g'), lid = m.gmode === 'line' ? newId('g') : null, dir = V.norm(V.sub(b, a));
+          const id = newId('g'), lid = m.gmode === 'line' && !this.lineExists(a, b) ? newId('g') : null, dir = V.norm(V.sub(b, a));
           this.editAnnotations((B) => {
             if (lid) B.guides.push({ id: lid, kind: 'line', p: a, d: dir.map((v) => Math.round(v * 1e9) / 1e9) });
             B.guides.push({ id, kind: 'point', p: b, ...(lid ? {} : { from: a }) });
           });
           m.last = { kind: 'gpoint', id, a, dir };
           this.showResult(dist, `— ${lid ? 'guide line + point' : 'guide point'} placed (type a length + Enter to move the point)`);
+        } else if (m.gmode === 'line' && !this.lineExists(a, b)) {
+          // between two points of the part: a guide line through both (SketchUp-style construction line)
+          const lid = newId('g'), dir = V.norm(V.sub(b, a)).map((v) => Math.round(v * 1e9) / 1e9);
+          this.editAnnotations((B) => B.guides.push({ id: lid, kind: 'line', p: a, d: dir }));
+          m.last = null; this.showResult(dist, '— guide line placed through both points', V.sub(b, a));
         } else { m.last = null; this.showResult(dist, '', V.sub(b, a)); }
       }
       m.start = null; m.typed = ''; m.guidePrev = null; m.lock = null;
@@ -795,6 +811,19 @@ export function installExtras(App, { host, VERSION }) {
       this.measureHint(); this.refreshMeasure(); this.renderAnnotations();
     },
     // Enter after typing: exact offset / length now, or resize the one just made (SketchUp's VCB)
+    // is there already a straight body edge or guide line through both points?
+    lineExists(a, b) {
+      const d = V.norm(V.sub(b, a));
+      const onLine = (o, u, q) => { const w = V.sub(q, o); return V.len(V.sub(w, V.mul(u, V.dot(w, u)))) < 1e-5; };
+      for (const e of this.vp.meshData?.edgeInfo || []) {
+        if (e.type !== 'LINE' || !e.a || !e.b || V.dist(e.a, e.b) < 1e-9) continue;
+        const u = V.norm(V.sub(e.b, e.a));
+        // only when both points lie on the edge itself — a guide that extends the edge into space is useful
+        const L = V.dist(e.a, e.b), within = (q) => { const t = V.dot(V.sub(q, e.a), u); return t > -1e-5 && t < L + 1e-5; };
+        if (Math.abs(Math.abs(V.dot(u, d)) - 1) < 1e-6 && onLine(e.a, u, a) && within(a) && within(b)) return true;
+      }
+      return (this.doc.annotations?.guides || []).some((g) => g.kind === 'line' && Math.abs(Math.abs(V.dot(g.d, d)) - 1) < 1e-6 && onLine(g.p, g.d, a));
+    },
     tapeTyped() {
       const m = this.measure;
       const len = Number(String(m.typed).replace(',', '.'));

@@ -1,8 +1,8 @@
 {
-  "version": "0.12.6",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.6-portable.exe",
-  "sha256": "c0fcc427414f868522799a43f5fe56404146ba4532bd680b383bc2f6b181a75b",
-  "size": 115409216,
+  "version": "0.12.7",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.7-portable.exe",
+  "sha256": "7c22f8e51e3e1778450348bd9e0e20dafc2321f5a5021418b63375f6e41917a4",
+  "size": 115408738,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Tape works from anywhere: snaps to the red/green/blue axes (straight up from any point), makes guide lines in any direction through two points (Ctrl cycles guide lines / guide points / measure). Draw with Line, Rectangle or Circle from guide crossings in mid-air and Push/Pull the shape."
+  "notes": "Tape from a part now leaves guide lines: corner to corner, edge to corner, face to face or out into space. Starting on an edge and moving along it measures from that point; moving away still makes a parallel guide."
 }
