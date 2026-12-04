@@ -582,7 +582,7 @@ export function installExtras(App, { host, VERSION }) {
       this.clearSel();
       this.mode = 'measure';
       const mode = this._measureMode || 'tape';
-      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, start: null, hover: null, lock: null, typed: '', last: null, hot: null, guidePrev: null, gmode: this._tapeGuides === false ? 'measure' : 'guide', woke: [] };
+      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, start: null, hover: null, lock: null, typed: '', last: null, hot: null, guidePrev: null, gmode: this._tapeMode || 'line', woke: [] };
       this.showVCB(); this._vcb.label.textContent = 'Length'; this.setVCB('');
       this.renderRibbon();
       this.measureHint();
@@ -599,10 +599,11 @@ export function installExtras(App, { host, VERSION }) {
         return;
       }
       const g = m.gmode !== 'measure';
-      const ctrl = `Ctrl = ${g ? 'measure only (no guides)' : 'create guides'}`;
+      const next = { line: 'guide points', point: 'measure only', measure: 'guide lines' }[m.gmode];
+      const ctrl = `Ctrl = ${next} (now: ${{ line: 'guide lines', point: 'guide points', measure: 'measure only' }[m.gmode]})`;
       if (m.start?.src) this.setHint(g ? `Guide line parallel to the ${m.start.src.what}: move away and click — or type the distance + Enter · ${ctrl} · Esc cancel` : `Measuring from the ${m.start.src.what}: move to a point and click · ${ctrl} · Esc cancel`);
-      else if (m.start) this.setHint(g ? `Click to measure to a point — a click in free space places a guide point · type a distance + Enter · arrows / X Y Z lock an axis · ${ctrl} · Esc cancel` : `Click the second point — the length shows in the measurements box · arrows / X Y Z lock an axis · ${ctrl} · Esc cancel`);
-      else this.setHint(g ? `Tape (guides): click a point (hover a circle to find its centre), then another to measure · click an edge or axis and move away → guide line · ${ctrl} · hover a guide + Delete removes it` : `Tape (measure only): click two points — nothing is added to the model · ${ctrl}`);
+      else if (m.start) this.setHint(g ? `Move in any direction (it locks onto the red / green / blue axis when lined up) and click — ${m.gmode === 'line' ? 'a guide line is laid through both points' : 'a guide point is placed'} unless you end on a corner or edge · type a distance + Enter · arrows lock an axis · ${ctrl} · Esc cancel` : `Click the second point — the length shows in the Length box · arrows lock an axis · ${ctrl} · Esc cancel`);
+      else this.setHint(g ? `Tape (${m.gmode === 'line' ? 'guide lines' : 'guide points'}): start on any point — a corner, a guide, a guide crossing, a face, anywhere — or on an edge and move away for a parallel guide · ${ctrl} · hover a guide + Delete removes it` : `Tape (measure only): click two points — nothing is added to the model · ${ctrl}`);
     },
     setMeasureMode(mode) {
       const m = this.measure; if (!m) return;
@@ -778,10 +779,15 @@ export function installExtras(App, { host, VERSION }) {
         const a = st.p.map((v) => Math.round(v * 1e6) / 1e6), b = end.map((v) => Math.round(v * 1e6) / 1e6);
         const dist = V.dist(a, b);
         if (m.gmode !== 'measure' && this.tapeLoose(m.hover.snap)) {
-          const id = newId('g');
-          this.editAnnotations((B) => B.guides.push({ id, kind: 'point', p: b, from: a }));
-          m.last = { kind: 'gpoint', id, a, dir: V.norm(V.sub(b, a)) };
-          this.showResult(dist, '— guide point placed (type a length + Enter to move it)');
+          // guide lines mode: a guide line through both points (any direction) plus a point where you stopped;
+          // guide points mode: just the point, with a dashed leader back to the start
+          const id = newId('g'), lid = m.gmode === 'line' ? newId('g') : null, dir = V.norm(V.sub(b, a));
+          this.editAnnotations((B) => {
+            if (lid) B.guides.push({ id: lid, kind: 'line', p: a, d: dir.map((v) => Math.round(v * 1e9) / 1e9) });
+            B.guides.push({ id, kind: 'point', p: b, ...(lid ? {} : { from: a }) });
+          });
+          m.last = { kind: 'gpoint', id, a, dir };
+          this.showResult(dist, `— ${lid ? 'guide line + point' : 'guide point'} placed (type a length + Enter to move the point)`);
         } else { m.last = null; this.showResult(dist, '', V.sub(b, a)); }
       }
       m.start = null; m.typed = ''; m.guidePrev = null; m.lock = null;
@@ -897,8 +903,8 @@ export function installExtras(App, { host, VERSION }) {
     },
     toggleTapeGuides() {
       const m = this.measure; if (!m || m.mode !== 'tape') return;
-      m.gmode = m.gmode === 'measure' ? 'guide' : 'measure'; this._tapeGuides = m.gmode !== 'measure';
-      this.toast(m.gmode === 'measure' ? 'Tape: measure only — no guides are created (Ctrl to switch back)' : 'Tape: creates guide lines and guide points (Ctrl for measure only)');
+      m.gmode = { line: 'point', point: 'measure', measure: 'line' }[m.gmode] || 'line'; this._tapeMode = m.gmode;
+      this.toast({ line: 'Tape: guide lines — from a point a guide line runs through both points (Ctrl: guide points)', point: 'Tape: guide points only (Ctrl: measure only)', measure: 'Tape: measure only — nothing is added (Ctrl: guide lines)' }[m.gmode]);
       this.measureHint(); this.refreshMeasure();
     },
     measureKey(e) {
@@ -1180,12 +1186,12 @@ export function installExtras(App, { host, VERSION }) {
         el('li', { text: 'Drag any dimension (or tape measurement) to move its line; type a number straight after for an exact offset.' })));
       else out.append(el('ul', { class: 'mhelp' },
         el('li', { text: 'Click a point, then another: the length shows in the Length box at the bottom right — nothing is added to the model (like SketchUp). Hover a circle to make its centre snap.' }),
-        el('li', { text: 'With guides on, a click in free space (on a face or the ground) leaves a guide point there; type a length + Enter right after to move it. Tap Ctrl for measure only (no guides).' }),
-        el('li', { text: 'Arrow keys lock the direction: → red (X), ← green (Y), ↑ blue (Z), ↓ unlock. Kept dimensions are made with Dimension (D).' }),
+        el('li', { text: 'Start anywhere — the ground, a corner, a guide point or crossing in mid-air. Ending in free space leaves a guide line through both points (any direction) and a guide point; type a length + Enter to set it exactly. Tap Ctrl to cycle guide lines → guide points → measure only.' }),
+        el('li', { text: 'Moving in line with the red / green / blue axis snaps to it ("on blue axis" goes straight up). Arrow keys lock it: → X, ← Y, ↑ Z, ↓ unlock. Kept dimensions are made with Dimension (D).' }),
         el('li', { text: 'Click an edge, the red/green axis, a bed edge or a guide, move away: a parallel guide line follows — click, or type the offset + Enter.' }),
         el('li', { text: 'Double-click an edge for a guide right on it. Typing right after changes the last one.' }),
         el('li', { text: 'Drag a guide or measurement to move it (it snaps); type a number straight after for an exact move.' }),
-        el('li', { text: 'Sketch tools snap to guides and to where they cross.' })));
+        el('li', { text: 'Line / Rectangle / Circle snap to guides, their crossings and where they meet the part — even in mid-air: start on a crossing and the shape is drawn on the axis plane through it, then Push/Pull it.' })));
       const item = (id, text, title) => {
         const x = el('button', { class: 'mini x', text: '×', title: 'Delete' });
         x.addEventListener('click', () => this.removeAnnotation(id));
@@ -1406,13 +1412,22 @@ export function installExtras(App, { host, VERSION }) {
     },
     endDraw() {
       if (this.mode !== 'draw') return;
-      this.vp.setLabels([]);
+      this.vp.setLabels([]); if (this.draw?.p1) this.vp.setMeasure(null);
       this.mode = 'model'; this.draw = null;
       this.vp.dom.style.cursor = ''; this.hover = { face: -1, edge: -1 }; this.updateHighlight();
       this.vp.setCursorPoint(null);
       this.setHint(''); this.renderRibbon();
     },
     drawHover(e) {
+      if (this.draw?.p1) {
+        // a Line started on the ground / in space: rubber band with axis inference until the second point
+        const h = this.lineSecond(e);
+        this.vp.setCursorPoint(h?.point || null);
+        this.vp.setMeasure(h ? { live: [this.draw.p1, h.point] } : null);
+        this.vp.setLabels(h ? [{ p: h.point, text: `${h.snap} · ${fmt(V.dist(this.draw.p1, h.point), 2)} mm`, cls: 'meas live' }] : []);
+        this.vp.dom.style.cursor = 'crosshair';
+        return;
+      }
       const p = this.vp.pick(e, { edges: false, planarOnly: true });
       const face = p?.kind === 'face' ? p.index : -1;
       if (face !== this.hover.face) { this.hover = { face, edge: -1 }; this.updateHighlight(); }
@@ -1424,14 +1439,100 @@ export function installExtras(App, { host, VERSION }) {
     },
     // inference for the first point: a snap of the 3D tools that lies on the face (or the ground) clicked
     drawSnap(e, p) {
-      const h = this.vp.snapPoint(e, {}); if (!h || !/corner|midpoint|centre|center|edge|guide|marker/.test(h.snap || '')) return null;
+      const h = this.vp.snapPoint(e, {}); if (!h || !/corner|midpoint|centre|center|edge|guide|marker|origin/.test(h.snap || '')) return null;
+      // a guide point / crossing / guide line in space: draw there even off any face (SketchUp)
+      if (/guide/.test(h.snap) && (!p || !this.onFacePlane(h.point, p))) return { ...h, space: true };
       const md = this.vp.meshData;
       const n = p ? md.faceInfo[p.index].n : [0, 0, 1], o = p ? p.point : [0, 0, 0];
       return Math.abs(V.dot(V.sub(h.point, o), n)) < 1e-4 ? h : null;
     },
+    onFacePlane(q, p) {
+      const fi = this.vp.meshData?.faceInfo[p.index]; if (!fi?.n) return false;
+      return Math.abs(V.dot(V.sub(q, p.point), fi.n)) < 1e-4;
+    },
+    // the axis plane to draw on at a point in space: it must contain the guides met there, and of those
+    // planes the one facing the camera most (ground-parallel when nothing decides)
+    spacePlane(sn) {
+      const G = (this.doc.annotations?.guides || []).filter((g) => (sn.guides || [sn.guide]).includes(g.id) && g.kind === 'line');
+      const me = this.vp.camera.matrixWorld.elements, view = [-me[8], -me[9], -me[10]];
+      const cands = [{ name: 'XY', n: [0, 0, 1], off: sn.point[2] }, { name: 'XZ', n: [0, -1, 0], off: -sn.point[1] }, { name: 'YZ', n: [1, 0, 0], off: sn.point[0] }];
+      let best = null, bs = -1;
+      for (const c of cands) {
+        if (G.some((g) => Math.abs(V.dot(g.d, c.n)) > 1e-6)) continue;
+        const sc = Math.abs(V.dot(view, c.n)) + (c.name === 'XY' ? 0.15 : 0);
+        if (sc > bs) { bs = sc; best = c; }
+      }
+      return best || cands[0];
+    },
+    // second point of a Line started off any face: snaps like the Tape (axes, guides, crossings, the part)
+    lineSecond(e) {
+      const D = this.draw, h = this.vp.snapPoint(e, { from: D.p1 });
+      if (!h) return null;
+      return { ...h, point: h.point.map((v) => Math.round(v * 1e6) / 1e6) };
+    },
+    // the axis plane through two points: it must hold the segment and any guide lines met at either end;
+    // of those, the one facing the camera most (the ground plane wins a tie)
+    linePlane(a, b, guides) {
+      const d = V.sub(b, a); if (V.len(d) < 1e-9) return null;
+      const dn = V.norm(d);
+      const G = (this.doc.annotations?.guides || []).filter((g) => g.kind === 'line' && guides.includes(g.id));
+      const me = this.vp.camera.matrixWorld.elements, view = [-me[8], -me[9], -me[10]];
+      const cands = [{ name: 'XY', n: [0, 0, 1], off: a[2] }, { name: 'XZ', n: [0, -1, 0], off: -a[1] }, { name: 'YZ', n: [1, 0, 0], off: a[0] }];
+      let best = null, bs = -1;
+      for (const c of cands) {
+        if (Math.abs(V.dot(dn, c.n)) > 1e-6) continue;
+        const sc = Math.abs(V.dot(view, c.n)) + (c.name === 'XY' ? 0.15 : 0) + (G.every((g) => Math.abs(V.dot(g.d, c.n)) < 1e-6) ? 1 : 0);
+        if (sc > bs) { bs = sc; best = c; }
+      }
+      return best;
+    },
     drawClick(e) {
       const tool = this.draw?.tool || 'rect2';
-      const p = this.vp.pick(e, { edges: false, planarOnly: true });
+      if (this.draw?.p1) {
+        const h = this.lineSecond(e); if (!h) return;
+        const a = this.draw.p1, b = h.point;
+        if (V.dist(a, b) < 1e-6) return;
+        const pl = this.linePlane(a, b, [...(this.draw.g1 || []), ...(h.guides || (h.guide ? [h.guide] : []))]);
+        if (!pl) { this.toast('That line is not flat on any axis plane — follow a red / green / blue axis or end on a guide, then go on from there'); return; }
+        this.vp.setMeasure(null);
+        this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.vp.setLabels([]); this.hover = { face: -1, edge: -1 };
+        const same = this.coplanarSketch(pl.n, a);
+        if (same) this.enterSketch(same, false, undefined, { keepView: true });
+        else this.createSketchOnPlane(pl.name, Math.round(pl.off * 1e6) / 1e6, { keepView: true });
+        if (!this.session) return;
+        this.session.quick = true;
+        this.editor.setTool('poly');
+        const fr = this.frame, uv = (q) => { const rel = V.sub(q, fr.o); return [V.dot(rel, fr.x), V.dot(rel, fr.y)]; };
+        this.editor.onClick(e, uv(a)); this.editor.onClick(e, uv(b));
+        this.setHint(`${TOOL_HINT.poly} · guides and their crossings snap · Enter or P when done → Push/Pull it · Esc to finish`);
+        return;
+      }
+      const p0 = this.vp.pick(e, { edges: false, planarOnly: true });
+      const sn0 = this.drawSnap(e, p0);
+      if (tool === 'poly' && (sn0?.space || (!p0 && this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1])))) {
+        // SketchUp: a line's plane is only known once its second point is — wait for it
+        const at = sn0 ? sn0.point : this.vp.snapPoint(e, {})?.point;
+        if (!at) return;
+        this.draw.p1 = at.map((v) => Math.round(v * 1e6) / 1e6); this.draw.g1 = sn0?.guides || (sn0?.guide ? [sn0.guide] : []);
+        this.setHint('Line: click the next point — follow a red / green / blue axis, a guide or a crossing · Esc cancels');
+        return;
+      }
+      if (sn0?.space) {
+        // start on a guide in space: sketch on the axis plane through it
+        const pl = this.spacePlane(sn0), at = sn0.point;
+        this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.vp.setLabels([]); this.hover = { face: -1, edge: -1 };
+        const same = this.coplanarSketch(pl.n, at);
+        if (same) this.enterSketch(same, false, undefined, { keepView: true });
+        else this.createSketchOnPlane(pl.name, Math.round(pl.off * 1e6) / 1e6, { keepView: true });
+        if (!this.session) return;
+        this.session.quick = true;
+        this.editor.setTool(tool);
+        const fr = this.frame, rel = V.sub(at, fr.o);
+        this.editor.onClick(e, [V.dot(rel, fr.x), V.dot(rel, fr.y)]);
+        this.setHint(`${TOOL_HINT[tool]} · guides and their crossings snap · Enter or P when done → Push/Pull it · Esc to finish`);
+        return;
+      }
+      const p = p0;
       if (!p) {
         const any = this.vp.pick(e, { edges: false });
         if (any) { this.toast('That face is curved — draw on a flat face (or use Push/Pull on round shafts and holes)'); return; }

@@ -18,6 +18,7 @@ const COL = {
 };
 
 // closest meeting point of two lines {p, d} when they (nearly) intersect, else null
+const V3len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 function lineLineMeet(a, b) {
   const w = a.p.map((v, k) => v - b.p[k]);
   const dot = (x, y) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
@@ -921,19 +922,53 @@ export class Viewport {
     const r = this.dom.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
     let best = null, bd = 10;
-    const consider = (p, snap) => { if (!p || this._clipped(new THREE.Vector3(...p))) return; const [sx, sy] = this.toScreen(p); const dd = Math.hypot(sx - mx, sy - my); if (dd < bd) { bd = dd; best = { point: p, snap }; } };
+    const consider = (p, snap, extra) => { if (!p || this._clipped(new THREE.Vector3(...p))) return; const [sx, sy] = this.toScreen(p); const dd = Math.hypot(sx - mx, sy - my); if (dd < bd) { bd = dd; best = { point: p, snap, ...(extra || {}) }; } };
     for (const m of markers) consider(m, 'marker');
+    consider([0, 0, 0], 'origin');
     // circle centres woken up by hovering the circle (SketchUp): they snap from 24 px away
     if (centres.length) { const b0 = bd; bd = 24; for (const c of centres) consider(c, 'centre'); if (!best) bd = b0; }
     const md = this.meshData;
     if (md) for (const e of md.edgeInfo) { if (e.type === 'LINE') consider(e.m, 'midpoint'); if (e.c) consider(e.c, 'centre'); }
     const G = (this._anno?.guides || []).filter((g) => g.id !== '__preview' && g.id !== exclude);
     const gl = G.filter((g) => g.kind === 'line');
-    for (const g of G) if (g.kind === 'point') consider(g.p, 'guide point');
-    for (let i = 0; i < gl.length; i++) for (let j = i + 1; j < gl.length; j++) consider(lineLineMeet(gl[i], gl[j]), 'guide crossing');
+    for (const g of G) if (g.kind === 'point') consider(g.p, 'guide point', { guides: [g.id] });
+    for (let i = 0; i < gl.length; i++) for (let j = i + 1; j < gl.length; j++) consider(lineLineMeet(gl[i], gl[j]), 'guide crossing', { guides: [gl[i].id, gl[j].id] });
+    // a guide crossing a straight edge of the part
+    if (md && gl.length) for (const e of md.edgeInfo) {
+      if (e.type !== 'LINE' || !e.a || !e.b) continue;
+      const L = V3len(e.a, e.b); if (L < 1e-9) continue;
+      const ed = { p: e.a, d: e.b.map((v, k) => (v - e.a[k]) / L) };
+      for (const g of gl) {
+        const q = lineLineMeet(g, ed); if (!q) continue;
+        const t = (q[0] - e.a[0]) * ed.d[0] + (q[1] - e.a[1]) * ed.d[1] + (q[2] - e.a[2]) * ed.d[2];
+        if (t > -1e-6 && t < L + 1e-6) consider(q, 'guide on edge', { guides: [g.id] });
+      }
+    }
     for (const g of gl) if (Math.abs(g.d[2]) > 1e-6) { const t = -g.p[2] / g.d[2]; consider(g.p.map((v, k) => v + g.d[k] * t), 'guide on ground'); }
     if (best) return best;
     if (hit && hit.kind === 'edge') return { point: hit.point, snap: 'edge', index: hit.index };
+    // SketchUp axis inference: lined up with the red / green / blue axis through the start point
+    if (from) {
+      const P = this.ray.ray.origin, D = this.ray.ray.direction;
+      let ab = null, ad = 8;
+      for (let k = 0; k < 3; k++) {
+        const Nn = new THREE.Vector3(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0), O = new THREE.Vector3(...from);
+        const w = P.clone().sub(O), b = D.dot(Nn), dd = D.dot(w), e = Nn.dot(w), den = 1 - b * b;
+        if (den < 1e-6) continue; // looking straight along it
+        const t = (e - b * dd) / den;
+        const q = O.addScaledVector(Nn, t).toArray();
+        const [sx, sy] = this.toScreen(q), dist = Math.hypot(sx - mx, sy - my);
+        if (dist < ad && Math.abs(t) > 1e-9) { ad = dist; ab = { q, k, t }; }
+      }
+      if (ab) {
+        let q = ab.q;
+        if (!ev.altKey && !(hit && hit.kind === 'face')) {
+          const want = this.cam.unitsPerPixel * 6, step = [0.1, 0.5, 1, 5, 10, 50, 100].find((x) => x >= want) || 100;
+          const t = Math.round(ab.t / step) * step; q = from.map((v, i) => (i === ab.k ? v + t : v));
+        }
+        return { point: q.map((v) => Math.round(v * 1e6) / 1e6), snap: `on ${['red', 'green', 'blue'][ab.k]} axis`, axis: ab.k };
+      }
+    }
     // on a guide line (within 6 px)
     {
       const P = this.ray.ray.origin, D = this.ray.ray.direction;
