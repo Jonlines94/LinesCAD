@@ -348,20 +348,31 @@ export function createBuilder(R, { oc } = {}) {
     const oc = R.getOC(), op = new oc[kind === 'cut' ? 'BRepAlgoAPI_Cut' : 'BRepAlgoAPI_Common'](a.wrapped, b.wrapped);
     try { if (op.HasErrors() || !op.IsDone()) throw new Error('boolean failed'); return R.cast(op.Shape()); } finally { op.delete(); }
   }
-  function sketchCells(shapes, drawing, fr, baseFace) {
+  // the sketch's lines as wires in space (splitter tools)
+  function sketchWires(shapes, fr) {
+    const tools = [], keep = SHAPES;
+    SHAPES = new Map(shapes.map((x) => [x.id, x]));
+    try {
+      for (const x of shapes) {
+        if (x.construction || x.error) continue;
+        try {
+          const d = x.kind === 'poly' && x.open ? polyPen(x, true) : x.kind === 'spline' && x.open ? splinePen(x, true) : shapeDrawing(x);
+          const sk = d.sketchOnPlane(makePlane(fr));
+          for (const r of sk.sketches ? sk.sketches : [sk]) { if (r.wire) tools.push(r.wire); else for (const w of r.wires.wires || []) tools.push(w); }
+        } catch { /* bad shape: it simply splits nothing */ }
+      }
+    } finally { SHAPES = keep; }
+    return tools;
+  }
+  function sketchCells(shapes, drawing, fr, baseFace, extraTools) {
     const oc = R.getOC();
     const plane = () => makePlane(fr);
     const faces = [];
     if (drawing) { const sk = drawing.clone().sketchOnPlane(plane()); for (const r of sk.sketches ? sk.sketches : [sk]) faces.push(r.face()); }
-    const tools = [];
-    for (const x of shapes) {
-      if (x.construction || x.error) continue;
-      try {
-        const d = x.kind === 'poly' && x.open ? polyPen(x, true) : x.kind === 'spline' && x.open ? splinePen(x, true) : shapeDrawing(x);
-        const sk = d.sketchOnPlane(plane());
-        for (const r of sk.sketches ? sk.sketches : [sk]) { if (r.wire) tools.push(r.wire); else for (const w of r.wires.wires || []) tools.push(w); }
-      } catch { /* bad shape: it simply splits nothing */ }
-    }
+    const tools = sketchWires(shapes, fr);
+    // SketchUp: every line lying on a face is an edge of it — lines of earlier sketches on the
+    // same face split it too, so a new line that ends on an old circle closes an area with it
+    if (baseFace && tools.length && extraTools) tools.push(...extraTools());
     let args = faces;
     if (baseFace) {
       // the body face itself, plus the parts of the sketch that hang over its edge
@@ -949,7 +960,16 @@ export function createBuilder(R, { oc } = {}) {
       let drawErr = null;
       if (hasRegion) { try { sketchEntry.drawing = sketchDrawing(sf); } catch (e) { drawErr = e; } }
       try {
-        sketchEntry.cells = sketchCells(shapes, sketchEntry.drawing, fr, base);
+        const extra = () => {
+          const out = [];
+          for (const [id, o] of Object.entries(st.sketchCache)) {
+            if (id === f.id || !o?.frame || !o.shapes?.length) continue;
+            if (Math.abs(Math.abs(V.dot(o.frame.n, fr.n)) - 1) > 1e-6 || Math.abs(V.dot(V.sub(o.frame.o, fr.o), fr.n)) > 1e-5) continue;
+            out.push(...sketchWires(o.shapes, o.frame));
+          }
+          return out;
+        };
+        sketchEntry.cells = sketchCells(shapes, sketchEntry.drawing, fr, base, extra);
         sketchOut.cells = meshCells(sketchEntry.cells, base ? drawingFaces(sketchEntry.drawing, fr) : null);
       } catch (e) { if (globalThis.LCAD_DEBUG) console.log("cells:", e); sketchEntry.cells = []; sketchOut.cells = []; }
       if (drawErr) throw drawErr; // display lines already captured

@@ -1,8 +1,8 @@
 {
-  "version": "0.12.12",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.12-portable.exe",
-  "sha256": "8a58f1351e43e6f6b1524797761f9fec2d06e92cbffcda425c51c19cd03b3567",
-  "size": 115410448,
+  "version": "0.12.13",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.13-portable.exe",
+  "sha256": "6c4b8410a94c4526887afc4ec9028b86f85fded1cd322a571adcdf033fa81315",
+  "size": 115412811,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Eraser works on drawn lines again: click or drag over a line you drew to remove it, one segment at a time (red highlight on hover). Erasing a side of a rectangle opens it up; erasing a middle segment splits the line. Lines of shapes already push/pulled are protected. Erasing seams on a part still heals the face."
+  "notes": "Lines now join up with shapes you drew earlier on the same face: a line that ends on an old circle or line closes that area, so Push/Pull moves just the new piece. The Line and shape tools also snap to drawn lines: their ends, a circle centre and quarter points, and any point along a line."
 }

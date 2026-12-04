@@ -1494,8 +1494,64 @@ export function installExtras(App, { host, VERSION }) {
       this.vp.dom.style.cursor = 'crosshair';
     },
     // inference for the first point: a snap of the 3D tools that lies on the face (or the ground) clicked
+    // SketchUp: lines already drawn are edges like any other — their ends and corners, a circle's
+    // centre and quarter points, and any point along them snap the line / shape tools
+    sketchSnap(e) {
+      const r = this.vp.dom.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const consumed = this.consumedSketches();
+      const me = this.vp.camera.matrixWorld.elements, view = [-me[8], -me[9], -me[10]], cam = [me[12], me[13], me[14]];
+      const fh = this.vp.pick(e, { edges: false });
+      const faceDepth = fh?.kind === 'face' ? V.dot(V.sub(fh.point, cam), view) : Infinity;
+      const hidden = (q) => V.dot(V.sub(q, cam), view) > faceDepth + 0.5;
+      const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+      let key = null, kd = 10, on = null, od = 8;
+      const pt = (q, snap) => { if (hidden(q)) return; const [sx, sy] = this.vp.toScreen(q); const d = Math.hypot(sx - mx, sy - my); if (d < kd) { kd = d; key = { point: q, snap, d }; } };
+      for (const f of this.doc.features.slice(0, until)) {
+        if (f.type !== 'sketch' || f.suppressed || (consumed.has(f.id) && !f.show)) continue;
+        if (this.session && this.session.id === f.id) continue;
+        const sd = this.sketchData[f.id]; if (!sd?.frame) continue;
+        const fr = sd.frame, W = (u, v) => V.add(fr.o, V.add(V.mul(fr.x, u), V.mul(fr.y, v)));
+        for (const sh of sd.shapes || []) {
+          const def = (f.shapes || []).find((x) => x.id === sh.id);
+          if (!def || def.construction) continue;
+          if (def.kind === 'circle') {
+            const cx = Number(def.cx), cy = Number(def.cy), rr = Number(def.d) / 2;
+            if ([cx, cy, rr].every(Number.isFinite)) { pt(W(cx, cy), 'centre'); for (const [du, dv] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) pt(W(cx + du * rr, cy + dv * rr), 'quadrant'); }
+          }
+          const L = sh.lines; if (!L) continue;
+          for (let k = 0; k + 5 < L.length; k += 6) {
+            const a = [L[k], L[k + 1], L[k + 2]], b = [L[k + 3], L[k + 4], L[k + 5]];
+            // ends of the chain and sharp turns are the shape's corners
+            const prev = k >= 6 ? [L[k - 6], L[k - 5], L[k - 4]] : null, pe = k >= 6 ? [L[k - 3], L[k - 2], L[k - 1]] : null;
+            const joined = pe && V.dist(pe, a) < 1e-6;
+            if (!joined || V.dot(V.norm(V.sub(a, prev)), V.norm(V.sub(b, a))) < 0.94) pt(a, 'endpoint');
+            const nx = k + 11 < L.length ? [L[k + 6], L[k + 7], L[k + 8]] : null;
+            if (!nx || V.dist(nx, b) > 1e-6) pt(b, 'endpoint');
+            const [ax, ay] = this.vp.toScreen(a), [bx, by] = this.vp.toScreen(b);
+            const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+            const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / l2)) : 0;
+            const d = Math.hypot(ax + dx * t - mx, ay + dy * t - my); if (d >= od) continue;
+            const q = V.add(a, V.mul(V.sub(b, a), t));
+            if (hidden(q)) continue;
+            od = d; on = { point: q, snap: 'on line', d };
+          }
+        }
+      }
+      const best = key || on;
+      return best && { ...best, point: best.point.map((v) => Math.round(v * 1e6) / 1e6) };
+    },
+    // the part's own snap vs a drawn line's: a point (corner / end / centre) beats a line, then the nearer one
+    pickSnap(e, h) {
+      const ss = this.sketchSnap(e); if (!ss) return h;
+      if (!h) return ss;
+      const pointish = (s) => /corner|midpoint|centre|center|origin|endpoint|quadrant|guide point|crossing|marker/.test(s.snap || '');
+      if (pointish(ss) !== pointish(h)) return pointish(ss) ? ss : h;
+      const r = this.vp.dom.getBoundingClientRect(), [sx, sy] = this.vp.toScreen(h.point);
+      const hd = Math.hypot(sx - (e.clientX - r.left), sy - (e.clientY - r.top));
+      return ss.d < hd ? ss : h;
+    },
     drawSnap(e, p) {
-      let h = this.vp.snapPoint(e, {});
+      let h = this.pickSnap(e, this.vp.snapPoint(e, {}));
       // on a face: guide crossings projected onto it (guides made from any corner, in front of or behind it)
       if (p) {
         const fn = this.vp.meshData?.faceInfo[p.index]?.n;
@@ -1507,7 +1563,7 @@ export function installExtras(App, { host, VERSION }) {
           if (gb && gd <= hd) return { point: gb, snap: 'guide crossing' };
         }
       }
-      if (!h || !/corner|midpoint|centre|center|edge|guide|marker|origin/.test(h.snap || '')) return null;
+      if (!h || !/corner|midpoint|centre|center|edge|guide|marker|origin|endpoint|quadrant|on line/.test(h.snap || '')) return null;
       // a guide point / crossing / guide line in space: draw there even off any face (SketchUp)
       if (/guide/.test(h.snap) && (!p || !this.onFacePlane(h.point, p))) return { ...h, space: true };
       const md = this.vp.meshData;
@@ -1566,7 +1622,7 @@ export function installExtras(App, { host, VERSION }) {
     },
     // second point of a Line started off any face: snaps like the Tape (axes, guides, crossings, the part)
     lineSecond(e) {
-      const D = this.draw, h = this.vp.snapPoint(e, { from: D.p1 });
+      const D = this.draw, h = this.pickSnap(e, this.vp.snapPoint(e, { from: D.p1 }));
       if (!h) return null;
       return { ...h, point: h.point.map((v) => Math.round(v * 1e6) / 1e6) };
     },

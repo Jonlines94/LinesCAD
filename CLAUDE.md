@@ -77,3 +77,8 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 - `eraserSketchHit(e)` (tools.js): 8 px screen test over visible (non-consumed) sketch segments, occlusion-checked against the picked face; priority annotation > sketch line > part edge.
 - `eraseSketchSegment(fid,sid,q)`: removes ONE segment. Polys/unrounded rects become points; a closed shape opens up after the removed segment, an open one splits into two polys (≥2 pts, new ids, bulges remapped); other kinds go whole; constraints on that shape are dropped. Empty unreferenced sketches are removed.
 - Sketches referenced by a feature are protected (toast: undo the Push/Pull or erase the line on the part). Seam erasing (`erase` feature) is unchanged; both happen in one commit.
+
+### v0.12.13 — lines close areas with earlier drawings on the same face
+- A sketch whose area was already push/pulled (e.g. a circle whose hole was pushed) is not reused for new lines (`coplanarSketch`), so a new line went into a fresh sketch that could not see the circle → nothing split and push/pull took the whole region.
+- build.js: `sketchWires(shapes, fr)` factored out of `sketchCells`; a sketch on a body face now also uses the wires of every earlier coplanar sketch (`st.sketchCache`, same normal and offset) as splitter tools, when it has lines of its own. Core test "a line on a face splits the area it closes with an earlier sketch's circle".
+- extras.js: `sketchSnap(e)` — line/shape tools snap to visible sketches: chain ends and sharp turns ('endpoint'), circle centre and quarter points ('quadrant'), and along any drawn line ('on line'); occlusion-checked. `pickSnap(e, h)` merges it with `vp.snapPoint` (a point beats a line, then nearest); used by `drawSnap` and `lineSecond`.

@@ -814,5 +814,22 @@ await test("faceoff: SketchUp Offset of a face outline is exact (circle, rounded
   assert.ok(Math.abs(A[1] - inner) < 0.05, `inner ${A[1]} vs ${inner}`);
 });
 
+await test("a line on a face splits the area it closes with an earlier sketch's circle", () => {
+  const doc = { features: [
+    { id: "s1", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 16, cy: 10, w: 32, h: 20, r: 0 }] },
+    { id: "e1", type: "extrude", sketch: "s1", regions: [[15, 10]], extent: "distance", distance: 30, direction: "normal", op: "auto" },
+    { id: "s2", type: "sketch", plane: { type: "face", ref: { p: [16, 0, 15], n: [0, -1, 0] } }, shapes: [{ id: "c1", kind: "circle", cx: 16, cy: 15, d: 30 }, { id: "c2", kind: "circle", cx: 16, cy: 15, d: 12 }] },
+    { id: "e2", type: "extrude", sketch: "s2", regions: [[16, 15]], extent: "distance", distance: -20, direction: "normal", op: "auto" },
+    { id: "s3", type: "sketch", plane: { type: "face", ref: { p: [16, 0, 15], n: [0, -1, 0] } }, shapes: [{ id: "l", kind: "poly", open: true, points: [[1, 15], [0, 0]] }] },
+    { id: "e3", type: "extrude", sketch: "s3", regions: [[3, 3]], extent: "distance", distance: 2, direction: "normal", op: "auto" },
+  ] };
+  const r = B.rebuild(doc, { cache: false });
+  for (const [k, v] of Object.entries(r.results)) assert.ok(v.ok, k + ": " + v.error);
+  const areas = r.sketches.s3.cells.map((c) => Math.round(c.area)).sort((a, b) => a - b);
+  assert.deepEqual(areas.slice(0, 2), [56, 71]);
+  const before = B.rebuild({ features: doc.features.slice(0, 4) }, { cache: false });
+  assert.ok(Math.abs(vol(r.body) - vol(before.body) - 112) < 2, "only the piece beside the line is pulled: " + (vol(r.body) - vol(before.body)));
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");
