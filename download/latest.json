@@ -1,8 +1,8 @@
 {
-  "version": "0.12.11",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.11-portable.exe",
-  "sha256": "e4589d6054e5ccdef8344678aab43cfd42ee2995cbf99ffd543b27b2aefcd415",
-  "size": 115410695,
+  "version": "0.12.12",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.12-portable.exe",
+  "sha256": "8a58f1351e43e6f6b1524797761f9fec2d06e92cbffcda425c51c19cd03b3567",
+  "size": 115410448,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Line tool works like SketchUp: a line started on an edge or corner draws on the face you move across, lines are kept as you draw them, a line ending on an edge or another line finishes there and splits the face so you can Push/Pull the piece, and lines lock straight to the previous point."
+  "notes": "Eraser works on drawn lines again: click or drag over a line you drew to remove it, one segment at a time (red highlight on hover). Erasing a side of a rectangle opens it up; erasing a middle segment splits the line. Lines of shapes already push/pulled are protected. Erasing seams on a part still heals the face."
 }
