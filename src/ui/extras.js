@@ -1513,7 +1513,7 @@ export function installExtras(App, { host, VERSION }) {
         const fr = sd.frame, W = (u, v) => V.add(fr.o, V.add(V.mul(fr.x, u), V.mul(fr.y, v)));
         for (const sh of sd.shapes || []) {
           const def = (f.shapes || []).find((x) => x.id === sh.id);
-          if (!def || def.construction) continue;
+          if (!def || def.construction || def.noLine) continue;
           if (def.kind === 'circle') {
             const cx = Number(def.cx), cy = Number(def.cy), rr = Number(def.d) / 2;
             if ([cx, cy, rr].every(Number.isFinite)) { pt(W(cx, cy), 'centre'); for (const [du, dv] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) pt(W(cx + du * rr, cy + dv * rr), 'quadrant'); }

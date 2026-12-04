@@ -1,8 +1,8 @@
 {
-  "version": "0.12.13",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.13-portable.exe",
-  "sha256": "6c4b8410a94c4526887afc4ec9028b86f85fded1cd322a571adcdf033fa81315",
-  "size": 115412811,
+  "version": "0.12.14",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.14-portable.exe",
+  "sha256": "83e62c4fe2b41ae0a1040a30eeed5be85a4f97c0115117ba49847f468c462152",
+  "size": 115414110,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Lines now join up with shapes you drew earlier on the same face: a line that ends on an old circle or line closes that area, so Push/Pull moves just the new piece. The Line and shape tools also snap to drawn lines: their ends, a circle centre and quarter points, and any point along a line."
+  "notes": "The Eraser now cleans up lines left over from shapes you have already push/pulled (such as the circle round a hole): they disappear and the part stays exactly as it is. Ctrl+Z brings a line back."
 }

@@ -895,7 +895,7 @@ class App {
         if (f.type !== 'sketch' || f.suppressed) continue;
         if (used.has(f.id) && f.id !== editing && !f.show) continue;
         const sd = this.sketchData[f.id]; if (!sd) continue;
-        for (const sh of sd.shapes) items.push({ id: sh.id, lines: sh.lines, cut: f.shapes.find((x) => x.id === sh.id)?.op === 'cut', dim: f.id !== editing && !!editing, onTop: f.id === editing, selected: this.mode === 'pushpull' && this.pp?.hoverSketch === f.id });
+        for (const sh of sd.shapes) if (!f.shapes.find((x) => x.id === sh.id)?.noLine) items.push({ id: sh.id, lines: sh.lines, cut: f.shapes.find((x) => x.id === sh.id)?.op === 'cut', dim: f.id !== editing && !!editing, onTop: f.id === editing, selected: this.mode === 'pushpull' && this.pp?.hoverSketch === f.id });
       }
     }
     this.vp.setSketchLines(items);

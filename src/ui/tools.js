@@ -635,6 +635,7 @@ export function installTools(App) {
         const sd = this.sketchData[f.id]; if (!sd) continue;
         for (const sh of sd.shapes) {
           const L = sh.lines; if (!L) continue;
+          if (f.shapes.find((x) => x.id === sh.id)?.noLine) continue;
           for (let k = 0; k + 5 < L.length; k += 6) {
             const a = [L[k], L[k + 1], L[k + 2]], b = [L[k + 3], L[k + 4], L[k + 5]];
             const [ax, ay] = this.vp.toScreen(a), [bx, by] = this.vp.toScreen(b);
@@ -695,14 +696,20 @@ export function installTools(App) {
       return info ? { index: h.index, seam: !!info.seam } : null;
     },
     eraserMarkSketch(sk) {
-      const E = this.eraser; if (!sk || sk.used) return;
+      const E = this.eraser; if (!sk) return;
       const key = `${sk.sid}:${sk.q.map((v) => v.toFixed(3)).join()}`;
+      // a line of a drawing already built into the part goes as a whole shape (it is hidden, see eraserUp)
+      if (sk.used && E.skMarks.some((m) => m.used && m.fid === sk.fid && m.sid === sk.sid)) return;
       if (E.skMarks.some((m) => m.sid === sk.sid && V.dist(m.a, sk.a) < 1e-6 && V.dist(m.b, sk.b) < 1e-6)) return;
       E.skMarks.push({ ...sk, key }); this.eraserShowMarks();
     },
     eraserShowMarks(hover) {
       const E = this.eraser, live = [];
-      for (const m of [...E.skMarks, ...(hover && !hover.used ? [hover] : [])]) live.push(m.a, m.b);
+      for (const m of [...E.skMarks, ...(hover ? [hover] : [])]) {
+        if (!m.used) { live.push(m.a, m.b); continue; }
+        const L = this.sketchData[m.fid]?.shapes?.find((x) => x.id === m.sid)?.lines; if (!L) continue;
+        for (let k = 0; k + 5 < L.length; k += 6) live.push([L[k], L[k + 1], L[k + 2]], [L[k + 3], L[k + 4], L[k + 5]]);
+      }
       this.vp.setMeasure(live.length ? { live, liveColor: 0xe5484d } : null);
     },
     eraserMove(e) {
@@ -710,7 +717,7 @@ export function installTools(App) {
       const id = this.vp.annoHit?.(e, 8);
       const sk = id ? null : this.eraserSketchHit(e);
       const ed = id ? null : this.eraserEdge(e);
-      this.vp.dom.style.cursor = id || (sk && !sk.used) || ed?.seam ? 'pointer' : 'not-allowed';
+      this.vp.dom.style.cursor = id || sk || ed?.seam ? 'pointer' : 'not-allowed';
       this.eraserShowMarks(sk);
       if (E.down && sk) this.eraserMarkSketch(sk);
       const he = ed ? ed.index : -1;
@@ -733,7 +740,16 @@ export function installTools(App) {
       this.vp.setMeasure(null);
       let nSk = 0;
       // drawn lines first (one segment each), then lines in the part's faces — one undo step for all of it
-      for (const m of marks) if (this.eraseSketchSegment(m.fid, m.sid, m.q)) nSk++;
+      // SketchUp: once a drawing is pushed / pulled its lines are the part's — here the part is rebuilt from
+      // that drawing, so its line is hidden (the part stays exactly as it is) rather than taken out
+      let nHid = 0;
+      for (const m of marks) {
+        if (m.used) {
+          const sh = this.doc.features.find((x) => x.id === m.fid)?.shapes?.find((x) => x.id === m.sid);
+          if (sh && !sh.noLine) { sh.noLine = true; nHid++; }
+        } else if (this.eraseSketchSegment(m.fid, m.sid, m.q)) nSk++;
+      }
+      nSk += nHid;
       if (nSk) {
         // a sketch with nothing left in it and nothing built from it goes too
         const refd = new Set(this.doc.features.filter((f) => !f.suppressed).flatMap((f) => [f.sketch, f.profile, f.path, ...(f.sketches || [])]).filter(Boolean));
@@ -748,8 +764,6 @@ export function installTools(App) {
       } else if (nSk) {
         this.commit(); this.renderSketchLines();
         this.toast(nSk > 1 ? `${nSk} lines erased` : 'Line erased');
-      } else if (E.pressSketch?.used) {
-        this.toast('That line belongs to a shape you have already pushed or pulled — undo the Push/Pull to change it, or erase the line on the part itself');
       } else if (E.pressEdge && !E.pressEdge.seam) {
         this.toast('That line is a corner of the part, not a line drawn on a face — it cannot be erased (Push/Pull the face instead)');
       }
