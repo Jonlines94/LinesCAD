@@ -1495,12 +1495,41 @@ export function installExtras(App, { host, VERSION }) {
     },
     // inference for the first point: a snap of the 3D tools that lies on the face (or the ground) clicked
     drawSnap(e, p) {
-      const h = this.vp.snapPoint(e, {}); if (!h || !/corner|midpoint|centre|center|edge|guide|marker|origin/.test(h.snap || '')) return null;
+      let h = this.vp.snapPoint(e, {});
+      // on a face: guide crossings projected onto it (guides made from any corner, in front of or behind it)
+      if (p) {
+        const fn = this.vp.meshData?.faceInfo[p.index]?.n;
+        if (fn) {
+          const r = this.vp.dom.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+          let gb = null, gd = 12;
+          for (const q of this.planeGuidePoints(p.point, fn)) { const [sx, sy] = this.vp.toScreen(q); const d = Math.hypot(sx - mx, sy - my); if (d < gd) { gd = d; gb = q; } }
+          const hd = h && /corner|midpoint|centre|center/.test(h.snap || '') ? (() => { const [sx, sy] = this.vp.toScreen(h.point); return Math.hypot(sx - mx, sy - my); })() : Infinity;
+          if (gb && gd <= hd) return { point: gb, snap: 'guide crossing' };
+        }
+      }
+      if (!h || !/corner|midpoint|centre|center|edge|guide|marker|origin/.test(h.snap || '')) return null;
       // a guide point / crossing / guide line in space: draw there even off any face (SketchUp)
       if (/guide/.test(h.snap) && (!p || !this.onFacePlane(h.point, p))) return { ...h, space: true };
       const md = this.vp.meshData;
       const n = p ? md.faceInfo[p.index].n : [0, 0, 1], o = p ? p.point : [0, 0, 0];
       return Math.abs(V.dot(V.sub(h.point, o), n)) < 1e-4 ? h : null;
+    },
+    // guide references on a plane (o, n): crossings of the guides parallel to it (projected onto it) and the
+    // points where other guides pass through it
+    planeGuidePoints(o, n) {
+      const G = (this.doc.annotations?.guides || []).filter((g) => g.kind === 'line');
+      const par = [], out = [];
+      for (const g of G) {
+        const dn = V.dot(g.d, n), off = V.dot(V.sub(g.p, o), n);
+        if (Math.abs(dn) < 1e-6) par.push({ p: V.sub(g.p, V.mul(n, off)), d: g.d });
+        else out.push(V.add(g.p, V.mul(g.d, -off / dn)));
+      }
+      for (let i = 0; i < par.length; i++) for (let j = i + 1; j < par.length; j++) {
+        const a = par[i], b = par[j], c = V.cross(a.d, b.d), c2 = V.dot(c, c); if (c2 < 1e-12) continue;
+        const t = V.dot(V.cross(V.sub(b.p, a.p), b.d), c) / c2;
+        out.push(V.add(a.p, V.mul(a.d, t)));
+      }
+      return out.map((q) => q.map((v) => Math.round(v * 1e6) / 1e6));
     },
     onFacePlane(q, p) {
       const fi = this.vp.meshData?.faceInfo[p.index]; if (!fi?.n) return false;

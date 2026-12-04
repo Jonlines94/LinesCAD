@@ -1,8 +1,8 @@
 {
-  "version": "0.12.9",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.9-portable.exe",
-  "sha256": "c0969d4c52f43528a92d6dc14801b4fa7287788441c792daf53d856d35ec5bde",
-  "size": 115411054,
+  "version": "0.12.10",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.10-portable.exe",
+  "sha256": "3274ece44833529818a65ab2eca63e4352ba10903ca671e61ddd11ee6a7a7a05",
+  "size": 115409826,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Tape guide lines now go at 90 degrees to the measurement, through the point where you stop (parallel to the edge you measured from), like SketchUp \u2014 shown live while you move. Type a length + Enter to set it exactly."
+  "notes": "Guide line crossings now snap on every face and sketch plane, even when the guides run in front of or behind it - draw a circle, rectangle or line from the crossing and Push/Pull it."
 }

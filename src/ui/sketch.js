@@ -358,7 +358,9 @@ export class SketchEditor {
       for (const q of G) {
         if (q.kind === 'point') { if (Math.abs(dot(rel(q.p), fr.n)) < tolN) consider(uvOf(q.p)); continue; }
         const dn = dot(q.d, fr.n), off = dot(rel(q.p), fr.n);
-        if (Math.abs(dn) < 1e-6) { if (Math.abs(off) < tolN) { const d2 = [dot(q.d, fr.x), dot(q.d, fr.y)], l = Math.hypot(d2[0], d2[1]); if (l > 1e-9) gl.push({ p: uvOf(q.p), d: [d2[0] / l, d2[1] / l] }); } }
+        // a guide parallel to the plane counts wherever it is: in front of / behind the plane it is projected
+        // onto it, so crossings made from any corner of the part are usable on every face and plane
+        if (Math.abs(dn) < 1e-6) { const d2 = [dot(q.d, fr.x), dot(q.d, fr.y)], l = Math.hypot(d2[0], d2[1]); if (l > 1e-9) gl.push({ p: uvOf(q.p), d: [d2[0] / l, d2[1] / l] }); }
         else { const t = -off / dn; consider(uvOf(q.p.map((v, k) => v + q.d[k] * t))); }
       }
       const meet = (a, b) => { const den = a.d[0] * b.d[1] - a.d[1] * b.d[0]; if (Math.abs(den) < 1e-9) return null; const t = ((b.p[0] - a.p[0]) * b.d[1] - (b.p[1] - a.p[1]) * b.d[0]) / den; return [a.p[0] + a.d[0] * t, a.p[1] + a.d[1] * t]; };
