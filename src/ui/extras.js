@@ -582,7 +582,7 @@ export function installExtras(App, { host, VERSION }) {
       this.clearSel();
       this.mode = 'measure';
       const mode = this._measureMode || 'tape';
-      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, start: null, hover: null, lock: null, typed: '', last: null, hot: null, guidePrev: null, gmode: this._tapeMode || 'line', woke: [] };
+      this.measure = { mode: this.vp.meshData ? mode : 'tape', picks: [], mesh: this.vp.meshData, start: null, hover: null, lock: null, typed: '', last: null, hot: null, guidePrev: null, gmode: 'line', woke: [] };
       this.showVCB(); this._vcb.label.textContent = 'Length'; this.setVCB('');
       this.renderRibbon();
       this.measureHint();
@@ -811,17 +811,10 @@ export function installExtras(App, { host, VERSION }) {
       this.measureHint(); this.refreshMeasure(); this.renderAnnotations();
     },
     // Enter after typing: exact offset / length now, or resize the one just made (SketchUp's VCB)
-    // is there already a straight body edge or guide line through both points?
+    // is there already a guide line through both points? (then a second one would be invisible)
     lineExists(a, b) {
       const d = V.norm(V.sub(b, a));
       const onLine = (o, u, q) => { const w = V.sub(q, o); return V.len(V.sub(w, V.mul(u, V.dot(w, u)))) < 1e-5; };
-      for (const e of this.vp.meshData?.edgeInfo || []) {
-        if (e.type !== 'LINE' || !e.a || !e.b || V.dist(e.a, e.b) < 1e-9) continue;
-        const u = V.norm(V.sub(e.b, e.a));
-        // only when both points lie on the edge itself — a guide that extends the edge into space is useful
-        const L = V.dist(e.a, e.b), within = (q) => { const t = V.dot(V.sub(q, e.a), u); return t > -1e-5 && t < L + 1e-5; };
-        if (Math.abs(Math.abs(V.dot(u, d)) - 1) < 1e-6 && onLine(e.a, u, a) && within(a) && within(b)) return true;
-      }
       return (this.doc.annotations?.guides || []).some((g) => g.kind === 'line' && Math.abs(Math.abs(V.dot(g.d, d)) - 1) < 1e-6 && onLine(g.p, g.d, a));
     },
     tapeTyped() {
@@ -932,7 +925,7 @@ export function installExtras(App, { host, VERSION }) {
     },
     toggleTapeGuides() {
       const m = this.measure; if (!m || m.mode !== 'tape') return;
-      m.gmode = { line: 'point', point: 'measure', measure: 'line' }[m.gmode] || 'line'; this._tapeMode = m.gmode;
+      m.gmode = { line: 'point', point: 'measure', measure: 'line' }[m.gmode] || 'line';
       this.toast({ line: 'Tape: guide lines — from a point a guide line runs through both points (Ctrl: guide points)', point: 'Tape: guide points only (Ctrl: measure only)', measure: 'Tape: measure only — nothing is added (Ctrl: guide lines)' }[m.gmode]);
       this.measureHint(); this.refreshMeasure();
     },
@@ -1201,6 +1194,14 @@ export function installExtras(App, { host, VERSION }) {
       typed.addEventListener('input', () => { m.typed = typed.value.trim(); this.drawTape(); });
       typed.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); m.typed = typed.value.trim(); this.tapeTyped(); } });
       out.append(el('div', { class: 'mrow' }, el('span', { text: 'Distance' }), el('div', { class: 'mtyped' }, typed, el('span', { class: 'unit', text: 'mm' }))));
+      if (!dimMode) {
+        const gSeg = el('div', { class: 'seg mseg small' });
+        for (const [g, l, t] of [['line', 'Guide line', 'Every measurement leaves a dashed guide line (default)'], ['point', 'Guide point', 'Leaves only a guide point at the end'], ['measure', 'Nothing', 'Measure only — nothing is added']]) {
+          const b = el('button', { type: 'button', class: m.gmode === g ? 'on' : '', text: l, title: `${t} · tap Ctrl to cycle` });
+          b.addEventListener('click', () => { m.gmode = g; this.measureHint(); this.refreshMeasure(); }); gSeg.append(b);
+        }
+        out.append(el('div', { class: 'mrow' }, el('span', { text: 'Leaves' }), gSeg));
+      }
       if (!m.start?.src && !dimMode) {
         const lockSeg = el('div', { class: 'seg mseg small' });
         for (const [i, l] of [[null, 'Free'], [0, 'X'], [1, 'Y'], [2, 'Z']]) {

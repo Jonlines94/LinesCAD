@@ -1,8 +1,8 @@
 {
-  "version": "0.12.7",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.7-portable.exe",
-  "sha256": "7c22f8e51e3e1778450348bd9e0e20dafc2321f5a5021418b63375f6e41917a4",
-  "size": 115408738,
+  "version": "0.12.8",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.12.8-portable.exe",
+  "sha256": "9a9ebc18337ec319bfa90164807f3af3ae604e0c13af101b22745e65f384a8e9",
+  "size": 115408434,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Tape from a part now leaves guide lines: corner to corner, edge to corner, face to face or out into space. Starting on an edge and moving along it measures from that point; moving away still makes a parallel guide."
+  "notes": "Every tape measurement now leaves a dashed guide line. Ctrl+scroll / Ctrl+click no longer switch the tape to measure-only by accident, the tape always starts in guide-line mode, and the Measure panel shows what it leaves (Guide line / Guide point / Nothing)."
 }
