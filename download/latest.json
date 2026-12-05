@@ -1,8 +1,8 @@
 {
-  "version": "0.13.3",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.3-portable.exe",
-  "sha256": "9a4671b4ab586cf212dd7246c38ede31df9f6025abe38c7302707a82d134a28c",
-  "size": 115416484,
+  "version": "0.13.4",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.4-portable.exe",
+  "sha256": "dc7a62c6fa3f0782f279d3dbe8d75c5abc2877333f64a3c3d472a9702a839783",
+  "size": 115418332,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Import 3MF files (from slicers such as Bambu Studio, PrusaSlicer, Cura and other CAD apps) \u2014 each part comes in as its own component. Render view: live photo-realistic render you can orbit round."
+  "notes": "Big STL / 3MF files (up to 250,000 triangles) now import \u2014 slicer projects with many parts load in about a minute, and editing one part afterwards takes seconds. Curved areas of imported meshes are drawn smooth instead of covered in facet lines."
 }
