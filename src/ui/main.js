@@ -933,6 +933,7 @@ class App {
 
   // ============================================================ ribbon
   renderRibbon() {
+    if (this.vp?.renderView && this.mode !== 'model') { this.vp.setRenderView(false); this._rvBar?.remove(); this._rvBar = null; }
     const r = $('#ribbon');
     r.innerHTML = '';
     const btn = (name, label, fn, opts = {}) => {
@@ -1017,7 +1018,8 @@ class App {
         btn('overhang', 'Overhangs', () => this.toggleOverhang(), { disabled: nb, on: !!this.overhangOn, title: 'Overhangs: highlight areas that need support', cmp: true }),
         btn('print', 'Slicer', () => this.sendToSlicer(), { disabled: busy, title: 'Open the part in your slicer (3MF)' }),
         btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: 'Export STL, 3MF, STEP or an image' })),
-      group('Render', btn('render', 'Render', () => this.renderImageDialog(), { disabled: busy || !this.vp.meshData, title: 'Photo-realistic render: soft shadows, ambient occlusion, studio lighting — saved as a PNG' })),
+      group('Render', btn('render', 'Render', () => this.toggleRenderView(), { disabled: busy || !this.vp.meshData, on: this.vp.renderView, title: 'Render view: the main view becomes a live photo-realistic render (soft shadows, ambient occlusion, studio lighting) you can orbit round. Click again or Esc to go back' }),
+        btn('export', 'Save image', () => this.renderImageDialog(), { icon: 'export', disabled: busy || !this.vp.meshData, cmp: true, title: 'Render a high-resolution PNG of the current view' })),
       group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Material', () => this.appearanceDialog(), { disabled: busy, title: 'Material and colour (plastic, steel, aluminium, brass…)', cmp: true }),
         btn('versions', 'Versions', () => this.versionsDialog(), { disabled: busy, title: 'Versions: save and restore named versions of this design', cmp: true })),
       el('div', { class: 'grow' }),
@@ -1898,6 +1900,7 @@ class App {
       if (this.mode === 'draw') { if (e.key === 'Escape') { this.endDraw(); return; } if (act && act !== 'delete') { e.preventDefault(); this.runAction(act, e); } return; }
       if (this.mode === 'tool') { const r = this.toolKey(e); if (r) { e.preventDefault(); return; } if (document.activeElement === this._vcb?.input) return; if (act && act !== 'delete') { e.preventDefault(); this.runAction(act, e); } return; }
       if (this.welcomeOpen && e.key === 'Escape') { this.hideWelcome(); return; }
+      if (e.key === 'Escape' && this.vp.renderView) { this.toggleRenderView(false); return; }
       if (e.key === 'Escape') { if (this.vp.cam.navTool) { this.setNavTool(null); this.setHint(''); return; } this.clearSel(); this.bodySel = []; this.renderBodies(); this.treeSel = null; this.renderTree(); return; }
       if (e.key === 'Delete' || (e.key === 'Backspace' && this.keyPreset() === 'sketchup')) { e.preventDefault(); this.deleteSelection(); return; }
       if (act) { e.preventDefault(); this.runAction(act, e); }

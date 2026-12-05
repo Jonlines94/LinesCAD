@@ -484,3 +484,13 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .vcb { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; background: var(--overlay); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px 4px 10px; z-index: 6; font-size: 12px; color: var(--fg2); }
 .vcb[hidden] { display: none; }
 .vcb input { width: 120px; font: 600 12.5px/1.4 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
+/* live render view */
+.render-view .labels, .render-view .vlabel, .render-view .vcb { display: none !important; }
+.rv-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px #0003; font-size: 12.5px; white-space: nowrap; width: max-content; max-width: calc(100% - 32px); flex-wrap: wrap; justify-content: center; }
+.rv-bar .rv-hint { color: var(--fg3); }
+.rv-bar .rv-prog { color: var(--fg2); min-width: 90px; font-variant-numeric: tabular-nums; }
+.rv-bar .rv-prog.done { color: var(--ok-fg, #2a8a3e); }
+.rv-bar select { background: var(--bg3); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; color: inherit; font: inherit; }
+.rv-bar .rv-chk { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.rv-bar button { background: var(--bg3); border: 1px solid var(--line); border-radius: 5px; padding: 5px 12px; cursor: pointer; }
+.rv-bar button:hover { border-color: var(--line2); background: var(--hover); }

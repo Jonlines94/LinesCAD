@@ -82,6 +82,10 @@ export class LiveComposer {
   render() { this.composer.render(); }
 }
 
+// lighting of the render (live view and saved images): key = shadow-casting sun, fill = the view's
+// camera light, env = factor on the studio reflections
+const RENDER_LIGHT = { key: 2.2, fill: 0.45, env: 0.5 };
+
 // Offline render. opts: {width, height, samples, background: 'studio'|'white'|'dark'|'transparent',
 // edges, shadows, onProgress(i,n)} → Promise<HTMLCanvasElement>
 export async function renderImage(vp, opts) {
@@ -125,7 +129,9 @@ export async function renderImage(vp, opts) {
   const sc = key.shadow.camera; sc.left = -rad * 2.2; sc.right = rad * 2.2; sc.top = rad * 2.2; sc.bottom = -rad * 2.2; sc.near = 0.1; sc.far = rad * 12; sc.updateProjectionMatrix();
   key.target.position.copy(ctr);
   scene.add(key, key.target);
-  const oldKey = vp.key.intensity; set(vp.key, 'intensity', oldKey * 0.55);
+  const oldKey = vp.key.intensity; set(vp.key, 'intensity', oldKey * RENDER_LIGHT.fill);
+  key.intensity = RENDER_LIGHT.key;
+  if (vp.mesh?.material && 'envMapIntensity' in vp.mesh.material) set(vp.mesh.material, 'envMapIntensity', vp.mesh.material.envMapIntensity * RENDER_LIGHT.env);
   const oldShadowType = r.shadowMap.type, oldAuto = r.shadowMap.autoUpdate;
   r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = true;
   const mats = [];
@@ -227,4 +233,156 @@ function gradientTex(top, bottom) {
   const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 512);
   gr.addColorStop(0, top); gr.addColorStop(1, bottom); g.fillStyle = gr; g.fillRect(0, 0, 2, 512);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// Live render view in the main viewport (orbitable). While the camera moves it shows one sample
+// (AO + hard-edged key-light shadow); once it stops, jittered samples (sub-pixel AA + soft area-light
+// shadows) are summed into a float target and the average is shown, refining over ~1 s.
+// The key light is fixed in the world (chosen from the view at start), so shadows stay put while orbiting.
+export class LiveRender {
+  constructor(vp, opts = {}) {
+    this.vp = vp;
+    this.max = opts.samples || 64;
+    this.n = 0; this.sig = '';
+    const r = vp.renderer, scene = vp.scene;
+    const md = vp.meshData;
+    const b = md?.bounds || [[-10, -10, 0], [10, 10, 10]];
+    this.bounds = b;
+    const ctr = this.ctr = new THREE.Vector3((b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, (b[0][2] + b[1][2]) / 2);
+    const rad = this.rad = Math.max(1, new THREE.Vector3(...b[1]).distanceTo(new THREE.Vector3(...b[0])) / 2);
+    this.cam = vp.camera.clone();
+    this.saved = [];
+    const set = (o, k, v) => { this.saved.push([o, k, o[k]]); o[k] = v; };
+    for (const g of [vp.grid, vp.bedGroup, vp.sketchGroup, vp.overlayGroup, vp.measureGroup, vp.annoGroup, vp.pushGroup, vp.regionGroup, vp.fillGroup, vp.hlGroup]) if (g) set(g, 'visible', false);
+    if (vp.edges) set(vp.edges, 'visible', !!opts.edges && vp.edges.visible);
+    if (vp._sketchGrid) set(vp._sketchGrid, 'visible', false);
+    if (vp._sketchAxes) set(vp._sketchAxes, 'visible', false);
+    this.bgTex = gradientTex(...({ studio: ['#f4f5f7', '#c9ced6'], white: ['#ffffff', '#ffffff'], grey: ['#9aa1aa', '#4a5059'], dark: ['#3a3f47', '#121418'] }[opts.background] || ['#f4f5f7', '#c9ced6']));
+    set(scene, 'background', this.bgTex);
+    const floor = this.floor = new THREE.Mesh(new THREE.PlaneGeometry(rad * 40, rad * 40), new THREE.ShadowMaterial({ opacity: opts.background === 'dark' ? 0.6 : 0.45, depthWrite: false }));
+    floor.position.set(ctr.x, ctr.y, Math.min(0, b[0][2]) - 0.01); floor.receiveShadow = true; floor.renderOrder = -1;
+    scene.add(floor);
+    set(vp.shadowCatcher, 'visible', false);
+    const key = this.key = new THREE.DirectionalLight(0xffffff, 0.9);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = rad * 0.004;
+    const sc = key.shadow.camera; sc.left = -rad * 2.2; sc.right = rad * 2.2; sc.top = rad * 2.2; sc.bottom = -rad * 2.2; sc.near = 0.1; sc.far = rad * 12; sc.updateProjectionMatrix();
+    key.target.position.copy(ctr);
+    scene.add(key, key.target);
+    set(vp.key, 'intensity', vp.key.intensity * RENDER_LIGHT.fill);
+    // stronger sun, softer environment: the part shades itself (block on a base etc.), not only the floor
+    key.intensity = RENDER_LIGHT.key;
+    if (vp.mesh?.material && 'envMapIntensity' in vp.mesh.material) set(vp.mesh.material, 'envMapIntensity', vp.mesh.material.envMapIntensity * RENDER_LIGHT.env);
+    this.oldShadow = [r.shadowMap.type, r.shadowMap.autoUpdate];
+    r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = true;
+    this._recompile();
+    if (vp.mesh) { set(vp.mesh, 'castShadow', true); set(vp.mesh, 'receiveShadow', true); }
+    // fixed world light: above, behind-left of the starting view
+    const toCam = vp.camera.position.clone().sub(ctr).normalize();
+    const upW = new THREE.Vector3(0, 0, 1);
+    const right = new THREE.Vector3().crossVectors(toCam, upW).normalize();
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    this.baseDir = toCam.clone().multiplyScalar(-0.3).addScaledVector(upW, 1).addScaledVector(right, -0.45).normalize();
+    this.u = new THREE.Vector3().crossVectors(this.baseDir, upW).normalize(); if (this.u.lengthSq() < 1e-6) this.u.set(1, 0, 0);
+    this.v = new THREE.Vector3().crossVectors(this.baseDir, this.u).normalize();
+    this._build();
+  }
+  _recompile() { this.vp.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; }); }
+  _build() {
+    const r = this.vp.renderer;
+    const size = r.getDrawingBufferSize(new THREE.Vector2());
+    const W = Math.max(1, size.x), H = Math.max(1, size.y);
+    this.W = W; this.H = H;
+    this.composer?.dispose?.(); this.ao?.dispose?.(); this.accum?.dispose();
+    const composer = this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));
+    composer.renderToScreen = false;
+    composer.setPixelRatio(1); composer.setSize(W, H);
+    this.rp = new RenderPass(this.vp.scene, this.cam);
+    const ao = this.ao = new GTAOPass(this.vp.scene, this.cam, W, H);
+    const b = this.bounds, rad = this.rad;
+    ao.blendIntensity = 1;
+    ao.updateGtaoMaterial({ radius: rad * 0.25, distanceExponent: 1.5, thickness: rad * 0.1, scale: 1, samples: 16 });
+    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 8, rings: 2, samples: 16 });
+    ao.setSceneClipBox(new THREE.Box3(new THREE.Vector3(...b[0]).addScalar(-rad), new THREE.Vector3(...b[1]).addScalar(rad)));
+    composer.addPass(this.rp); composer.addPass(ao); composer.addPass(new OutputPass());
+    this.accum = new THREE.WebGLRenderTarget(W, H, { type: THREE.FloatType });
+    if (!this.quad) {
+      this.addMat = new THREE.ShaderMaterial({
+        uniforms: { tex: { value: null } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+        fragmentShader: 'uniform sampler2D tex; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tex, vUv); }',
+        blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, depthTest: false, depthWrite: false, transparent: true,
+      });
+      this.showMat = new THREE.ShaderMaterial({
+        uniforms: { tex: { value: null }, w: { value: 1 } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+        fragmentShader: 'uniform sampler2D tex; uniform float w; varying vec2 vUv; void main(){ vec4 c = texture2D(tex, vUv) * w; gl_FragColor = vec4(c.rgb, 1.); }',
+        depthTest: false, depthWrite: false,
+      });
+      this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.addMat);
+      this.qScene = new THREE.Scene(); this.qScene.add(this.quad);
+      this.qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    }
+    this.n = 0;
+  }
+  reset() { this.n = 0; this.vp.requestRender(); }
+  get done() { return this.n >= this.max; }
+  // one frame: returns true when more samples are wanted (caller asks for another animation frame)
+  frame(viewCam) {
+    const vp = this.vp, r = vp.renderer;
+    const size = r.getDrawingBufferSize(new THREE.Vector2());
+    if (size.x !== this.W || size.y !== this.H) this._build();
+    viewCam.updateMatrixWorld();
+    const mat = vp.mesh?.material;
+    const sig = viewCam.matrixWorld.elements.map((x) => x.toFixed(5)).join(',') + '|' + viewCam.projectionMatrix.elements.map((x) => x.toFixed(6)).join(',')
+      + '|' + (mat?.color?.getHexString?.() || '') + (mat?.roughness ?? '') + (mat?.metalness ?? '') + '|' + (vp.mesh?.geometry?.uuid || '');
+    if (sig !== this.sig) { this.sig = sig; this.n = 0; }
+    if (this.n >= this.max) { this._show(); return false; }
+    const i = this.n;
+    this.cam.copy(viewCam);
+    if (i > 0) {
+      const jx = halton(i, 2) - 0.5, jy = halton(i, 3) - 0.5;
+      this.cam.setViewOffset(this.W, this.H, jx, jy, this.W, this.H);
+    } else this.cam.clearViewOffset?.();
+    this.cam.updateProjectionMatrix();
+    const spread = 0.22;
+    let dir = this.baseDir;
+    if (i > 0) {
+      const a = 2 * Math.PI * halton(i, 5), rr = Math.sqrt(halton(i, 7)) * spread;
+      dir = this.baseDir.clone().addScaledVector(this.u, Math.cos(a) * rr).addScaledVector(this.v, Math.sin(a) * rr).normalize();
+    }
+    this.key.position.copy(this.ctr).addScaledVector(dir, this.rad * 6);
+    this.key.target.updateMatrixWorld();
+    this.rp.camera = this.cam; this.ao.camera = this.cam;
+    const autoClear = r.autoClear;
+    this.composer.render();
+    this.quad.material = this.addMat;
+    this.addMat.uniforms.tex.value = this.composer.readBuffer.texture;
+    r.setRenderTarget(this.accum);
+    if (i === 0) { r.setClearColor(0x000000, 0); r.clear(); }
+    r.autoClear = false; r.render(this.qScene, this.qCam); r.autoClear = autoClear;
+    r.setRenderTarget(null);
+    this.n = i + 1;
+    this._show();
+    return this.n < this.max;
+  }
+  _show() {
+    const r = this.vp.renderer;
+    this.quad.material = this.showMat;
+    this.showMat.uniforms.tex.value = this.accum.texture;
+    this.showMat.uniforms.w.value = 1 / Math.max(1, this.n);
+    r.setRenderTarget(null); r.render(this.qScene, this.qCam);
+  }
+  dispose() {
+    const vp = this.vp, r = vp.renderer, scene = vp.scene;
+    scene.remove(this.floor, this.key, this.key.target);
+    this.floor.geometry.dispose(); this.floor.material.dispose(); this.key.dispose?.(); this.key.shadow.map?.dispose();
+    for (let k = this.saved.length - 1; k >= 0; k--) { const [o, p, val] = this.saved[k]; o[p] = val; }
+    this.bgTex?.dispose();
+    r.shadowMap.type = this.oldShadow[0]; r.shadowMap.autoUpdate = this.oldShadow[1]; r.shadowMap.needsUpdate = true;
+    this._recompile();
+    this.composer?.dispose?.(); this.ao?.dispose?.(); this.accum?.dispose();
+    this.quad?.geometry.dispose(); this.addMat?.dispose(); this.showMat?.dispose();
+    r.setClearColor(0x000000, 0);
+  }
 }

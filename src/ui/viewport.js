@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CameraController } from './camera.js';
-import { LiveComposer, studioEnvironment, applyPreset, DEFAULT_MATERIAL } from './render.js';
+import { LiveComposer, LiveRender, studioEnvironment, applyPreset, DEFAULT_MATERIAL } from './render.js';
 
 // per-theme scene colours (COL.measure etc. are updated by setTheme)
 const THEMES = {
@@ -138,7 +138,28 @@ export class Viewport {
   setRealistic(on) { this.realistic = !!on; this.scene.environment = on ? this._envs.studio : this._envs.room; this._applyMaterials(); }
   setMaterial(key) { this.materialKey = key || DEFAULT_MATERIAL; this._applyMaterials(); }
   _useComposer() { return this.realistic && this.style !== 'wireframe' && this.style !== 'xray' && !this.ghost && !!this.mesh && this.mesh.visible; }
+  // live render view (orbitable photo-real render in the main view); opts as LiveRender
+  setRenderView(on, opts = this._liveOpts || {}) {
+    this._liveOpts = opts;
+    if (this._live) { try { this._live.dispose(); } catch (e) { console.warn(e); } this._live = null; }
+    this.container.classList.toggle('render-view', !!on);
+    if (on && this.mesh) {
+      try { this._live = new LiveRender(this, opts); } catch (e) { console.warn('Render view failed:', e); this._live = null; this.container.classList.remove('render-view'); }
+    }
+    this.onRenderProgress?.(this._live ? 0 : -1, this._live?.max || 0);
+    this.requestRender();
+    return !!this._live;
+  }
+  get renderView() { return !!this._live; }
   _draw(cam = this.camera) {
+    if (this._live) {
+      try {
+        const more = this._live.frame(cam);
+        this.onRenderProgress?.(this._live.n, this._live.max);
+        if (more) this.requestRender();
+        return;
+      } catch (e) { console.warn('Render view stopped:', e); try { this._live.dispose(); } catch {} this._live = null; this.container.classList.remove('render-view'); this.onRenderProgress?.(-1, 0); }
+    }
     if (this._useComposer()) {
       try {
         if (!this._composer) {
@@ -311,6 +332,8 @@ export class Viewport {
 
   // ---------- body ----------
   setMesh(m) {
+    const live = !!this._live;
+    if (live) { try { this._live.dispose(); } catch (e) { console.warn(e); } this._live = null; }
     this.meshData = m;
     for (const c of [...this.bodyGroup.children]) { c.geometry.dispose(); (Array.isArray(c.material) ? c.material : [c.material]).forEach((x) => x.dispose()); this.bodyGroup.remove(c); }
     this.mesh = this.edges = this.cap = null;
@@ -348,6 +371,7 @@ export class Viewport {
     }
     this._applyMaterials();
     this._updateShadow();
+    if (live) this.setRenderView(!!m, this._liveOpts);
     this.requestRender();
   }
 

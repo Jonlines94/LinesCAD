@@ -1,8 +1,8 @@
 {
-  "version": "0.13.1",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.1-portable.exe",
-  "sha256": "4b092cd09edc6dd9d7790d3233b02258f76f41c25037cc5d4a7b082d5475f0c5",
-  "size": 115414630,
+  "version": "0.13.2",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.2-portable.exe",
+  "sha256": "a851990ade64ccb63f18ae08a018b95a1f11078e18e560fb900d082ebb96478e",
+  "size": 115416060,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Fillet and Chamfer now go all round a join: pick one inside edge (for example where a block stands on a cylinder) and the whole join is rounded, with smooth corners. Outside edges are still done one at a time. Untick \"Go all round a join\" in the dialog to round just the edges you picked."
+  "notes": "Render view: the Render button now turns the main view into a live photo-realistic render you can orbit round \u2014 soft shadows, ambient occlusion and studio lighting refine as soon as you stop moving. Save image\u2026 still makes a high-resolution PNG."
 }

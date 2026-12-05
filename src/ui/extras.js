@@ -297,7 +297,8 @@ export function installExtras(App, { host, VERSION }) {
         [nb > 1 ? `3MF — ${nb} bodies as separate parts` : '3MF — best for modern slicers', () => this.exportAs('3mf')],
         ['STEP — exact geometry for other CAD', () => this.exportAs('step')],
         ['PNG image of the view', () => this.saveImage()],
-        ['Photo-realistic render…', () => this.renderImageDialog()],
+        ['Render view (live, orbit around)', () => this.toggleRenderView(true)],
+        ['Photo-realistic render (save image)…', () => this.renderImageDialog()],
       ]);
     },
     helpMenu(anchor) {
@@ -336,7 +337,8 @@ export function installExtras(App, { host, VERSION }) {
         C('Top view', () => this.vp.cam.viewFrom([0, 0, 1], [0, 1, 0]), '', true, 'View'), C('Front view', () => this.vp.cam.viewFrom([0, -1, 0]), '', true, 'View'), C('Right view', () => this.vp.cam.viewFrom([1, 0, 0]), '', true, 'View'),
         C('Toggle perspective / orthographic', () => { this.settings.perspective = !this.settings.perspective; this.saveSettings(); this.renderViewButtons(); }, '', true, 'View'),
         ...STYLES.map(([k, l]) => C(`Visual style: ${l}`, () => { this.settings.style = k; this.saveSettings(); this.renderViewButtons(); }, '', true, 'View')),
-        C('Render (photo-realistic image)…', () => this.renderImageDialog(), '', m, 'Render'),
+        C('Render view (live photo-real view you can orbit)', () => this.toggleRenderView(), '', m, 'Render'),
+        C('Render (save photo-realistic image)…', () => this.renderImageDialog(), '', m, 'Render'),
         C('Workspace: Design (3D parts)', () => this.setWorkspace('design'), '', true, 'Workspace'),
         C('Workspace: Electronics — network designer', () => this.setWorkspace('electronics', 'network'), '', true, 'Workspace'),
         C('Workspace: Electronics — circuit designer', () => this.setWorkspace('electronics', 'circuit'), '', true, 'Workspace'),
@@ -502,7 +504,51 @@ export function installExtras(App, { host, VERSION }) {
 
     // ======================================================== render
     renderTo(opts) { return renderImage(this.vp, opts); },
+    // Render view: the main view becomes a live photo-real render you can orbit, pan and zoom
+    toggleRenderView(on = !this.vp.renderView) {
+      const vp = this.vp;
+      if (on) {
+        if (this.mode !== 'model' || !vp.meshData) { this.toast('Make a part first — then Render', 'warn'); return false; }
+        const o = this._rvOpts || (this._rvOpts = { background: 'studio', edges: false });
+        if (!vp.setRenderView(true, { ...o })) { this.toast('Render view is not available on this graphics card', 'error'); return false; }
+        this.clearSel?.();
+        this.showRenderBar();
+      } else {
+        if (vp.renderView) vp.setRenderView(false);
+        this._rvBar?.remove(); this._rvBar = null;
+      }
+      this.renderRibbon();
+      return vp.renderView;
+    },
+    showRenderBar() {
+      const vp = this.vp;
+      this._rvBar?.remove();
+      const o = this._rvOpts;
+      const prog = el('span', { class: 'rv-prog', text: 'Rendering…' });
+      const bg = el('select', { title: 'Background' }, ...[['studio', 'Studio'], ['white', 'White'], ['grey', 'Grey'], ['dark', 'Dark']].map(([v, t]) => el('option', { value: v, text: t, selected: o.background === v })));
+      bg.addEventListener('change', () => { o.background = bg.value; vp.setRenderView(true, { ...o }); });
+      const ed = el('label', { class: 'rv-chk', title: 'Show the part\'s edges' }, el('input', { type: 'checkbox', checked: !!o.edges }), el('span', { text: 'Edges' }));
+      ed.firstChild.addEventListener('change', (e) => { o.edges = e.target.checked; vp.setRenderView(true, { ...o }); });
+      const save = el('button', { class: 'btn', text: 'Save image…', title: 'Render a high-resolution PNG of this view' });
+      save.addEventListener('click', () => this.renderImageDialog());
+      const exit = el('button', { class: 'btn primary', text: 'Exit render', title: 'Back to modelling (Esc)' });
+      exit.addEventListener('click', () => this.toggleRenderView(false));
+      const bar = this._rvBar = el('div', { class: 'rv-bar' }, el('b', { text: 'Render view' }), el('span', { class: 'rv-hint', text: 'Drag to orbit · scroll to zoom' }), prog, bg, ed, save, exit);
+      for (const ev of ['pointerdown', 'wheel', 'dblclick']) bar.addEventListener(ev, (e) => e.stopPropagation());
+      vp.container.append(bar);
+      vp.onRenderProgress = (n, max) => {
+        if (!this._rvBar) return;
+        if (n < 0) { this.toggleRenderView(false); return; }
+        prog.textContent = n >= max ? 'Done' : `Refining ${Math.round(n / max * 100)}%`;
+        prog.classList.toggle('done', n >= max);
+      };
+    },
     async renderImageDialog() {
+      if (this.vp.renderView) {
+        // the offline render sets the scene up itself: step out of the live view while it runs
+        this.vp.setRenderView(false);
+        try { return await this.renderImageDialog(); } finally { if (this._rvBar && this.mode === 'model' && this.vp.meshData) this.vp.setRenderView(true, { ...this._rvOpts }); }
+      }
       if (this.mode !== 'model' || !this.vp.meshData) { this.toast('Make a part first — then Render', 'warn'); return; }
       const o = this._renderOpts || (this._renderOpts = { size: 'fhd', quality: 'high', background: 'studio', shadows: true, edges: false });
       const fields = [
