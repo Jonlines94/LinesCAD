@@ -1,8 +1,8 @@
 {
-  "version": "0.13.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.0-portable.exe",
-  "sha256": "90a6a06578c1462a83accddcc4d4097d281d0ac2d5e7ff94cc6708bce320e9de",
-  "size": 115413116,
+  "version": "0.13.1",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.1-portable.exe",
+  "sha256": "4b092cd09edc6dd9d7790d3233b02258f76f41c25037cc5d4a7b082d5475f0c5",
+  "size": 115414630,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Works like SketchUp now: lines you draw on a part become part of it straight away. A loop or a line from edge to edge splits the face, Push/Pull moves just the face you pick, and the Eraser merges two faces back into one. Lines that close nothing stay as drawn lines you can erase. Everything that touches joins into one part."
+  "notes": "Fillet and Chamfer now go all round a join: pick one inside edge (for example where a block stands on a cylinder) and the whole join is rounded, with smooth corners. Outside edges are still done one at a time. Untick \"Go all round a join\" in the dialog to round just the edges you picked."
 }

@@ -519,6 +519,41 @@ export function createBuilder(R, { oc } = {}) {
   // by their topology: the type and normal of the two faces they join, plus their own type,
   // then the nearest such edge. This keeps fillets/chamfers attached through resizes.
   function faceSig(f) { return { t: f.geomType, n: f.geomType === 'PLANE' ? faceNormal(f) : null }; }
+  // inside (concave) edge: stepping from the edge into one of its faces moves along the other
+  // face's normal (the other face looks back at it)
+  function edgeFaces(body, e) { return body.faces.filter((f) => f.edges.some((x) => x.isSame(e))); }
+  function isConcave(body, e, fs) {
+    fs = fs || edgeFaces(body, e);
+    if (fs.length !== 2) return false;
+    try {
+      const m = arr(e.pointAt(0.5)), t = V.norm(V.sub(arr(e.pointAt(0.51)), arr(e.pointAt(0.49))));
+      const n1 = arr(fs[0].normalAt(m)), n2 = arr(fs[1].normalAt(m));
+      let d = V.norm(V.cross(n1, t));
+      const eps = Math.max(1e-3, diag(body) * 1e-4), vx = (q) => R.makeVertex(q);
+      const da = R.measureDistanceBetween(vx(V.add(m, V.mul(d, eps))), fs[0]), db = R.measureDistanceBetween(vx(V.sub(m, V.mul(d, eps))), fs[0]);
+      if (db < da) d = V.mul(d, -1);
+      return V.dot(d, n2) > 1e-6;
+    } catch { return false; }
+  }
+  function chainJoin(body, picked) {
+    const out = [...picked], seen = (e) => out.some((x) => x.isSame(e));
+    const ends = (e) => { try { return [arr(e.startPoint), arr(e.endPoint)]; } catch { return []; } };
+    const queue = picked.filter((e) => isConcave(body, e));
+    const all = body.edges;
+    while (queue.length) {
+      const e = queue.shift(), fe = edgeFaces(body, e), pe = ends(e);
+      for (const g of all) {
+        if (seen(g)) continue;
+        const pg = ends(g);
+        if (!pe.some((a) => pg.some((b) => V.dist(a, b) < 1e-6))) continue;
+        const fg = edgeFaces(body, g);
+        if (!fg.some((x) => fe.some((y) => y.isSame(x)))) continue;
+        if (!isConcave(body, g, fg)) continue;
+        out.push(g); queue.push(g);
+      }
+    }
+    return out;
+  }
   function edgeAdjacency(body) {
     const map = new Map(); // edge hash → [faceSig]
     for (const f of body.faces) {
@@ -1127,9 +1162,19 @@ export function createBuilder(R, { oc } = {}) {
       let cfg;
       if (f.target === 'all') cfg = r;
       else {
-        const { found, missing } = matchEdges(body, f.edges);
-        if (!found.length) throw new Error('Select one or more edges');
+        const { found: picked, missing } = matchEdges(body, f.edges);
+        if (!picked.length) throw new Error('Select one or more edges');
         if (missing.length) warn.push(`${missing.length} edge(s) no longer found`);
+        // an inside edge (where two pieces join) is rounded all the way round the join, so the
+        // corners blend instead of each edge stopping in a square end
+        const found = f.chain ? chainJoin(body, picked) : picked;
+        // an edge resting on another component is that component's own corner: rounding it eats into it
+        // instead of filling the join — say so (Components → Join makes them one part)
+        const sols = solidsOf(body);
+        if (sols.length > 1) {
+          const onOther = picked.filter((e) => { const own = sols.find((so) => so.edges.some((x) => x.isSame(e))); const m = R.makeVertex(arr(e.pointAt(0.5))); return sols.some((so) => so !== own && (() => { try { return R.measureDistanceBetween(m, so) < 1e-6; } catch { return false; } })()); });
+          if (onOther.length) warn.push('That edge sits on another component, so it is rounded off instead of filled — join the components first (Components → Join) to round the join between them');
+        }
         cfg = (e) => (found.some((x) => x.isSame(e)) ? r : null);
       }
       body = f.type === 'fillet' ? body.fillet(cfg) : body.chamfer(cfg);

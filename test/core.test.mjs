@@ -858,5 +858,24 @@ await test("lines drawn on a part's face are cut into it (SketchUp imprint): pus
   assert.ok(n3 < n2, `erase merged faces (${n2} → ${n3}) ` + (r3.results.x.error || ""));
 });
 
+await test("fillet / chamfer of an inside edge go all round the join (chain), outside edges stay single", () => {
+  const base = [
+    { id: "s1", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "c", kind: "circle", cx: 0, cy: 0, d: 40 }] },
+    { id: "e1", type: "extrude", sketch: "s1", regions: [[0, 0]], distance: 20, op: "auto" },
+    { id: "s2", type: "sketch", imprint: true, plane: { type: "face", ref: { p: [0, 0, 20], n: [0, 0, 1] } }, shapes: [{ id: "r", kind: "rect", cx: 0, cy: 0, w: 30, h: 10, r: 0 }] },
+    { id: "p", type: "pushpull", face: { p: [0, 0, 20], n: [0, 0, 1], t: "PLANE", q: [0, 0, 20] }, distance: 30 },
+  ];
+  const r0 = B.rebuild({ features: base }, { cache: false });
+  for (const t of ["fillet", "chamfer"]) {
+    const one = B.rebuild({ features: [...base, { id: "f", type: t, chain: true, radius: 2, edges: [{ p: [0, -5, 20] }] }] }, { cache: false });
+    const all = B.rebuild({ features: [...base, { id: "f", type: t, radius: 2, edges: [{ p: [0, -5, 20] }, { p: [-15, 0, 20] }, { p: [0, 5, 20] }, { p: [15, 0, 20] }] }] }, { cache: false });
+    assert.ok(one.results.f.ok, one.results.f.error);
+    assert.ok(Math.abs(vol(one.body) - vol(all.body)) < 1e-3, t + ": one inside edge = the whole base loop");
+    assert.ok(vol(one.body) > vol(r0.body), t + " of an inside edge adds material");
+  }
+  const top = B.rebuild({ features: [...base, { id: "f", type: "fillet", chain: true, radius: 1, edges: [{ p: [0, -5, 50] }] }] }, { cache: false });
+  assert.equal(top.body.faces.length, r0.body.faces.length + 1, "an outside edge is rounded on its own");
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

@@ -96,6 +96,7 @@ function featureFields(f) {
       { k: 'target', label: 'Apply to', type: 'seg', options: [['edges', 'Selected edges'], ['all', 'All edges']] },
       { k: 'edges', label: 'Edges', type: 'picker', show: (o) => o.target !== 'all' },
       { k: 'radius', label: f.type === 'fillet' ? 'Radius' : 'Distance', type: 'num', unit: 'mm', min: 0.001 },
+      { k: 'chain', label: 'Go all round a join', type: 'check', show: (o) => o.target !== 'all', help: 'An inside edge (where two pieces meet) is rounded all the way round the join, so the corners blend. Outside edges are only done where you pick them.' },
     ];
     case 'shell': return [
       { k: 'faces', label: 'Faces to remove', type: 'picker' },
@@ -1251,6 +1252,7 @@ class App {
       f.radius = 1;
       f.edges = this.sel.edges.map((i) => this.edgeRef(i));
       f.target = 'edges';
+      f.chain = true;
     } else if (type === 'shell') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       f.thickness = 2;
