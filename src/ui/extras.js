@@ -603,7 +603,7 @@ export function installExtras(App, { host, VERSION }) {
         this.hideWelcome();
         this.startFeature('import', { blob: id, name: f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Import' }, orig);
         if (this.mode !== 'dialog') { delete this.doc.blobs[id]; return; }
-        if (format !== 'step') this.toast('Meshes (STL / 3MF) import as faceted solids — fine to cut, join and export; fillets on them may fail', 'warn');
+        if (format !== 'step') this.toast('Meshes (STL / 3MF) import as faceted solids — fine to cut, join and export; fillets on them may fail' + (f.size > 1e6 ? '. A detailed mesh like this one takes a minute or two to convert.' : ''), 'warn');
       };
       i.click();
     },

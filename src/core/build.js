@@ -102,6 +102,7 @@ export function holeSpec(f, num) {
 
 export function createBuilder(R, { oc } = {}) {
   const { Plane } = R;
+  fastTopology(R, oc || R.getOC());
 
   // ---------- 2D sketch shapes ----------
   function baseDrawing(s) {
@@ -554,11 +555,14 @@ export function createBuilder(R, { oc } = {}) {
     }
     return out;
   }
-  function edgeAdjacency(body) {
+  // pre (optional, from meshBody): {faces, fEdges, info} so big bodies are walked once
+  function edgeAdjacency(body, pre) {
     const map = new Map(); // edge hash → [faceSig]
-    for (const f of body.faces) {
-      const sig = faceSig(f);
-      for (const e of f.edges) { const k = e.hashCode; if (!map.has(k)) map.set(k, []); const l = map.get(k); if (!l.some((x) => x === sig)) l.push(sig); }
+    const faces = pre ? pre.faces : body.faces;
+    for (let i = 0; i < faces.length; i++) {
+      const f = faces[i];
+      const sig = pre ? { t: pre.info[i].type, n: pre.info[i].planar ? pre.info[i].n : null } : faceSig(f);
+      for (const e of pre ? pre.fEdges[i] : f.edges) { const k = e.hashCode; if (!map.has(k)) map.set(k, []); const l = map.get(k); if (!l.some((x) => x === sig)) l.push(sig); }
     }
     return map;
   }
@@ -595,9 +599,9 @@ export function createBuilder(R, { oc } = {}) {
   }
   // Face normal that never throws: the centre of mass of e.g. a full cylinder lies on its
   // axis, where projecting onto the surface is undefined and OpenCascade raises.
-  function faceNormal(f) {
+  function faceNormal(f, c) {
     let n = null;
-    try { n = arr(f.normalAt(f.center)); } catch { /* fall through */ }
+    try { n = arr(f.normalAt(c || f.center)); } catch { /* fall through */ }
     if (!n || !n.every(Number.isFinite) || V.len(n) < 1e-9) {
       try { n = arr(f.normalAt()); } catch { n = null; }
     }
@@ -644,25 +648,40 @@ export function createBuilder(R, { oc } = {}) {
   // A seam is an edge between two coplanar faces of the same shape (OpenCascade's clean-up would
   // merge them, so booleans run unsimplified and the clean-up keeps those edges).
   const seamCache = new WeakMap();
-  function seamEdges(shape) {
+  function seamEdges(shape, pre) {
     if (seamCache.has(shape)) return seamCache.get(shape);
     const groups = new Map();
-    for (const f of shape.faces) {
-      if (f.geomType !== 'PLANE') continue;
-      const n = faceNormal(f); if (!n) continue;
-      let c; try { c = arr(f.center); } catch { continue; }
+    const faces = pre ? pre.faces : shape.faces;
+    for (let i = 0; i < faces.length; i++) {
+      const f = faces[i];
+      let n, c;
+      if (pre) { const fi = pre.info[i]; if (!fi.planar || !fi.n || !fi.c) continue; n = fi.n; c = fi.c; }
+      else {
+        if (f.geomType !== 'PLANE') continue;
+        n = faceNormal(f); if (!n) continue;
+        try { c = arr(f.center); } catch { continue; }
+      }
       const key = n.map((v) => Math.round(v * 1e5)).join(',') + '|' + Math.round(V.dot(n, c) * 1e4);
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(f);
+      groups.get(key).push(pre ? { f, edges: pre.fEdges[i] } : { f, edges: f.edges });
     }
+    // an edge shared by two faces of one coplanar group (hash buckets + isSame: big meshes have 100k edges)
     const out = [];
     for (const fs of groups.values()) {
       if (fs.length < 2) continue;
-      const es = fs.map((f) => f.edges);
-      for (let i = 0; i < fs.length; i++) for (const e of es[i]) {
-        if (out.some((x) => x.isSame(e))) continue;
-        if (es.some((list, j) => j !== i && list.some((x) => x.isSame(e)))) out.push(e);
-      }
+      const seen = new Map(); // hashCode → [{e, face}]
+      const added = new Map();
+      fs.forEach((g, i) => {
+        for (const e of g.edges) {
+          const h = e.hashCode;
+          const l = seen.get(h) || [];
+          const other = l.find((x) => x.i !== i && x.e.isSame(e));
+          if (other) {
+            const al = added.get(h) || [];
+            if (!al.some((x) => x.isSame(e))) { al.push(e); added.set(h, al); out.push(e); }
+          } else if (!l.some((x) => x.i === i && x.e.isSame(e))) { l.push({ e, i }); seen.set(h, l); }
+        }
+      });
     }
     seamCache.set(shape, out);
     return out;
@@ -1520,14 +1539,14 @@ export function createBuilder(R, { oc } = {}) {
   async function threeMFToShape(bytes) {
     const { parts } = await parse3MF(bytes);
     const total = parts.reduce((s, x) => s + x.tris.length / 9, 0);
-    if (total > 60000) throw new Error(`The model has ${total.toLocaleString()} triangles; the limit for conversion to solids is 60,000`);
+    if (total > MESH_LIMIT) throw new Error(`The model has ${total.toLocaleString()} triangles; the limit for conversion to solids is ${MESH_LIMIT.toLocaleString()}`);
     const solids = parts.map((x, i) => trisToSolid(x.tris, '3MF' + (parts.length > 1 ? ` part ${i + 1}${x.name ? ' (' + x.name + ')' : ''}` : '')));
     return solids.length === 1 ? solids[0] : R.makeCompound(solids);
   }
   function trisToSolid(tris, what) {
     const n = tris.length / 9;
     if (!n) throw new Error(`The ${what} file has no triangles`);
-    if (n > 60000) throw new Error(`The mesh has ${n.toLocaleString()} triangles; the limit for conversion to a solid is 60,000`);
+    if (n > MESH_LIMIT) throw new Error(`The mesh has ${n.toLocaleString()} triangles; the limit for conversion to a solid is ${MESH_LIMIT.toLocaleString()}`);
     const faces = [];
     for (let t = 0; t < n; t++) {
       const a = [tris[t * 9], tris[t * 9 + 1], tris[t * 9 + 2]], b = [tris[t * 9 + 3], tris[t * 9 + 4], tris[t * 9 + 5]], c = [tris[t * 9 + 6], tris[t * 9 + 7], tris[t * 9 + 8]];
@@ -1541,24 +1560,76 @@ export function createBuilder(R, { oc } = {}) {
   }
 
   // ---------- meshing for display ----------
+  // Display mesh of the whole body. With several components each solid is meshed on its own and cached
+  // (hash + isSame), so an edit that changes one component of a big import does not re-mesh the rest.
+  // Face / edge indices in the result are display-only (the kernel matches refs by geometry).
+  let meshCache = [], meshCacheNext = [];
   function meshBody(body) {
     const s = Math.max(diag(body), 1);
     // display tessellation: fine enough that round parts read as round (≈4.6° per facet)
     const tol = Math.min(Math.max(s * 0.0002, 0.002), 0.1);
+    const sols = solidsOf(body);
+    if (sols.length <= 1) return meshOne(body, tol);
+    meshCacheNext = [];
+    const parts = sols.map((so) => {
+      const h = so.hashCode;
+      let hit = meshCache.find((c) => c.h === h && c.tol === tol && c.solid.isSame(so)) || meshCacheNext.find((c) => c.h === h && c.tol === tol && c.solid.isSame(so));
+      if (!hit) hit = { h, tol, solid: so, data: meshOne(so, tol) };
+      if (!meshCacheNext.includes(hit)) meshCacheNext.push(hit);
+      return hit.data;
+    });
+    meshCache = meshCacheNext; // keep only what the current body uses
+    const sum = (k) => parts.reduce((n, p) => n + p[k].length, 0);
+    const vertices = new Float32Array(sum('vertices')), normals = new Float32Array(sum('normals')), triangles = new Uint32Array(sum('triangles')), lines = new Float32Array(sum('lines'));
+    const faceGroups = [], edgeGroups = [], faceInfo = [], edgeInfo = [], bodies = [];
+    const nF = parts.reduce((n, p) => n + p.faceInfo.length, 0), nE = parts.reduce((n, p) => n + p.edgeInfo.length, 0);
+    const faceBody = new Int32Array(nF), edgeBody = new Int32Array(nE);
+    let vo = 0, to = 0, lo = 0, fo = 0, eo = 0, volume = 0;
+    parts.forEach((p, bi) => {
+      vertices.set(p.vertices, vo * 3); normals.set(p.normals, vo * 3);
+      for (let i = 0; i < p.triangles.length; i++) triangles[to + i] = p.triangles[i] + vo;
+      for (const g of p.faceGroups) faceGroups.push({ start: g.start + to, count: g.count, face: g.face < 0 ? -1 : g.face + fo });
+      lines.set(p.lines, lo * 3);
+      for (const g of p.edgeGroups) edgeGroups.push({ start: g.start + lo, count: g.count, edge: g.edge < 0 ? -1 : g.edge + eo });
+      for (const fi of p.faceInfo) faceInfo.push({ ...fi, edges: (fi.edges || []).map((k) => k + eo) });
+      for (const ei of p.edgeInfo) edgeInfo.push(ei);
+      faceBody.fill(bi, fo, fo + p.faceInfo.length); edgeBody.fill(bi, eo, eo + p.edgeInfo.length);
+      bodies.push(p.bodies[0]);
+      volume += p.volume;
+      vo += p.vertices.length / 3; to += p.triangles.length; lo += p.lines.length / 3; fo += p.faceInfo.length; eo += p.edgeInfo.length;
+    });
+    return { bodies, faceBody, edgeBody, vertices, normals, triangles, faceGroups, lines, edgeGroups, faceInfo, edgeInfo, bounds: body.boundingBox.bounds, volume };
+  }
+  function meshOne(body, tol) {
     const m = body.mesh({ tolerance: tol, angularTolerance: 0.08 });
     const e = body.meshEdges({ tolerance: tol, angularTolerance: 0.08 });
     const faces = body.faces, edges = body.edges;
     const fIdx = new Map(faces.map((f, i) => [f.hashCode, i]));
     const eIdx = new Map(edges.map((x, i) => [x.hashCode, i]));
     const safe = (fn, d = null) => { try { return fn(); } catch { return d; } };
-    const faceInfo = faces.map((f) => ({ c: arr(f.center), n: faceNormal(f), planar: f.geomType === 'PLANE', type: f.geomType, area: safe(() => R.measureArea(f), 0) }));
-    const adjacency = safe(() => edgeAdjacency(body), new Map());
-    const seams = safe(() => seamEdges(body), []);
-    faces.forEach((f, i) => { faceInfo[i].edges = safe(() => [...new Set(f.edges.map((x) => eIdx.get(x.hashCode)).filter((x) => x != null))], []); });
+    // centre and area from one surface-properties pass (two separate ones cost ~40 % of meshing a big mesh import)
+    const OCk = oc || R.getOC();
+    const centreArea = (f) => {
+      const pr = new OCk.GProp_GProps();
+      try { OCk.BRepGProp.SurfaceProperties(f.wrapped, pr, 1e-7, true); const p = pr.CentreOfMass(); const c = [p.X(), p.Y(), p.Z()]; p.delete?.(); return [c, pr.Mass()]; }
+      finally { pr.delete(); }
+    };
+    const faceInfo = faces.map((f) => {
+      let c, area;
+      try { [c, area] = centreArea(f); } catch { c = arr(f.center); area = safe(() => R.measureArea(f), 0); }
+      const t = f.geomType;
+      return { c, n: faceNormal(f, c), planar: t === 'PLANE', type: t, area };
+    });
+    const fEdges = faces.map((f) => safe(() => f.edges, []));
+    const pre = { faces, fEdges, info: faceInfo };
+    const adjacency = safe(() => edgeAdjacency(body, pre), new Map());
+    const seams = safe(() => seamEdges(body, pre), []);
+    const seamHash = new Map(); for (const y of seams) { const l = seamHash.get(y.hashCode) || []; l.push(y); seamHash.set(y.hashCode, l); }
+    faces.forEach((f, i) => { faceInfo[i].edges = safe(() => [...new Set(fEdges[i].map((x) => eIdx.get(x.hashCode)).filter((x) => x != null))], []); });
     const edgeInfo = edges.map((x) => {
       const a = safe(() => arr(x.startPoint)), b = safe(() => arr(x.endPoint)), m = arr(x.pointAt(0.5));
       const info = { m, a, b, len: safe(() => R.measureLength(x), 0), type: x.geomType, adj: adjacency.get(x.hashCode) || [] };
-      if (seams.some((y) => y.isSame(x))) info.seam = true; // a drawn line inside a flat face (erasable)
+      if (seamHash.get(x.hashCode)?.some((y) => y.isSame(x))) info.seam = true; // a drawn line inside a flat face (erasable)
       if (x.geomType === 'CIRCLE') {
         // radius from three points on the arc
         const p = safe(() => arr(x.pointAt(0.25))), q = safe(() => arr(x.pointAt(0.75)));
@@ -1576,6 +1647,29 @@ export function createBuilder(R, { oc } = {}) {
       }
       return info;
     });
+    // soft edges (SketchUp "soften"): between two triangles of an imported mesh that meet at a shallow
+    // angle — the facets of a curved surface. Not drawn and not pickable, so round parts read as round.
+    const eFaces = edges.map(() => []);
+    faceInfo.forEach((fi, i) => { for (const k of fi.edges || []) eFaces[k].push(i); });
+    let nSoft = 0;
+    eFaces.forEach((fl, k) => {
+      if (fl.length !== 2) return;
+      const A = faceInfo[fl[0]], B = faceInfo[fl[1]];
+      // facets: triangles, or strips of two merged triangles (quads) along a round
+      // (exactly coplanar faces are a drawn line on a face — a seam that stays; facets that are only
+      // nearly coplanar, which the import's face merging left apart, are soft)
+      if (!A.planar || !B.planar || !A.n || !B.n || A.edges.length > 4 || B.edges.length > 4) return;
+      const d = V.dot(A.n, B.n);
+      if (d > (A.edges.length + B.edges.length === 6 ? 0.866 : 0.94) && d < 1 - 1e-12) { edgeInfo[k].soft = true; nSoft++; }
+    });
+    let lines = e.lines, edgeGroups = e.edgeGroups.map((g) => ({ start: g.start, count: g.count, edge: eIdx.get(g.edgeId) ?? -1 }));
+    if (nSoft) {
+      const keep = edgeGroups.filter((g) => g.edge < 0 || !edgeInfo[g.edge].soft);
+      const out = new Float32Array(keep.reduce((n, g) => n + g.count * 3, 0));
+      let o = 0;
+      edgeGroups = keep.map((g) => { out.set(e.lines.subarray ? e.lines.subarray(g.start * 3, (g.start + g.count) * 3) : e.lines.slice(g.start * 3, (g.start + g.count) * 3), o * 3); const ng = { start: o, count: g.count, edge: g.edge }; o += g.count; return ng; });
+      lines = out;
+    }
     const bb = body.boundingBox.bounds;
     let volume = 0;
     try { volume = R.measureVolume(body); } catch { /* */ }
@@ -1596,8 +1690,8 @@ export function createBuilder(R, { oc } = {}) {
       normals: new Float32Array(m.normals),
       triangles: new Uint32Array(m.triangles),
       faceGroups: m.faceGroups.map((g) => ({ start: g.start, count: g.count, face: fIdx.get(g.faceId) ?? -1 })),
-      lines: new Float32Array(e.lines),
-      edgeGroups: e.edgeGroups.map((g) => ({ start: g.start, count: g.count, edge: eIdx.get(g.edgeId) ?? -1 })),
+      lines: new Float32Array(lines),
+      edgeGroups,
       faceInfo, edgeInfo, bounds: bb, volume,
     };
   }
@@ -1740,7 +1834,41 @@ export function parseSTL(bytes) {
   return Float64Array.from(nums.slice(0, nums.length - (nums.length % 9)));
 }
 
+// replicad lists sub-shapes (shape.faces / .edges / .wires / .solids) by comparing each one found with
+// every one before it — quadratic, minutes for an imported mesh with tens of thousands of faces.
+// Same result (TopExp_Explorer order, first of each IsSame group) with hash buckets.
+let fastTopoDone = false;
+function fastTopology(R, oc) {
+  if (fastTopoDone || !oc || !R.Shape?.prototype) return;
+  fastTopoDone = true;
+  const ta = oc.TopAbs_ShapeEnum;
+  const kinds = { edges: [ta.TopAbs_EDGE, (x) => oc.TopoDS.Edge(x), R.Edge], faces: [ta.TopAbs_FACE, (x) => oc.TopoDS.Face(x), R.Face], wires: [ta.TopAbs_WIRE, (x) => oc.TopoDS.Wire(x), R.Wire], solids: [ta.TopAbs_SOLID, (x) => oc.TopoDS.Solid(x), R.Solid] };
+  const HMAX = R.HASH_CODE_MAX || 100000000;
+  const list = (shape, type, cast, Cls) => {
+    const ex = new oc.TopExp_Explorer(shape, type, ta.TopAbs_SHAPE);
+    const out = [], buckets = new Map();
+    try {
+      for (; ex.More(); ex.Next()) {
+        const item = ex.Current();
+        const h = oc.ReplicadShapeHasher.HashCode(item, HMAX);
+        const b = buckets.get(h);
+        if (b) { if (b.some((x) => x.IsSame(item))) continue; b.push(item); } else buckets.set(h, [item]);
+        out.push(new Cls(cast(item)));
+      }
+    } finally { ex.delete(); }
+    return out;
+  };
+  for (const [name, [type, cast, Cls]] of Object.entries(kinds)) {
+    if (!Cls) continue;
+    const owner = [R.Shape.prototype, R._3DShape?.prototype, R.Solid?.prototype, R.Compound?.prototype].find((pr) => pr && Object.getOwnPropertyDescriptor(pr, name));
+    if (!owner) continue;
+    Object.defineProperty(owner, name, { configurable: true, get() { return list(this.wrapped, type, cast, Cls); } });
+  }
+}
+
 // ---------- 3MF import ----------
+// most triangles a mesh import (STL / 3MF, all parts together) may have: converting is ~0.4 ms per triangle
+const MESH_LIMIT = 250000;
 // Read a zip (stored or deflated entries) → Map(name → Uint8Array). Uses the central directory, so
 // entries written with data descriptors work too. Deflate via DecompressionStream('deflate-raw').
 export async function unzip(bytes) {
