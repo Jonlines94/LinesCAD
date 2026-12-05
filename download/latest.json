@@ -1,8 +1,8 @@
 {
-  "version": "0.13.2",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.2-portable.exe",
-  "sha256": "a851990ade64ccb63f18ae08a018b95a1f11078e18e560fb900d082ebb96478e",
-  "size": 115416060,
+  "version": "0.13.3",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.3-portable.exe",
+  "sha256": "9a4671b4ab586cf212dd7246c38ede31df9f6025abe38c7302707a82d134a28c",
+  "size": 115416484,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Render view: the Render button now turns the main view into a live photo-realistic render you can orbit round \u2014 soft shadows, ambient occlusion and studio lighting refine as soon as you stop moving. Save image\u2026 still makes a high-resolution PNG."
+  "notes": "Import 3MF files (from slicers such as Bambu Studio, PrusaSlicer, Cura and other CAD apps) \u2014 each part comes in as its own component. Render view: live photo-realistic render you can orbit round."
 }

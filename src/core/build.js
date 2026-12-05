@@ -1022,7 +1022,7 @@ export function createBuilder(R, { oc } = {}) {
       try {
         const bytes = typeof b.data === 'string' ? base64ToBytes(b.data) : b.data;
         const blob = new Blob([bytes]);
-        let shape = b.format === 'stl' ? stlToSolid(bytes) : await R.importSTEP(blob);
+        let shape = b.format === 'stl' ? stlToSolid(bytes) : b.format === '3mf' ? await threeMFToShape(bytes) : await R.importSTEP(blob);
         if (!shape) throw new Error('No shape found in file');
         imports.set(f.blob, { shape });
       } catch (e) {
@@ -1515,10 +1515,18 @@ export function createBuilder(R, { oc } = {}) {
 
   // STL → B-rep solid: one planar face per triangle, sewn into a shell, made solid, then
   // coplanar triangles merged so the result can be filleted/cut like any other body.
-  function stlToSolid(bytes) {
-    const tris = parseSTL(bytes);
+  function stlToSolid(bytes) { return trisToSolid(parseSTL(bytes), 'STL'); }
+  // 3MF: one solid per mesh part; several parts → a compound (separate components)
+  async function threeMFToShape(bytes) {
+    const { parts } = await parse3MF(bytes);
+    const total = parts.reduce((s, x) => s + x.tris.length / 9, 0);
+    if (total > 60000) throw new Error(`The model has ${total.toLocaleString()} triangles; the limit for conversion to solids is 60,000`);
+    const solids = parts.map((x, i) => trisToSolid(x.tris, '3MF' + (parts.length > 1 ? ` part ${i + 1}${x.name ? ' (' + x.name + ')' : ''}` : '')));
+    return solids.length === 1 ? solids[0] : R.makeCompound(solids);
+  }
+  function trisToSolid(tris, what) {
     const n = tris.length / 9;
-    if (!n) throw new Error('The STL file has no triangles');
+    if (!n) throw new Error(`The ${what} file has no triangles`);
     if (n > 60000) throw new Error(`The mesh has ${n.toLocaleString()} triangles; the limit for conversion to a solid is 60,000`);
     const faces = [];
     for (let t = 0; t < n; t++) {
@@ -1527,7 +1535,7 @@ export function createBuilder(R, { oc } = {}) {
       faces.push(R.makePolygon([a, b, c]));
     }
     let solid;
-    try { solid = R.makeSolid(faces); } catch { throw new Error('The STL mesh is not closed (watertight), so it cannot become a solid'); }
+    try { solid = R.makeSolid(faces); } catch { throw new Error(`The ${what} mesh is not closed (watertight), so it cannot become a solid`); }
     try { const s2 = solid.simplify(); if (s2) solid = s2; } catch { /* keep triangles */ }
     return solid;
   }
@@ -1730,4 +1738,123 @@ export function parseSTL(bytes) {
   while ((m = re.exec(text))) nums.push(+m[1], +m[2], +m[3]);
   if (!nums.length) throw new Error('Not a valid STL file');
   return Float64Array.from(nums.slice(0, nums.length - (nums.length % 9)));
+}
+
+// ---------- 3MF import ----------
+// Read a zip (stored or deflated entries) → Map(name → Uint8Array). Uses the central directory, so
+// entries written with data descriptors work too. Deflate via DecompressionStream('deflate-raw').
+export async function unzip(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('Not a 3MF (zip) file');
+  const n = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const out = new Map();
+  const dec = new TextDecoder();
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('Damaged 3MF (zip) file');
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    const lho = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + xl + cl;
+    if (name.endsWith('/')) continue;
+    const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+    const raw = u8.subarray(start, start + csize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) {
+      if (typeof DecompressionStream !== 'function') throw new Error('Compressed 3MF needs a newer runtime');
+      const s = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      data = new Uint8Array(await new Response(s).arrayBuffer());
+    } else continue; // other compression: skip (thumbnails etc. are irrelevant)
+    out.set(name.replace(/^\/+/, ''), data);
+  }
+  return out;
+}
+
+const UNIT_MM = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
+const attrsOf = (s) => { const a = {}; const re = /([\w:]+)\s*=\s*"([^"]*)"/g; let m; while ((m = re.exec(s))) a[m[1]] = m[2]; return a; };
+const ID3 = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+const parseT = (s) => { if (!s) return ID3; const v = s.trim().split(/\s+/).map(Number); return v.length === 12 && v.every(Number.isFinite) ? v : ID3; };
+// row-vector 3MF transforms: p' = p·A then ·B  →  A then B
+const mulT = (A, B) => {
+  const r = new Array(12);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) r[i * 3 + j] = A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j] + (i === 3 ? B[9 + j] : 0);
+  return r;
+};
+
+// 3MF bytes → { parts: [{name, tris: Float64Array (9 per triangle, mm)}] }: one part per mesh instance
+// of every build item (components and production-extension object files followed, transforms applied).
+export async function parse3MF(bytes) {
+  const files = await unzip(bytes);
+  const dec = new TextDecoder();
+  const text = (n) => (files.has(n) ? dec.decode(files.get(n)) : null);
+  let root = null;
+  const rels = text('_rels/.rels');
+  if (rels) { const m = /Target\s*=\s*"([^"]+\.model)"/i.exec(rels); if (m) root = m[1].replace(/^\/+/, ''); }
+  if (!root || !files.has(root)) root = [...files.keys()].find((k) => /\.model$/i.test(k) && /<(\w+:)?build\b/.test(text(k))) || [...files.keys()].find((k) => /\.model$/i.test(k));
+  if (!root) throw new Error('No 3D model in the 3MF file');
+  const models = new Map();
+  const model = (path) => {
+    path = path.replace(/^\/+/, '');
+    if (models.has(path)) return models.get(path);
+    const src = text(path);
+    if (src == null) { models.set(path, null); return null; }
+    const head = /<(?:\w+:)?model\b([^>]*)>/.exec(src);
+    const unit = UNIT_MM[(head && attrsOf(head[1]).unit) || 'millimeter'] || 1;
+    const objects = new Map();
+    const oRe = /<(?:\w+:)?object\b([^>]*?)(\/>|>([\s\S]*?)<\/(?:\w+:)?object>)/g;
+    let m;
+    while ((m = oRe.exec(src))) {
+      const a = attrsOf(m[1]), body = m[3] || '';
+      const o = { name: a.name || '', type: a.type || 'model', verts: null, tris: null, comps: [] };
+      const vs = body.match(/<(?:\w+:)?vertices\b[\s\S]*?<\/(?:\w+:)?vertices>/);
+      if (vs) {
+        const v = []; const vr = /<(?:\w+:)?vertex\b([^>]*)\/?>/g; let q;
+        while ((q = vr.exec(vs[0]))) { const t = attrsOf(q[1]); v.push(+t.x * unit, +t.y * unit, +t.z * unit); }
+        const t3 = []; const tr = /<(?:\w+:)?triangle\b([^>]*)\/?>/g;
+        const ts = body.match(/<(?:\w+:)?triangles\b[\s\S]*?<\/(?:\w+:)?triangles>/);
+        if (ts) while ((q = tr.exec(ts[0]))) { const t = attrsOf(q[1]); t3.push(+t.v1, +t.v2, +t.v3); }
+        o.verts = v; o.tris = t3;
+      }
+      const cr = /<(?:\w+:)?component\b([^>]*)\/?>/g; let q;
+      while ((q = cr.exec(body))) { const t = attrsOf(q[1]); o.comps.push({ id: t.objectid, path: t['p:path'] || null, T: parseT(t.transform), unitFix: unit }); }
+      objects.set(a.id, o);
+    }
+    const items = [];
+    const b = /<(?:\w+:)?build\b[^>]*>([\s\S]*?)<\/(?:\w+:)?build>/.exec(src);
+    if (b) { const ir = /<(?:\w+:)?item\b([^>]*)\/?>/g; let q; while ((q = ir.exec(b[1]))) { const t = attrsOf(q[1]); items.push({ id: t.objectid, path: t['p:path'] || null, T: parseT(t.transform) }); } }
+    const md = { unit, objects, items };
+    models.set(path, md);
+    return md;
+  };
+  const scaleT = (T, k) => (k === 1 ? T : T.map((x, i) => (i >= 9 ? x * k : x)));
+  const parts = [];
+  const emit = (path, id, T, depth, name, out) => {
+    if (depth > 16) return;
+    const md = model(path); if (!md) return;
+    const o = md.objects.get(id); if (!o) return;
+    if (o.type === 'support' || o.type === 'other') return;
+    if (o.tris && o.tris.length) {
+      const v = o.verts, t = o.tris, n = t.length / 3, tris = new Float64Array(n * 9);
+      for (let i = 0; i < t.length; i++) {
+        const k = t[i] * 3, x = v[k], y = v[k + 1], z = v[k + 2];
+        tris[i * 3] = x * T[0] + y * T[3] + z * T[6] + T[9];
+        tris[i * 3 + 1] = x * T[1] + y * T[4] + z * T[7] + T[10];
+        tris[i * 3 + 2] = x * T[2] + y * T[5] + z * T[8] + T[11];
+      }
+      out.push({ name: o.name || name, tris });
+    }
+    // component translations are in that model's units (already scaled vertices) → scale offsets
+    for (const c of o.comps) emit(c.path || path, c.id, mulT(scaleT(c.T, md.unit), T), depth + 1, o.name || name, out);
+  };
+  const rm = model(root);
+  if (!rm) throw new Error('No 3D model in the 3MF file');
+  for (const it of rm.items) emit(it.path || root, it.id, scaleT(it.T, rm.unit), 0, '', parts);
+  if (!rm.items.length) for (const id of rm.objects.keys()) emit(root, id, ID3, 0, '', parts);
+  if (!parts.length) throw new Error('The 3MF file has no meshes');
+  return { parts };
 }

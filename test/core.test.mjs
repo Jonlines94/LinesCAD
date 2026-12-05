@@ -3,7 +3,8 @@ import opencascade from "replicad-opencascadejs";
 import * as R from "replicad";
 import fs from "fs";
 import assert from "node:assert/strict";
-import { createBuilder } from "../src/core/build.js";
+import { createBuilder, parse3MF } from "../src/core/build.js";
+import zlib from "node:zlib";
 import { solveSketch } from "../src/core/solver.js";
 import { trimShape, extendPath, splinePoints } from "../src/core/sketchgeo.js";
 
@@ -242,6 +243,41 @@ await test("import STEP and STL (round trip through our own exports)", async () 
   assert.equal(r.results.i2.ok, true, r.results.i2.error);
   const v = vol(r.body), cyl = Math.PI * 25 * 10;
   assert.ok(Math.abs(v - 2 * cyl) / (2 * cyl) < 0.02, `volume ${v}`);
+});
+
+await test("import 3MF: own export, and a deflated slicer-style file (components in another file, transforms, inches)", async () => {
+  const src = B.rebuild({ features: [{ id: "b", type: "primitive", shape: "box", w: 20, d: 10, h: 5 }] }, { cache: false }).body;
+  const own = new Uint8Array(B.export3MF(src));
+  // deflated zip with the mesh in 3D/Objects/cube.model (inches), referenced via p:path components
+  const cube = (s) => { const v = [], t = []; for (let i = 0; i < 8; i++) v.push(`<vertex x="${i & 1 ? s : 0}" y="${i & 2 ? s : 0}" z="${i & 4 ? s : 0}"/>`);
+    for (const [a, b, c] of [[0,2,1],[1,2,3],[4,5,6],[5,7,6],[0,1,4],[1,5,4],[2,6,3],[3,6,7],[0,4,2],[2,4,6],[1,3,5],[3,7,5]]) t.push(`<triangle v1="${a}" v2="${b}" v3="${c}"/>`);
+    return `<mesh><vertices>${v.join("")}</vertices><triangles>${t.join("")}</triangles></mesh>`; };
+  const objModel = `<?xml version="1.0"?><model unit="inch" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model">${cube(1)}</object></resources><build/></model>`;
+  const rootModel = `<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources>
+    <object id="5" type="model" name="Pair"><components><component p:path="/3D/Objects/cube.model" objectid="1"/><component p:path="/3D/Objects/cube.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 50 0 0"/></components></object></resources>
+    <build><item objectid="5" transform="1 0 0 0 1 0 0 0 1 100 0 0"/></build></model>`;
+  const files = [["[Content_Types].xml", "<Types/>"], ["_rels/.rels", '<Relationships><Relationship Target="/3D/3dmodel.model" Id="r0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'], ["3D/3dmodel.model", rootModel], ["3D/Objects/cube.model", objModel]];
+  const parts = [], cen = []; let off = 0;
+  for (const [name, txt] of files) {
+    const nm = Buffer.from(name), raw = Buffer.from(txt), comp = zlib.deflateRawSync(raw), crc = zlib.crc32 ? zlib.crc32(raw) : 0;
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(crc, 14); h.writeUInt32LE(comp.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(nm.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10); c.writeUInt32LE(crc, 16); c.writeUInt32LE(comp.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, nm, comp); cen.push(c, nm); off += 30 + nm.length + comp.length;
+  }
+  const cd = Buffer.concat(cen), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  const slicer = new Uint8Array(Buffer.concat([...parts, cd, e]));
+  const p3 = await parse3MF(slicer);
+  assert.equal(p3.parts.length, 2);
+  const xs = p3.parts.map((q) => { let lo = Infinity, hi = -Infinity; for (let i = 0; i < q.tris.length; i += 3) { lo = Math.min(lo, q.tris[i]); hi = Math.max(hi, q.tris[i]); } return [+lo.toFixed(3), +hi.toFixed(3)]; });
+  assert.deepEqual(xs, [[100, 125.4], [150, 175.4]]);
+  const doc = { blobs: { a: { format: "3mf", name: "a.3mf", data: Buffer.from(own).toString("base64") }, b: { format: "3mf", name: "b.3mf", data: Buffer.from(slicer).toString("base64") } },
+    features: [{ id: "i1", type: "import", blob: "a" }, { id: "i2", type: "import", blob: "b" }] };
+  await B.prepare(doc);
+  const r = B.rebuild(doc, { cache: false });
+  assert.equal(r.results.i1.ok, true, r.results.i1.error);
+  assert.equal(r.results.i2.ok, true, r.results.i2.error);
+  const v = vol(r.body), want = 20 * 10 * 5 + 2 * 25.4 ** 3;
+  assert.ok(Math.abs(v - want) / want < 0.01, `volume ${v} vs ${want}`);
 });
 
 await test("mesh carries measurement info (edge length/radius, face area)", () => {

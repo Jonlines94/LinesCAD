@@ -184,7 +184,7 @@ export function installExtras(App, { host, VERSION }) {
       left.append(el('h4', { text: 'Start' }),
         act('new', 'New design', 'Empty design, millimetres, Z up', () => { this.hideWelcome(); if (this.doc.features.length) this.newDoc(); }),
         act('open', 'Open…', 'A .lcad design from disk', () => this.open()),
-        act('import', 'Import STEP or STL…', 'Start from another CAD file or a mesh', () => { this.hideWelcome(); this.importFile(); }));
+        act('import', 'Import STEP, STL or 3MF…', 'Start from another CAD file or a mesh', () => { this.hideWelcome(); this.importFile(); }));
       const recent = await host.recent().catch(() => []);
       left.append(el('h4', { text: 'Recent' }));
       const rl = el('div', { class: 'recent' });
@@ -321,7 +321,7 @@ export function installExtras(App, { host, VERSION }) {
         C('Box', () => this.startFeature('primitive', { shape: 'box' }), '', m, 'Create'), C('Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), '', m, 'Create'), C('Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), '', m, 'Create'),
         C('Fillet', () => this.startFeature('fillet'), 'F', m, 'Modify'), C('Chamfer', () => this.startFeature('chamfer'), '', m, 'Modify'), C('Shell', () => this.startFeature('shell'), '', m, 'Modify'),
         C('Pattern (linear / circular)', () => this.startFeature('pattern'), '', m, 'Modify'), C('Mirror', () => this.startFeature('mirror'), '', m, 'Modify'), C('Move / rotate / scale', () => this.startFeature('move'), '', m, 'Modify'),
-        C('Import STEP or STL…', () => this.importFile(), '', m, 'Insert'),
+        C('Import STEP, STL or 3MF…', () => this.importFile(), '', m, 'Insert'),
         C('Hole (clearance, counterbore, countersink, insert, tapped)', () => this.startFeature('hole'), 'H', m, 'Modify'), C('Split body with a plane', () => this.startFeature('split'), '', m, 'Modify'),
         C('Sweep a profile along a path', () => this.startFeature('sweep'), '', m, 'Create'), C('Thread (modelled ISO metric)', () => this.startFeature('thread'), '', m, 'Modify'),
         C('Joint (rigid / revolute / slider) between bodies', () => this.startFeature('joint'), 'J', m, 'Assemble'), C('Check interference between bodies', () => this.checkInterference(), '', m, 'Assemble'),
@@ -589,11 +589,11 @@ export function installExtras(App, { host, VERSION }) {
     // ======================================================== import
     importFile() {
       if (this.mode !== 'model') return;
-      const i = el('input', { type: 'file', accept: '.step,.stp,.stl' });
+      const i = el('input', { type: 'file', accept: '.step,.stp,.stl,.3mf' });
       i.onchange = async () => {
         const f = i.files[0]; if (!f) return;
         const ext = f.name.split('.').pop().toLowerCase();
-        const format = ext === 'stl' ? 'stl' : 'step';
+        const format = ext === 'stl' ? 'stl' : ext === '3mf' ? '3mf' : 'step';
         if (f.size > 60e6) { this.toast('That file is too large to import (60 MB limit)', 'error'); return; }
         const bytes = new Uint8Array(await f.arrayBuffer());
         const id = newId('b');
@@ -603,7 +603,7 @@ export function installExtras(App, { host, VERSION }) {
         this.hideWelcome();
         this.startFeature('import', { blob: id, name: f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Import' }, orig);
         if (this.mode !== 'dialog') { delete this.doc.blobs[id]; return; }
-        if (format === 'stl') this.toast('Meshes import as faceted solids — fine to cut, join and export; fillets on them may fail', 'warn');
+        if (format !== 'step') this.toast('Meshes (STL / 3MF) import as faceted solids — fine to cut, join and export; fillets on them may fail', 'warn');
       };
       i.click();
     },
