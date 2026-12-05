@@ -38,7 +38,9 @@ async function rebuildMsg(msg) {
       shapes: s.shapes.map((x) => {
         const lines = new Float32Array(x.lines);
         transfer.push(lines.buffer);
-        return { id: x.id, lines, error: x.error };
+        const allLines = x.allLines ? new Float32Array(x.allLines) : undefined;
+        if (allLines) transfer.push(allLines.buffer);
+        return { id: x.id, lines, allLines, error: x.error };
       }),
       dof: s.dof, imprint: !!s.imprint,
       cells: (s.cells || []).map((c) => { const tris = new Float32Array(c.tris); transfer.push(tris.buffer); return { tris, c: c.c, area: c.area, drawn: c.drawn }; }),

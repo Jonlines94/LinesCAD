@@ -844,6 +844,8 @@ await test("lines drawn on a part's face are cut into it (SketchUp imprint): pus
   const front = r.body.faces.filter((f) => Math.abs(f.center.y) < 1e-6).map((f) => Math.round(R.measureArea(f))).sort((a, b) => a - b);
   assert.deepEqual(front, [5, 109, 315, 531]);
   assert.equal(r.sketches.s2.cells.length, 0);
+  const ln = Object.fromEntries(r.sketches.s2.shapes.map((x) => [x.id, x.lines.length]));
+  assert.ok(ln.c === 0 && ln.l === 0 && ln.d === 6, "only the loose line stays drawn: " + JSON.stringify(ln));
   // push the upper half of the circle in by 5: only that face moves
   const pp = { id: "p", type: "pushpull", face: { p: [16, 0, 17], n: [0, -1, 0], t: "PLANE", q: [16, 0, 18] }, distance: -5 };
   const r2 = B.rebuild({ features: [box, ext, imp, pp] }, { cache: false });

@@ -377,10 +377,53 @@ export function createBuilder(R, { oc } = {}) {
         sp.SetArguments(la); sp.SetTools(lt); sp.Build();
         if (sp.HasErrors() || !sp.IsDone()) { out.push(s); continue; }
         const rs = solidsOf(R.cast(sp.Shape()));
-        if (rs.length === 1 && rs[0].wrapped.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_SOLID) { out.push(rs[0]); changed = true; } else out.push(s);
+        if (rs.length === 1 && rs[0].wrapped.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_SOLID) {
+          // lines that split nothing stay as loose edges inside a face (an edge of only one face): split
+          // again with just the new edges that do lie between two faces, so the part has no loose
+          // edges (those lines are drawn as sketch lines instead and the Eraser takes them out)
+          let r0 = rs[0];
+          try {
+            const faces = r0.faces, fe = faces.map((f) => f.edges);
+            const nFaces = (e) => fe.reduce((n, list) => n + (list.some((x) => x.isSame(e)) ? 1 : 0), 0);
+            const edges = r0.edges, counts = edges.map(nFaces);
+            if (counts.some((c) => c === 1)) {
+              const orig = s.edges, ob = orig.map(edgeBox);
+              const isOrig = (e) => { let pts; try { pts = [0.25, 0.5, 0.75].map((t) => arr(e.pointAt(t))); } catch { return true; } return orig.some((k, i) => pts.every((q) => onEdge(q, k, ob[i]))); };
+              const keepT = edges.filter((e, i) => counts[i] === 2 && !isOrig(e));
+              if (!keepT.length) r0 = s;
+              else {
+                const sp2 = new oc.BRepAlgoAPI_Splitter(), la2 = occList([s]), lt2 = occList(keepT);
+                try {
+                  sp2.SetArguments(la2); sp2.SetTools(lt2); sp2.Build();
+                  if (!sp2.HasErrors() && sp2.IsDone()) { const r2 = solidsOf(R.cast(sp2.Shape())); if (r2.length === 1 && r2[0].wrapped.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_SOLID) r0 = r2[0]; }
+                } finally { sp2.delete(); la2.delete(); lt2.delete(); }
+              }
+            }
+          } catch { /* keep the first split */ }
+          out.push(r0); changed = changed || r0 !== s;
+        } else out.push(s);
       } catch { out.push(s); } finally { sp.delete(); la.delete(); lt.delete(); }
     }
     return changed ? compound(out) : body;
+  }
+  // the pieces of an imprinted sketch's lines that did not become edges of the part (they close
+  // nothing — SketchUp keeps them as loose lines); measured right after the imprint, so a line
+  // later erased from the part does not come back as a drawn line
+  function freeLines(out, body, fr) {
+    const inPlane = (p) => Math.abs(V.dot(V.sub(p, fr.o), fr.n)) < 1e-4;
+    const es = body.edges.filter((e) => { try { return inPlane(arr(e.startPoint)) && inPlane(arr(e.endPoint)) && inPlane(arr(e.pointAt(0.5))); } catch { return false; } });
+    const ec = es.length ? R.makeCompound(es) : null;
+    for (const sh of out.shapes) {
+      const L = sh.lines; sh.allLines = L;
+      if (!ec || !L) continue;
+      const keep = [];
+      for (let k = 0; k + 5 < L.length; k += 6) {
+        const q = [(L[k] + L[k + 3]) / 2, (L[k + 1] + L[k + 4]) / 2, (L[k + 2] + L[k + 5]) / 2];
+        let d = Infinity; try { d = R.measureDistanceBetween(R.makeVertex(q), ec); } catch { /* keep it */ }
+        if (!(d < 0.05)) for (let j = 0; j < 6; j++) keep.push(L[k + j]);
+      }
+      sh.lines = keep;
+    }
   }
   function sketchCells(shapes, drawing, fr, baseFace, extraTools) {
     const oc = R.getOC();
@@ -981,6 +1024,7 @@ export function createBuilder(R, { oc } = {}) {
         // drawn on the part: the lines are cut into its faces (no separate sketch areas)
         body = imprintBody(body, sketchWires(shapes, fr));
         sketchEntry.cells = []; sketchOut.cells = []; sketchOut.imprint = true;
+        freeLines(sketchOut, body, fr);
       } else try {
         const extra = () => {
           const out = [];

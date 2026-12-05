@@ -456,7 +456,6 @@ class App {
     this.sketchData = r.sketches;
     if (m.mesh) this.vp.setMesh(m.mesh);
     else if (m.empty) this.vp.setMesh(null);
-    this.freeImprintLines();
     const md = this.vp.meshData;
     if (this._fitNext && md && !m.empty) { this._fitNext = false; this.vp.cam.fit(md.bounds, false); }
     // keep the camera still while a dialog is open so changes (e.g. a negative extrude) are visible as movement;
@@ -879,37 +878,6 @@ class App {
   }
 
   // sketch outlines: in sketch mode the edited sketch; otherwise sketches not yet consumed
-  // lines drawn on the part are its edges now: of an imprint sketch only the pieces that did not become
-  // an edge of the part (lines that close nothing, as in SketchUp) are drawn, erased and snapped to
-  freeImprintLines() {
-    const pos = this.vp.edges?.geometry?.attributes?.position?.array;
-    for (const sd of Object.values(this.sketchData || {})) {
-      if (!sd?.imprint || !sd.frame) continue;
-      const n = sd.frame.n, o = sd.frame.o, tol = 0.05;
-      const near = [];
-      if (pos) for (let i = 0; i + 5 < pos.length; i += 6) {
-        const a = [pos[i], pos[i + 1], pos[i + 2]], b = [pos[i + 3], pos[i + 4], pos[i + 5]];
-        if (Math.abs(V.dot(V.sub(a, o), n)) < tol && Math.abs(V.dot(V.sub(b, o), n)) < tol) near.push(a, b);
-      }
-      const onEdge = (q) => {
-        for (let k = 0; k < near.length; k += 2) {
-          const a = near[k], d = V.sub(near[k + 1], a), l2 = V.dot(d, d);
-          const t = l2 > 1e-12 ? Math.max(0, Math.min(1, V.dot(V.sub(q, a), d) / l2)) : 0;
-          if (V.dist(q, V.add(a, V.mul(d, t))) < tol) return true;
-        }
-        return false;
-      };
-      for (const sh of sd.shapes) {
-        const L = sh.allLines || sh.lines; sh.allLines = L;
-        const keep = [];
-        for (let k = 0; k + 5 < L.length; k += 6) {
-          const q = [(L[k] + L[k + 3]) / 2, (L[k + 1] + L[k + 4]) / 2, (L[k + 2] + L[k + 5]) / 2];
-          if (!onEdge(q)) for (let j = 0; j < 6; j++) keep.push(L[k + j]);
-        }
-        sh.lines = new Float32Array(keep);
-      }
-    }
-  }
   renderSketchLines() {
     const items = [];
     if (this.mode === 'sketch') {
