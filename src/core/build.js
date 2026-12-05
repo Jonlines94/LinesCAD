@@ -364,6 +364,24 @@ export function createBuilder(R, { oc } = {}) {
     } finally { SHAPES = keep; }
     return tools;
   }
+  // SketchUp: lines drawn on a part's face become edges of the part — every face they lie on is split
+  // along them (a loop or an edge-to-edge line makes a new face; the rest stay as lines on the face).
+  // The new edges are seams (coplanar faces either side), so later booleans keep them (see bool).
+  function imprintBody(body, wires) {
+    if (!body || !wires.length) return body;
+    const oc = R.getOC(), out = [];
+    let changed = false;
+    for (const s of solidsOf(body)) {
+      const sp = new oc.BRepAlgoAPI_Splitter(), la = occList([s]), lt = occList(wires);
+      try {
+        sp.SetArguments(la); sp.SetTools(lt); sp.Build();
+        if (sp.HasErrors() || !sp.IsDone()) { out.push(s); continue; }
+        const rs = solidsOf(R.cast(sp.Shape()));
+        if (rs.length === 1 && rs[0].wrapped.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_SOLID) { out.push(rs[0]); changed = true; } else out.push(s);
+      } catch { out.push(s); } finally { sp.delete(); la.delete(); lt.delete(); }
+    }
+    return changed ? compound(out) : body;
+  }
   function sketchCells(shapes, drawing, fr, baseFace, extraTools) {
     const oc = R.getOC();
     const plane = () => makePlane(fr);
@@ -959,7 +977,11 @@ export function createBuilder(R, { oc } = {}) {
       if (f.plane?.type === 'face' && body && f.plane.ref && fr.attached) { try { base = matchFace(body, f.plane.ref, true); if (base && base.geomType !== 'PLANE') base = null; } catch { base = null; } }
       let drawErr = null;
       if (hasRegion) { try { sketchEntry.drawing = sketchDrawing(sf); } catch (e) { drawErr = e; } }
-      try {
+      if (f.imprint && fr.attached && body) {
+        // drawn on the part: the lines are cut into its faces (no separate sketch areas)
+        body = imprintBody(body, sketchWires(shapes, fr));
+        sketchEntry.cells = []; sketchOut.cells = []; sketchOut.imprint = true;
+      } else try {
         const extra = () => {
           const out = [];
           for (const [id, o] of Object.entries(st.sketchCache)) {
@@ -972,7 +994,7 @@ export function createBuilder(R, { oc } = {}) {
         sketchEntry.cells = sketchCells(shapes, sketchEntry.drawing, fr, base, extra);
         sketchOut.cells = meshCells(sketchEntry.cells, base ? drawingFaces(sketchEntry.drawing, fr) : null);
       } catch (e) { if (globalThis.LCAD_DEBUG) console.log("cells:", e); sketchEntry.cells = []; sketchOut.cells = []; }
-      if (drawErr) throw drawErr; // display lines already captured
+      if (drawErr && !f.imprint) throw drawErr; // display lines already captured
     } else if (f.type === 'extrude') {
       const sc = st.sketchCache[f.sketch];
       if (!sc) throw new Error('Choose a sketch to extrude');

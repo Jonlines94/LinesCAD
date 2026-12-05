@@ -831,5 +831,30 @@ await test("a line on a face splits the area it closes with an earlier sketch's 
   assert.ok(Math.abs(vol(r.body) - vol(before.body) - 112) < 2, "only the piece beside the line is pulled: " + (vol(r.body) - vol(before.body)));
 });
 
+await test("lines drawn on a part's face are cut into it (SketchUp imprint): push/pull and erase work on the faces", () => {
+  const box = { id: "s1", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 16, cy: 10, w: 32, h: 20, r: 0 }] };
+  const ext = { id: "e1", type: "extrude", sketch: "s1", distance: 30, op: "join" };
+  const imp = { id: "s2", type: "sketch", imprint: true, plane: { type: "face", ref: { p: [16, 0, 15], n: [0, -1, 0] } }, shapes: [
+    { id: "c", kind: "circle", cx: 16, cy: 15, d: 12 },
+    { id: "l", kind: "poly", open: true, points: [[0, 10], [32, 10]] },
+    { id: "d", kind: "poly", open: true, points: [[5, 20], [10, 25]] }] };
+  const r = B.rebuild({ features: [box, ext, imp] }, { cache: false });
+  for (const [k, v] of Object.entries(r.results)) assert.ok(v.ok, k + ": " + v.error);
+  assert.ok(Math.abs(vol(r.body) - 19200) < 1e-6, "imprint adds no material");
+  const front = r.body.faces.filter((f) => Math.abs(f.center.y) < 1e-6).map((f) => Math.round(R.measureArea(f))).sort((a, b) => a - b);
+  assert.deepEqual(front, [5, 109, 315, 531]);
+  assert.equal(r.sketches.s2.cells.length, 0);
+  // push the upper half of the circle in by 5: only that face moves
+  const pp = { id: "p", type: "pushpull", face: { p: [16, 0, 17], n: [0, -1, 0], t: "PLANE", q: [16, 0, 18] }, distance: -5 };
+  const r2 = B.rebuild({ features: [box, ext, imp, pp] }, { cache: false });
+  assert.ok(r2.results.p.ok, r2.results.p.error);
+  assert.ok(Math.abs(vol(r.body) - vol(r2.body) - 5 * 108.6) < 2, "pushed " + (vol(r.body) - vol(r2.body)));
+  // the edge-to-edge line survives the cut as an edge between two flat faces; erasing it heals them
+  const er = { id: "x", type: "erase", edges: [{ p: [6.34, 0, 10], t: "LINE" }, { p: [25.66, 0, 10], t: "LINE" }] };
+  const r3 = B.rebuild({ features: [box, ext, imp, pp, er] }, { cache: false });
+  const n2 = r2.body.faces.filter((f) => Math.abs(f.center.y) < 1e-6).length, n3 = r3.body.faces.filter((f) => Math.abs(f.center.y) < 1e-6).length;
+  assert.ok(n3 < n2, `erase merged faces (${n2} → ${n3}) ` + (r3.results.x.error || ""));
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

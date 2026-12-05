@@ -1319,7 +1319,7 @@ export function installExtras(App, { host, VERSION }) {
       const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
       for (const f of this.doc.features.slice(0, until)) {
         if (f.type !== 'sketch' || f.suppressed || (used.has(f.id) && !f.show)) continue;
-        const sd = this.sketchData[f.id]; if (!sd?.frame) continue;
+        const sd = this.sketchData[f.id]; if (!sd?.frame || sd.imprint) continue; // drawn into the part: its faces are picked
         const hit = this.vp.rayPlane(e, sd.frame.o, sd.frame.n); if (!hit) continue;
         // a sketch lying on a face wins over that face
         if (best && hit.dist > best.dist + 1e-4 * Math.max(1, best.dist)) continue;
@@ -1661,9 +1661,9 @@ export function installExtras(App, { host, VERSION }) {
         this.vp.setMeasure(null);
         if (face != null) {
           this.mode = 'model'; this.draw = null; this.vp.setCursorPoint(null); this.vp.setLabels([]); this.hover = { face: -1, edge: -1 };
-          const same = this.coplanarSketch(md.faceInfo[face].n, a);
+          const same = this.lastImprintSketch(md.faceInfo[face].n, a);
           if (same) this.enterSketch(same, false, undefined, { keepView: true });
-          else this.createSketchOnFace(face, { keepView: true });
+          else this.createSketchOnFace(face, { keepView: true, imprint: true });
           if (!this.session) return;
           this.session.quick = true;
           this.editor.setTool('poly');
@@ -1729,9 +1729,9 @@ export function installExtras(App, { host, VERSION }) {
       // SketchUp-style: everything drawn on the same surface belongs together, so a shape drawn
       // where a visible sketch already lies is added to it (it splits that sketch's areas)
       const n = p ? this.vp.meshData.faceInfo[p.index].n : [0, 0, 1];
-      const same = this.coplanarSketch(n, at);
+      const same = p ? this.lastImprintSketch(n, at) : this.coplanarSketch(n, at);
       if (same) this.enterSketch(same, false, undefined, { keepView: true });
-      else if (p) this.createSketchOnFace(p.index, { keepView: true });
+      else if (p) this.createSketchOnFace(p.index, { keepView: true, imprint: true });
       else this.createSketchOnPlane('XY', 0, { keepView: true });
       if (!this.session) return;
       this.session.quick = true;
@@ -1741,6 +1741,17 @@ export function installExtras(App, { host, VERSION }) {
       this.setHint(`${TOOL_HINT[tool]} · Enter or P when done → Push/Pull it · Esc to finish`);
     },
 
+    // drawing on the part: the lines go into it at the end of the history (SketchUp has no history —
+    // what is drawn now acts on the part as it is now); only the drawing just made is added to
+    lastImprintSketch(n, at) {
+      const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+      const f = this.doc.features[until - 1];
+      if (!f || f.type !== 'sketch' || !f.imprint || f.suppressed) return null;
+      const fr = this.sketchData[f.id]?.frame; if (!fr) return null;
+      if (Math.abs(Math.abs(V.dot(fr.n, n)) - 1) > 1e-6) return null;
+      if (Math.abs(V.dot(V.sub(at, fr.o), fr.n)) > 1e-4 * Math.max(1, V.len(at))) return null;
+      return f.id;
+    },
     coplanarSketch(n, at) {
       // only a drawing nothing has been made from yet: once an area is pulled into a solid, new
       // lines belong on that solid's face (SketchUp), and must not reshuffle the old drawing's areas

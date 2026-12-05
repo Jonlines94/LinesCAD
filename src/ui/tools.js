@@ -841,7 +841,7 @@ export function installTools(App) {
       const face = o.face;
       this.endTool();
       // a sketch on that face holding the outline and an offset of it (SketchUp's offset leaves a ring area and an inner area)
-      this.createSketchOnFace(face, { keepView: true });
+      this.createSketchOnFace(face, { keepView: true, imprint: true });
       if (!this.session || !this.frame) return;
       // exact: the kernel offsets the face's real edges (arcs stay arcs) and it follows the face
       const f = this.editFeature();

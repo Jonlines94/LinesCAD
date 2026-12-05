@@ -40,7 +40,7 @@ async function rebuildMsg(msg) {
         transfer.push(lines.buffer);
         return { id: x.id, lines, error: x.error };
       }),
-      dof: s.dof,
+      dof: s.dof, imprint: !!s.imprint,
       cells: (s.cells || []).map((c) => { const tris = new Float32Array(c.tris); transfer.push(tris.buffer); return { tris, c: c.c, area: c.area, drawn: c.drawn }; }),
     };
   }
