@@ -1,0 +1,652 @@
+// 3D rack builder (Electronics → Network → Homelab → 3D rack): the homelab as a game. The rack and
+// everything in it is drawn in 3D from the same network data the 2D designer edits — rack shelves,
+// devices with their real front panels (the 2D "realistic" art used as a texture), patch leads that
+// plug into the actual ports, power cords, a desk for the machines that are not in the rack.
+// Press the power button and the lab boots: power LEDs, link lights, fans spinning up, live wall
+// power, temperatures, fan speeds and noise (labthermal). Drag devices between rack units, drag a
+// port to another port to patch a cable, pick parts from the library and click a free slot.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { el } from './forms.js';
+import { spec, MEDIA, devPorts, rj45, sfpN, NET_TYPES } from './netmodel.js';
+import { devGeom, devArt } from './elecart.js';
+import { RACKS, rackSize, rackUnits, rackable, rackIssues, autoRack, devDims, isComputer, hardware, UPS_MODELS, CPUS, OSES, osOf } from './homelab.js';
+import { labAutoAddress } from './labnet.js';
+import { LabSim, steady, envOf, ROOMS, LOADS, PANELS, COOLING, noiseWord } from './labthermal.js';
+
+const UH = 44.45; // one rack unit, mm
+const RAIL10 = 254, RAIL19 = 482.6;
+const DESK_H = 740;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const BODY = { uswitch: '#e6e8eb', router: '#eef0f2', ap: '#f4f5f6', modem: '#f1f2f4', pi: '#d8dadd', camera: '#f2f2f2', laptop: '#3b4047', printer: '#d9dcdf', patch10: '#2a2d31' };
+const heatCol = (t) => { const x = Math.max(0, Math.min(1, (t - 25) / 65)); const c = new THREE.Color(); c.setHSL(0.62 - 0.62 * x, 0.9, 0.5); return c; };
+
+export class Rack3D {
+  constructor(E) {
+    this.E = E;
+    this.sim = new LabSim();
+    this.heat = false;
+    this.host = el('div', { class: 'lab3d' });
+    this.hud = el('div', { class: 'lab3d-hud' });
+    this.tele = el('div', { class: 'lab3d-tele' });
+    this.tip = el('div', { class: 'lab3d-tip', hidden: true });
+    this.hintEl = el('div', { class: 'lab3d-hint' });
+    this.teleHead = el('div', { class: 'lab3d-th' }, el('b'), el('small'));
+    this.teleHead.addEventListener('click', () => { this.teleMin = !this.teleMin; this.teleUser = true; this.tele.classList.toggle('min', this.teleMin); this._occ = null; this._hudT = 0; this.viewOffset(); });
+    this.teleDyn = el('div'); this.teleSets = el('div', { class: 'lab3d-sets' });
+    this.tele.append(this.teleHead, this.teleDyn, this.teleSets);
+    this.host.append(this.hud, this.tele, this.tip, this.hintEl);
+    E.canvasWrap.insertBefore(this.host, E.svg.nextSibling);
+    this.objs = new Map(); // device id → {g, box, face, led, links:[], fans:[], ports:[]}
+    this.pickables = [];
+  }
+
+  // ------------------------------------------------------------------ lifecycle
+  get net() { return this.E.net; }
+  open() {
+    if (!this.renderer) this.init();
+    this.host.hidden = false; this.E.svg.style.visibility = 'hidden'; this.E.hint.hidden = true;
+    this.rebuild(true); this.resize();
+    this.last = performance.now();
+    const loop = (t) => { if (this.host.hidden) { this.raf = null; return; } this.raf = requestAnimationFrame(loop); this.frame(t); };
+    if (!this.raf) this.raf = requestAnimationFrame(loop);
+  }
+  close() { this.host.hidden = true; this.E.svg.style.visibility = ''; this.E.hint.hidden = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null; }
+  get isOpen() { return !!this.renderer && !this.host.hidden; }
+  init() {
+    const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    R.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
+    R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
+    this.host.prepend(R.domElement);
+    R.domElement.className = 'lab3d-c';
+    const S = this.scene = new THREE.Scene();
+    S.background = new THREE.Color('#20252c');
+    this.cam = new THREE.PerspectiveCamera(38, 1, 10, 30000);
+    S.add(new THREE.HemisphereLight('#dfe8f5', '#3a332c', 1.1));
+    const key = this.key = new THREE.DirectionalLight('#ffffff', 1.6);
+    key.position.set(1400, 2600, 2200); key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, { left: -2500, right: 2500, top: 2500, bottom: -2500, near: 100, far: 9000 });
+    key.shadow.bias = -0.0004;
+    S.add(key, key.target);
+    const fill = new THREE.DirectionalLight('#9fb6d8', 0.45); fill.position.set(-2000, 1200, 1500); S.add(fill);
+    this.world = new THREE.Group(); S.add(this.world);
+    const C = this.controls = new OrbitControls(this.cam, R.domElement);
+    C.enableDamping = true; C.dampingFactor = 0.12; C.maxPolarAngle = Math.PI * 0.53; C.minDistance = 250; C.maxDistance = 9000;
+    C.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.ray = new THREE.Raycaster();
+    // my pointer handlers run before OrbitControls' (registered on the canvas first via capture)
+    R.domElement.addEventListener('pointerdown', (e) => this.down(e), { capture: true });
+    window.addEventListener('pointermove', (e) => this.move(e));
+    window.addEventListener('pointerup', (e) => this.up(e));
+    R.domElement.addEventListener('pointerleave', () => { this.tip.hidden = true; this.hover = null; this.hoverPort = null; });
+    R.domElement.addEventListener('dblclick', (e) => { const h = this.pick(e); if (h?.dev) this.focus(h.dev); });
+    new ResizeObserver(() => this.resize()).observe(this.host);
+    this.texCache = new Map();
+  }
+  resize() {
+    if (!this.renderer) return;
+    const w = this.host.clientWidth || 800, h = this.host.clientHeight || 600;
+    this.renderer.setSize(w, h, false); this.cam.aspect = w / h;
+    this._vw = w; this._occ = null; this.viewOffset();
+  }
+  // keep the scene centred in the part of the view the missions and telemetry panels leave free
+  viewOffset() {
+    const w = this._vw || this.host.clientWidth, h = this.host.clientHeight;
+    const mis = this.E._mis?.box, misOn = !!mis && !mis.hidden;
+    // narrow view with the missions panel open: fold the telemetry away until asked for
+    if (misOn && w < 1150 && !this.teleUser && !this.teleMin) { this.teleMin = true; this.tele.classList.add('min'); this._hudT = 0; }
+    if (!misOn && !this.teleUser && this.teleMin) { this.teleMin = false; this.tele.classList.remove('min'); this._hudT = 0; }
+    this.E.canvasWrap.style.setProperty('--hud-h', `${this.hud.offsetHeight || 32}px`);
+    const right = this.teleMin ? 0 : (this.tele.offsetWidth || 0) + 10;
+    const left = misOn ? mis.offsetWidth + 14 : 0;
+    const key = `${w}|${h}|${left}|${right}`;
+    if (key === this._occ) return; this._occ = key;
+    const shift = (right - left) / 2;
+    if (Math.abs(shift) > 1 && w > left + right + 200) this.cam.setViewOffset(w, h, shift, 0, w, h); else this.cam.clearViewOffset();
+    this.cam.updateProjectionMatrix();
+  }
+
+  // ------------------------------------------------------------------ scene
+  layout() {
+    const net = this.net, r = net.rack?.model ? RACKS[net.rack.model] : null;
+    const ten = r?.w === 10;
+    const small = !r || r.u <= 12;
+    const railW = ten ? RAIL10 : RAIL19, inner = ten ? 222 : 450, outer = ten ? 290 : 600;
+    const depth = r ? (ten ? r.depth : r.depth) : 0;
+    const base = small ? DESK_H : 0;
+    const plinth = r ? (ten ? 18 : 60) : 0;
+    const H = r ? r.u * UH + plinth * 2 : 0;
+    const deskX0 = small ? -Math.max(450, outer / 2 + 150) : outer / 2 + 250;
+    const deskW = small ? 2600 : 2000;
+    return { r, ten, railW, inner, outer, depth, base, plinth, H, deskX0, deskW, deskZ0: 250, deskD: 750, small };
+  }
+  slotY(u) { const L = this.L; return L.base + L.plinth + (u - 1) * UH; }
+
+  rebuild(fitCam) {
+    if (!this.renderer) return;
+    const net = this.net;
+    for (const o of this.world.children.slice()) { this.world.remove(o); o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.material && !m.material.userData?.keep) [].concat(m.material).forEach((x) => x.dispose()); }); }
+    this.objs.clear(); this.pickables = []; this.cables = []; this.portHits = [];
+    this.S = steady(net); this.peak = steady(net, { load: 'stress' });
+    const L = this.L = this.layout();
+    this.buildRoom(L);
+    if (L.r) this.buildRack(L);
+    // devices
+    const off = net.devices.filter((d) => !(d.rackU && L.r) && d.type !== 'internet');
+    let dx = L.small ? L.outer / 2 + 200 : L.deskX0 + 160, row = 0;
+    const deskEnd = L.deskX0 + L.deskW - 120;
+    for (const d of net.devices) {
+      if (d.type === 'internet') { this.addDevice(d, { wall: true }); continue; }
+      if (d.rackU && L.r) { this.addDevice(d, { rack: true }); continue; }
+    }
+    for (const d of off) {
+      const [w, , dep] = this.size(d, false);
+      if (dx + w > deskEnd) { dx = L.small ? L.outer / 2 + 200 : L.deskX0 + 160; row++; }
+      this.addDevice(d, { x: dx + w / 2, z: -60 - row * 280 - (dep > 300 ? 0 : 0), y: L.base > 0 || true ? DESK_H : 0 });
+      dx += w + 70;
+    }
+    this.buildCables();
+    this.buildPower();
+    if (fitCam || !this._camSet) this.fitCamera();
+    this.applySel();
+  }
+  buildRoom(L) {
+    const mat = (c, r = 0.9, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000), mat('#3b3f45', 0.95));
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.world.add(floor);
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(20000, 6000), mat('#4b525b', 1));
+    wall.position.set(0, 3000, -Math.max(L.depth, 600) - 450); wall.receiveShadow = true; this.world.add(wall);
+    this.wallZ = wall.position.z;
+    // desk: top + legs
+    const desk = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.BoxGeometry(L.deskW, 30, L.deskD), mat('#8a6a4a', 0.7));
+    top.position.set(L.deskX0 + L.deskW / 2, DESK_H - 15, L.deskZ0 - L.deskD / 2); top.castShadow = top.receiveShadow = true; desk.add(top);
+    for (const [x, z] of [[L.deskX0 + 40, L.deskZ0 - 40], [L.deskX0 + L.deskW - 40, L.deskZ0 - 40], [L.deskX0 + 40, L.deskZ0 - L.deskD + 40], [L.deskX0 + L.deskW - 40, L.deskZ0 - L.deskD + 40]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(40, DESK_H - 30, 40), mat('#2b2e33', 0.6, 0.4)); leg.position.set(x, (DESK_H - 30) / 2, z); leg.castShadow = true; desk.add(leg);
+    }
+    this.world.add(desk);
+    // wall socket + power strip
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(320, 40, 55), mat('#e9ebee', 0.5));
+    this.stripPos = new THREE.Vector3(L.small ? L.deskX0 + 260 : -L.outer / 2 - 300, L.small ? DESK_H + 20 : 20, L.small ? L.deskZ0 - L.deskD + 80 : -150);
+    strip.position.copy(this.stripPos); strip.castShadow = true; this.world.add(strip);
+    const sock = new THREE.Mesh(new THREE.BoxGeometry(86, 86, 10), mat('#f4f4f4', 0.4));
+    sock.position.set(this.stripPos.x - 400, 300, this.wallZ + 5); this.world.add(sock);
+    this.sockPos = sock.position.clone();
+    this.world.add(this.tube([this.stripPos.clone().add(new THREE.Vector3(-160, 0, 0)), new THREE.Vector3(this.stripPos.x - 260, L.small ? 0 + 5 : 5, this.stripPos.z), new THREE.Vector3(this.sockPos.x, 5, this.wallZ + 30), this.sockPos.clone().add(new THREE.Vector3(0, 0, 10))], 4, '#1a1c1f'));
+  }
+  buildRack(L) {
+    const g = new THREE.Group();
+    const metal = new THREE.MeshStandardMaterial({ color: '#202327', roughness: 0.45, metalness: 0.6 });
+    const H = L.H, D = L.depth, ow = L.outer;
+    const post = (x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(22, H, 22), metal); m.position.set(x, L.base + H / 2, z); m.castShadow = true; g.add(m); };
+    for (const x of [-ow / 2 + 11, ow / 2 - 11]) for (const z of [-11, -D + 11]) post(x, z);
+    for (const y of [L.base + 8, L.base + H - 8]) { const p = new THREE.Mesh(new THREE.BoxGeometry(ow, 16, D), metal); p.position.set(0, y, -D / 2); p.castShadow = p.receiveShadow = true; g.add(p); }
+    // front rails with holes and U numbers
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = Math.round(L.r.u * 3 * 22);
+    const c = cv.getContext('2d'); c.fillStyle = '#c9ced4'; c.fillRect(0, 0, 64, cv.height);
+    for (let u = 0; u < L.r.u; u++) for (let k = 0; k < 3; k++) { const y = cv.height - (u * 66 + k * 22 + 11); c.fillStyle = '#1a1c1f'; c.fillRect(34, y - 6, 12, 12); }
+    c.fillStyle = '#3a3f46'; c.font = 'bold 18px Segoe UI, Arial'; c.textAlign = 'center';
+    for (let u = 1; u <= L.r.u; u++) c.fillText(String(u), 15, cv.height - ((u - 1) * 66 + 26));
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const railMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.5 });
+    const railH = L.r.u * UH;
+    for (const s of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(18, railH, 3), [metal, metal, metal, metal, railMat, metal]);
+      rail.position.set(s * (L.railW / 2 - 9), L.base + L.plinth + railH / 2, 2); if (s > 0) rail.scale.x = -1; g.add(rail);
+    }
+    // panels
+    const env = envOf(this.net);
+    if (env.panels !== 'open') {
+      const glass = new THREE.MeshStandardMaterial({ color: '#1c242c', transparent: true, opacity: 0.38, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+      for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(D - 22, H - 30), glass); p.rotation.y = Math.PI / 2; p.position.set(s * (ow / 2 - 2), L.base + H / 2, -D / 2); p.userData.noPick = true; g.add(p); }
+      if (env.panels === 'closed') { const door = new THREE.Mesh(new THREE.PlaneGeometry(ow - 10, H - 20), glass.clone()); door.material.opacity = 0.18; door.position.set(0, L.base + H / 2, 34); door.userData.noPick = true; g.add(door); }
+    }
+    // free slot hit targets (for placing from the library / dropping)
+    this.rackGroup = g; this.world.add(g);
+  }
+  // physical box of a device: [w, h, d]
+  size(d, inRack) {
+    const L = this.L;
+    let [w, h, dep] = devDims(d);
+    const rs = rackSize(d);
+    if (inRack && rs.u) { w = L.ten ? 222 : 440; h = rs.u * UH - 1.5; dep = Math.min(dep || 300, L.depth - 40); }
+    if (inRack && rs.shelf) h = Math.min(h, rs.shelf * UH - 6);
+    if (d.type === 'internet') return [140, 140, 30];
+    return [Math.max(30, w), Math.max(10, h), Math.max(10, dep)];
+  }
+  faceTexture(d) {
+    const key = `${d.type}|${d.ports ?? ''}|${d.model ?? ''}|${this.usedPorts(d).join(',')}`;
+    if (this.texCache.has(key)) return this.texCache.get(key);
+    const g = devGeom(d), rail = !!rackSize(d).u && d.type !== 'uswitch';
+    const ex = rail ? 9 : 0, w = g.w + ex * 2, h = g.h;
+    const ports = new Map(this.usedPorts(d).map((p) => [p, { mbps: 1000 }]));
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * 4}" height="${h * 4}" viewBox="${-g.w / 2 - ex} ${-h / 2} ${w} ${h}">${devArt(d, { ports })}</svg>`;
+    const cv = document.createElement('canvas'); cv.width = Math.min(2048, w * 4); cv.height = Math.min(1024, h * 4);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const img = new Image();
+    img.onload = () => { const c = cv.getContext('2d'); c.drawImage(img, 0, 0, cv.width, cv.height); tex.needsUpdate = true; };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    const out = { tex, g, ex, vw: w, vh: h, rail };
+    this.texCache.set(key, out);
+    return out;
+  }
+  usedPorts(d) { return this.net.links.flatMap((l) => (l.media === 'wifi' ? [] : [l.a === d.id ? l.pa : null, l.b === d.id ? l.pb : null])).filter(Boolean); }
+
+  addDevice(d, at) {
+    const L = this.L, grp = new THREE.Group();
+    const inRack = !!at.rack;
+    const [w, h, dep] = this.size(d, inRack);
+    const o = { d, g: grp, ports: [], fans: [], leds: [], inRack, w, h, dep };
+    let x = 0, y = 0, zFront = 0;
+    if (at.rack) {
+      const n = rackUnits(d), top = +d.rackU, y0 = this.slotY(top - n + 1);
+      if (rackSize(d).u) { y = y0 + 0.75; zFront = 0; }
+      else { // shelf
+        const sh = new THREE.Mesh(new THREE.BoxGeometry(L.inner + 30, 3, Math.min(L.depth - 40, L.ten ? 250 : 420)), new THREE.MeshStandardMaterial({ color: '#2a2e33', roughness: 0.5, metalness: 0.6 }));
+        sh.position.set(0, y0 + 1.5, -sh.geometry.parameters.depth / 2 - 2); sh.castShadow = sh.receiveShadow = true; grp.add(sh);
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(L.railW, rackUnits(d) * UH - 2, 2.5), new THREE.MeshStandardMaterial({ color: '#2a2e33', roughness: 0.5, metalness: 0.6 }));
+        lip.position.set(0, y0 + (rackUnits(d) * UH) / 2, 1.5); lip.visible = false; grp.add(lip); // ears (hidden: keeps the front clear)
+        y = y0 + 3; zFront = -8;
+      }
+    } else if (at.wall) { x = (this.sockPos?.x ?? -800) - 300; y = 220; zFront = this.wallZ + 30; }
+    else { x = at.x; y = at.y; zFront = at.z; }
+    const bodyCol = BODY[d.type] || (d.type === 'nas' || d.type === 'ups' ? '#1d2024' : '#2c3036');
+    const sideMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.55, metalness: d.type === 'pi' || BODY[d.type] ? 0.05 : 0.45 });
+    const ft = d.type === 'internet' ? null : this.faceTexture(d);
+    const faceMat = new THREE.MeshStandardMaterial({ map: ft?.tex || null, color: ft ? '#ffffff' : bodyCol, roughness: 0.6, metalness: 0.2 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, dep), [sideMat, sideMat, sideMat, sideMat, faceMat, sideMat]);
+    box.position.set(x, y + h / 2, zFront - dep / 2); box.castShadow = box.receiveShadow = true;
+    box.userData = { dev: d.id };
+    grp.add(box); this.pickables.push(box);
+    o.box = box; o.mats = [sideMat, faceMat]; o.front = zFront; o.cx = x; o.y = y;
+    // rack ears beyond the body for rail gear
+    let fw = w;
+    if (ft?.rail && inRack) { fw = L.railW; const ear = new THREE.Mesh(new THREE.PlaneGeometry(fw, h), faceMat); ear.position.set(x, y + h / 2, zFront + 0.6); ear.userData = { dev: d.id }; grp.add(ear); this.pickables.push(ear); }
+    else if (ft?.rail) fw = w * (ft.vw / ft.g.w);
+    // ports (hit targets + world positions)
+    if (ft && ft.g.port) {
+      for (let p = 1; p <= devPorts(d); p++) {
+        const [px, py] = ft.g.port(p);
+        const X = x + ((px - (-ft.g.w / 2 - ft.ex)) / ft.vw - 0.5) * fw, Y = y + h / 2 - ((py + ft.vh / 2) / ft.vh - 0.5) * h;
+        const pos = new THREE.Vector3(X, Y, zFront + 1);
+        o.ports[p] = pos;
+        const hit = new THREE.Mesh(new THREE.BoxGeometry(Math.max(10, fw / ft.vw * 12), Math.max(9, h / ft.vh * 11), 6), new THREE.MeshBasicMaterial({ color: '#39d0ff', transparent: true, opacity: 0, depthWrite: false }));
+        hit.position.copy(pos).add(new THREE.Vector3(0, 0, 3)); hit.userData = { dev: d.id, port: p };
+        grp.add(hit); this.portHits.push(hit);
+      }
+    }
+    // power LED
+    if (d.type !== 'internet' && !(d.type === 'patch' || d.type === 'patch10')) {
+      const led = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 8), new THREE.MeshStandardMaterial({ color: '#222', emissive: '#000', emissiveIntensity: 2 }));
+      led.position.set(x + (ft?.rail ? fw / 2 - 22 : w / 2 - 10), y + h - Math.min(9, h * 0.25), zFront + 1.5); grp.add(led); o.led = led;
+    }
+    // link lights over used ports
+    for (const p of this.usedPorts(d)) {
+      if (!o.ports[p]) continue;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(3, 2, 1.2), new THREE.MeshStandardMaterial({ color: '#111', emissive: '#000', emissiveIntensity: 2.5 }));
+      m.position.copy(o.ports[p]).add(new THREE.Vector3(3.5, 6.5, 0.5)); grp.add(m); o.leds.push(m);
+    }
+    // fans: rear grilles (top for a Pi's active cooler)
+    const cool = COOLING[d.type] || (d.type === 'poeswitch' ? { fans: [[40], [40]] } : d.type === 'ups' ? { fans: [[60]] } : null);
+    if (cool) {
+      const n = Math.min(cool.fans.length, 3), mm = Math.min(cool.fans[0][0], h - 4, w / n - 6);
+      for (let i = 0; i < n; i++) {
+        const fg = new THREE.Group();
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(mm * 0.17, mm * 0.17, 3, 14), new THREE.MeshStandardMaterial({ color: '#15171a' }));
+        hub.rotation.x = Math.PI / 2; fg.add(hub);
+        for (let b = 0; b < 5; b++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(mm * 0.42, mm * 0.14, 1), new THREE.MeshStandardMaterial({ color: '#202327' })); bl.position.x = mm * 0.25; const piv = new THREE.Group(); piv.rotation.z = b * Math.PI * 2 / 5; bl.rotation.x = 0.35; piv.add(bl); fg.add(piv); }
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(mm * 0.48, 1.4, 6, 24), new THREE.MeshStandardMaterial({ color: '#3a3f46', metalness: 0.5 })); fg.add(ring);
+        if (d.type === 'pi') { fg.rotation.x = -Math.PI / 2; fg.position.set(x, y + h + 2, zFront - dep / 2); }
+        else { fg.rotation.y = Math.PI; fg.position.set(x + (i - (n - 1) / 2) * (w / n), y + h / 2, zFront - dep - 1.5); }
+        grp.add(fg); o.fans.push(fg);
+      }
+    }
+    o.rear = new THREE.Vector3(x, y + h * 0.5, zFront - dep);
+    this.world.add(grp);
+    this.objs.set(d.id, o);
+  }
+
+  tube(pts, r, col, seg = 48) {
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const m = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, r, 7, false), new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 }));
+    m.castShadow = true; return m;
+  }
+  // patch leads: out of the port, sag between the ends, along the desk/floor to off-rack devices
+  buildCables() {
+    for (const l of this.net.links) {
+      if (l.media === 'wifi') continue;
+      const A = this.objs.get(l.a), B = this.objs.get(l.b); if (!A || !B) continue;
+      const pa = A.ports[l.pa] || new THREE.Vector3(A.cx, A.y + A.h / 2, A.front), pb = B.ports[l.pb] || new THREE.Vector3(B.cx, B.y + B.h / 2, B.front);
+      const out = (p) => p.clone().add(new THREE.Vector3(0, -6, 32));
+      const pts = [pa, out(pa)];
+      const dist = pa.distanceTo(pb);
+      if (A.inRack && B.inRack) {
+        const mid = pa.clone().lerp(pb, 0.5); mid.z += 55 + dist * 0.05; mid.y = Math.min(pa.y, pb.y) - 20 - dist * 0.12;
+        const side = (Math.abs(pa.x - pb.x) < 60 ? 1 : 0) * (this.L.railW / 2 - 30) * (pa.x < 0 ? -1 : 1);
+        if (side) mid.x = side;
+        pts.push(mid);
+      } else {
+        const low = (p, o) => new THREE.Vector3(p.x, (o.inRack ? this.L.base : DESK_H) + 6, Math.max(p.z + 40, this.L.deskZ0 - 120));
+        const ra = low(pa, A), rb = low(pb, B);
+        if (A.inRack && !this.L.small) ra.y = 6; if (B.inRack && !this.L.small) rb.y = 6;
+        pts.push(ra, rb);
+      }
+      pts.push(out(pb), pb);
+      const col = MEDIA[l.media]?.colour || '#2f6fd0';
+      const t = this.tube(pts, l.media === 'os2' || l.media === 'fibre' ? 1.6 : 2.6, col);
+      t.userData = { link: l.id }; this.world.add(t); this.pickables.push(t); this.cables.push(t);
+      for (const p of [pa, pb]) { const boot = new THREE.Mesh(new THREE.BoxGeometry(11.5, 9, 22), new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, transparent: true, opacity: 0.92 })); boot.position.copy(p).add(new THREE.Vector3(0, 0, 10)); boot.userData = { link: l.id }; this.world.add(boot); this.pickables.push(boot); }
+    }
+  }
+  // power cords from the back of each device to its UPS or the power strip
+  buildPower() {
+    for (const o of this.objs.values()) {
+      const d = o.d;
+      const t = spec(d); if (d.type === 'internet' || t.passive || (t.pd && d.powered !== 'adapter') || ['mobile', 'laptop'].includes(d.type)) continue;
+      const ups = d.ups && this.objs.get(d.ups);
+      const to = ups ? ups.rear.clone().add(new THREE.Vector3(0, -ups.h * 0.2, 0)) : this.stripPos.clone().add(new THREE.Vector3(80 - 40 * (this._pc = ((this._pc || 0) + 1) % 5), 22, -10));
+      const from = o.rear.clone();
+      const a = from.clone().add(new THREE.Vector3(0, -10, -30)), b = to.clone().add(new THREE.Vector3(0, 0, -30));
+      const floorY = Math.min(a.y, b.y) - 40;
+      const m1 = a.clone(); m1.y = floorY; const m2 = b.clone(); m2.y = floorY;
+      this.world.add(this.tube([from, a, m1, m2, b, to], 2.4, '#141618', 40));
+    }
+  }
+
+  fitCamera() {
+    const L = this.L;
+    const cy = L.r ? L.base + L.H / 2 + (L.small ? 40 : 0) : DESK_H + 150;
+    const tx = L.r ? (L.small ? 90 : 250) : L.deskX0 + 1000;
+    this.controls.target.set(tx, cy, -120);
+    const span = L.r ? Math.max(L.H * 1.35, L.small ? 820 : 1200) : 1300;
+    this.cam.position.set(tx + span * 0.35, cy + span * 0.38, span * 1.75);
+    this.controls.update(); this._camSet = true;
+  }
+  focus(id) {
+    const o = this.objs.get(id); if (!o) return;
+    const c = new THREE.Vector3(o.cx, o.y + o.h / 2, o.front - o.dep / 2);
+    const off = this.cam.position.clone().sub(this.controls.target).setLength(Math.max(450, o.w * 2.2));
+    this.controls.target.copy(c); this.cam.position.copy(c).add(off); this.controls.update();
+  }
+
+  // ------------------------------------------------------------------ interaction
+  ndc(e) { const r = this.renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); }
+  pick(e) {
+    this.ray.setFromCamera(this.ndc(e), this.cam);
+    const hp = this.ray.intersectObjects(this.portHits, false)[0];
+    const hits = this.ray.intersectObjects(this.pickables, false).filter((h) => !h.object.userData.noPick);
+    const h = hits[0];
+    if (hp && (!h || hp.distance <= h.distance + 8)) return { dev: hp.object.userData.dev, port: hp.object.userData.port, point: hp.point };
+    if (!h) return null;
+    return { dev: h.object.userData.dev, link: h.object.userData.link, point: h.point };
+  }
+  // the rack unit under the pointer (on the plane of the rack front)
+  slotAt(e) {
+    const L = this.L; if (!L.r) return null;
+    this.ray.setFromCamera(this.ndc(e), this.cam);
+    const p = new THREE.Vector3();
+    if (!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), p)) return null;
+    if (Math.abs(p.x) > L.outer / 2 + 120) return { out: true, p };
+    const u = Math.floor((p.y - L.base - L.plinth) / UH) + 1;
+    return { u: Math.max(1, Math.min(L.r.u, u)), p, inside: u >= 1 && u <= L.r.u };
+  }
+  fits(d, top) {
+    const prev = d.rackU; d.rackU = top;
+    const errs = rackIssues(this.net).filter((i) => i.ids?.includes(d.id));
+    if (prev === undefined) delete d.rackU; else d.rackU = prev;
+    return errs;
+  }
+  down(e) {
+    if (e.button !== 0) return;
+    const E = this.E;
+    // placing a part from the library
+    if (E.place?.kind === 'dev' || (E.place && !E.place.kind)) {
+      e.stopImmediatePropagation(); e.preventDefault();
+      const s = this.slotAt(e), type = E.place.type;
+      const d = E.addDevice(type, [Math.round(Math.random() * 400), Math.round(Math.random() * 300)]);
+      if (s && s.inside && rackable(d)) {
+        const n = rackUnits(d), top = Math.min(this.L.r.u, s.u + n - 1);
+        const errs = this.fits(d, top);
+        if (errs.length) { E.app.toast(errs[0].msg, 'warn'); } else d.rackU = top;
+      }
+      E.sel = new Set([d.id]); if (!e.shiftKey) { E.place = null; E.renderLib(); }
+      E.commit();
+      return;
+    }
+    const h = this.pick(e);
+    if (!h) return; // orbit
+    e.stopImmediatePropagation(); e.preventDefault();
+    this.downAt = [e.clientX, e.clientY];
+    if (h.port) { this.wire = { dev: h.dev, port: h.port, from: this.objs.get(h.dev).ports[h.port] }; return; }
+    if (h.link) { E.sel = new Set([h.link]); E.renderProps(); E.app.renderRibbon(); this.applySel(); return; }
+    if (h.dev) {
+      E.sel = new Set([h.dev]); E.renderProps(); E.app.renderRibbon(); this.applySel();
+      const d = this.net.devices.find((x) => x.id === h.dev);
+      if (d && rackable(d) && this.L.r) this.drag = { d, start: d.rackU, moved: false };
+    }
+  }
+  move(e) {
+    if (!this.isOpen) return;
+    if (this.wire) { this.drawWire(e); return; }
+    if (this.drag) {
+      if (!this.drag.moved && Math.hypot(e.clientX - this.downAt[0], e.clientY - this.downAt[1]) < 5) return;
+      this.drag.moved = true;
+      const s = this.slotAt(e); this.showGhost(this.drag.d, s); return;
+    }
+    if (e.target !== this.renderer.domElement) return;
+    if (this.E.place) { const s = this.slotAt(e); this.showGhost({ type: this.E.place.type, id: '_new' }, s && s.inside ? s : null); this.hint(`Click a free rack unit to install the ${NET_TYPES[this.E.place.type]?.label || 'part'} — or anywhere else to put it on the desk`); return; }
+    const h = this.pick(e);
+    this.hover = h; this.hoverPort = h?.port ? h : null;
+    this.renderer.domElement.style.cursor = h?.port ? 'crosshair' : h?.dev || h?.link ? 'pointer' : 'grab';
+    this.showTip(e, h);
+  }
+  up(e) {
+    if (!this.isOpen) return;
+    if (this.wire) {
+      const h = this.pick(e), W = this.wire; this.wire = null; this.clearWire();
+      if (h?.port && h.dev !== W.dev) this.patch(W.dev, W.port, h.dev, h.port);
+      else if (h?.port && h.dev === W.dev && h.port !== W.port) this.E.app.toast('Looping a device back into itself does nothing', 'warn');
+      return;
+    }
+    if (this.drag) {
+      const D = this.drag; this.drag = null; this.clearGhost();
+      if (!D.moved) return;
+      const s = this.slotAt(e), d = D.d;
+      if (!s || s.out) { if (d.rackU) { delete d.rackU; this.E.app.toast(`${d.name} taken out of the rack`, 'info'); this.E.commit(); } return; }
+      const n = rackUnits(d), top = Math.min(this.L.r.u, s.u + n - 1);
+      const errs = this.fits(d, top);
+      if (errs.length) { this.E.app.toast(errs[0].msg, 'warn'); return; }
+      if (d.rackU !== top) { d.rackU = top; this.E.commit(); }
+    }
+  }
+  patch(a, pa, b, pb) {
+    const net = this.net, E = this.E;
+    const taken = (id, p) => net.links.some((l) => l.media !== 'wifi' && ((l.a === id && l.pa === p) || (l.b === id && l.pb === p)));
+    const A = net.devices.find((x) => x.id === a), B = net.devices.find((x) => x.id === b);
+    if (taken(a, pa) || taken(b, pb)) { E.app.toast('That port already has a cable — unplug it first (click the cable, Delete)', 'warn'); return; }
+    if (net.links.some((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a))) { E.app.toast(`${A.name} and ${B.name} are already connected`, 'warn'); return; }
+    const kA = pa <= rj45(A) ? 'rj45' : 'sfp', kB = pb <= rj45(B) ? 'rj45' : 'sfp';
+    let media = kA === 'sfp' && kB === 'sfp' ? 'fibre' : (spec(A).speed || 1000) >= 10000 && (spec(B).speed || 1000) >= 10000 ? 'cat6a' : 'cat6';
+    if ((kA === 'sfp') !== (kB === 'sfp')) media = 'cat6a'; // SFP+ to RJ45 module
+    if (A.type === 'modem' && pa > rj45(A)) media = 'os2';
+    const l = { id: `l${Date.now().toString(36)}`, a, b, media, pa, pb, len: this.L.small ? 0.5 : 1 };
+    net.links.push(l); labAutoAddress(net); E.sel = new Set([l.id]); E.commit();
+    E.app.toast(`Patched ${A.name} port ${pa} → ${B.name} port ${pb}`, 'info');
+  }
+  drawWire(e) {
+    this.clearWire();
+    this.ray.setFromCamera(this.ndc(e), this.cam);
+    const p = new THREE.Vector3(); const W = this.wire;
+    const h = this.pick(e);
+    const end = h?.port ? this.objs.get(h.dev).ports[h.port] : (this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(W.from.z + 40)), p) ? p : W.from);
+    const mid = W.from.clone().lerp(end, 0.5); mid.z += 50; mid.y -= 30;
+    this.wireMesh = this.tube([W.from, W.from.clone().add(new THREE.Vector3(0, 0, 30)), mid, end.clone().add(new THREE.Vector3(0, 0, 30)), end], 2.6, h?.port && h.dev !== W.dev ? '#2fd27a' : '#2f6fd0', 32);
+    this.world.add(this.wireMesh);
+    this.hint(h?.port && h.dev !== W.dev ? `Release to patch into ${this.net.devices.find((x) => x.id === h.dev)?.name} port ${h.port}` : 'Drag to a free port on another device');
+  }
+  clearWire() { if (this.wireMesh) { this.world.remove(this.wireMesh); this.wireMesh.geometry.dispose(); this.wireMesh = null; } }
+  showGhost(d, s) {
+    this.clearGhost();
+    const L = this.L; if (!s || !L.r) return;
+    if (s.out) { this.hint('Release to take it out of the rack (it goes on the desk)'); return; }
+    const n = rackUnits(d) || 1, top = Math.min(L.r.u, s.u + n - 1);
+    const real = this.net.devices.find((x) => x.id === d.id);
+    const errs = real ? this.fits(real, top) : (rackable(d) ? this.fitsNew(d, top) : [{ msg: 'Not a rack-mount part — it goes on the desk' }]);
+    const g = new THREE.Mesh(new THREE.BoxGeometry(L.railW, n * UH - 2, 40), new THREE.MeshBasicMaterial({ color: errs.length ? '#ff4d4d' : '#3ddc84', transparent: true, opacity: 0.32, depthWrite: false }));
+    g.position.set(0, this.slotY(top - n + 1) + (n * UH) / 2, 25); this.world.add(g); this.ghost = g;
+    this.hint(errs.length ? `✗ ${errs[0].msg}` : `U${top - n + 1}${n > 1 ? `–U${top}` : ''}: release to install here`);
+  }
+  fitsNew(d, top) { const tmp = { ...d, id: '_new', name: NET_TYPES[d.type]?.label || 'Part' }; this.net.devices.push(tmp); const e = this.fits(tmp, top); this.net.devices.pop(); return e; }
+  clearGhost() { if (this.ghost) { this.world.remove(this.ghost); this.ghost.geometry.dispose(); this.ghost = null; } }
+  showTip(e, h) {
+    if (!h || this.drag || this.wire) { this.tip.hidden = true; if (!this.wire && !this.drag) this.hint(); return; }
+    const r = this.host.getBoundingClientRect();
+    let html = '';
+    if (h.link) { const l = this.net.links.find((x) => x.id === h.link); const A = this.net.devices.find((x) => x.id === l?.a), B = this.net.devices.find((x) => x.id === l?.b); html = `<b>${MEDIA[l?.media]?.label || 'Cable'}</b><br>${esc(A?.name)} ${l?.pa ? `#${l.pa}` : ''} ↔ ${esc(B?.name)} ${l?.pb ? `#${l.pb}` : ''}<br><small>Click to select · Delete unplugs it</small>`; }
+    else {
+      const d = this.net.devices.find((x) => x.id === h.dev); if (!d) return;
+      const s = this.sim.st.get(d.id), st = this.lastS?.devs.get(d.id);
+      html = `<b>${esc(d.name)}</b> <small>${esc(NET_TYPES[d.type]?.label || '')}</small>`;
+      if (h.port) html += `<br>Port ${h.port}${this.usedPorts(d).includes(h.port) ? ' (in use)' : ' — drag to another port to patch a cable'}`;
+      if (isComputer(d)) { const hw = hardware(d); html += `<br><small>${esc(CPUS[hw.cpu]?.label)} · ${hw.ram} GB · ${esc(OSES[osOf(d)]?.label || 'no OS')}</small>`; }
+      if (this.sim.on && s) html += `<br>${phaseText(s)} · ${Math.round(s.wall)} W${isComputer(d) ? ` · CPU ${Math.round(s.temp)} °C · fan ${Math.round(s.fan * 100)} %` : ''}`;
+      else if (st && st.kind !== 'off') html += `<br><small>At this load: ${Math.round(st.wall)} W${isComputer(d) ? `, CPU ≈ ${Math.round(st.temp)} °C` : ''}</small>`;
+      if (!h.port) html += `<br><small>${d.rackU ? `U${d.rackU} · drag up/down to move, out to the side to unrack` : rackable(d) && this.L.r ? 'Drag into the rack to install it' : ''}</small>`;
+    }
+    this.tip.innerHTML = html; this.tip.hidden = false;
+    this.tip.style.left = `${Math.min(r.width - 260, e.clientX - r.left + 16)}px`; this.tip.style.top = `${e.clientY - r.top + 14}px`;
+  }
+  hint(t) { this.hintEl.textContent = t || (this.L?.r ? 'Drag to orbit · right-drag pans · wheel zooms · drag a device to another U · drag from a port to another port to patch · pick a part on the left and click a free U' : 'Choose a rack (top bar) to start building — or browse the desk'); }
+  applySel() {
+    for (const o of this.objs.values()) { const s = this.E.sel.has(o.d.id); o.mats[0].emissive?.set(s ? '#1d4fa0' : '#000000'); o.mats[0].emissiveIntensity = s ? 0.55 : 1; }
+    for (const c of this.cables || []) { const s = this.E.sel.has(c.userData.link); c.material.emissive.set(s ? '#ffd33a' : '#000'); c.material.emissiveIntensity = s ? 0.6 : 1; }
+    this.renderHud();
+  }
+
+  // ------------------------------------------------------------------ frame
+  frame(t) {
+    const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
+    this.controls.update();
+    const S = this.sim.step(this.net, dt, this.S || (this.S = steady(this.net)));
+    this.lastS = S;
+    const blink = (hz) => Math.floor(t / 1000 * hz) % 2 === 0;
+    for (const o of this.objs.values()) {
+      const s = this.sim.st.get(o.d.id); if (!s) continue;
+      if (o.led) {
+        const ph = s.phase, m = o.led.material;
+        const c = ph === 'off' ? null : ph === 'running' || ph === 'on' ? (s.throttle > 0.02 && blink(2) ? '#ff9a2a' : '#35f07a') : ph === 'post' || ph === 'boot' ? (blink(3) ? '#ffb23a' : null) : (blink(1.5) ? '#ff3b30' : null);
+        m.color.set(c || '#222'); m.emissive.set(c || '#000');
+      }
+      const live = s.phase === 'running' || s.phase === 'on' || s.phase === 'boot';
+      for (const m of o.leds) { const on = live && (Math.random() < 0.7 || !this.sim.on); m.material.emissive.set(on ? '#3dff7a' : '#000'); m.material.color.set(on ? '#3dff7a' : '#111'); }
+      for (const f of o.fans) f.children.forEach((c, i) => { if (i > 0 && c.type === 'Group') c.rotation.z += s.fan * dt * 40; });
+      for (const f of o.fans) f.rotation.z += 0; // keep
+      // heat view: whole case glows at CPU / board temperature
+      const tint = this.heat && s ? heatCol(s.temp) : null;
+      if (!this.E.sel.has(o.d.id)) { o.mats[0].emissive.set(tint || '#000'); o.mats[0].emissiveIntensity = tint ? 0.65 : 1; }
+      o.mats[1].emissive.set(tint || '#000'); o.mats[1].emissiveIntensity = tint ? 0.35 : 1;
+    }
+    this.renderer.render(this.scene, this.cam);
+    if (!this._hudT || t - this._hudT > 250) { this._hudT = t; this.renderTele(S); this.viewOffset(); }
+  }
+
+  // ------------------------------------------------------------------ HUD
+  renderHud() {
+    const net = this.net, E = this.E, env = envOf(net);
+    const setEnv = (k, v) => { net.env = { ...(net.env || {}), [k]: v }; E.commit(); };
+    const sel = (opts, val, on, title) => { const s = el('select', { title }); for (const [k, l] of opts) s.append(el('option', { value: k, text: l, selected: String(k) === String(val) })); s.addEventListener('change', () => on(s.value)); s.addEventListener('keydown', (e) => e.stopPropagation()); return s; };
+    const b = (t, fn, cls = '', title = '') => { const x = el('button', { class: `lab3d-b ${cls}`, text: t, title }); x.addEventListener('click', fn); return x; };
+    this.hud.innerHTML = '';
+    const pw = b(this.sim.on ? '⏻  Power off' : '⏻  Power on', () => { this.sim.power(!this.sim.on); this.renderHud(); }, this.sim.on ? 'on' : 'go', 'Switch the whole lab on or off (wall switch on the power strip)');
+    this.hud.append(pw,
+      sel([['', 'Choose a rack…'], ...Object.entries(RACKS).map(([k, r]) => [k, `${r.label} · £${r.price}`])], net.rack?.model || '', (v) => { net.rack = { ...(net.rack || {}), model: v || undefined }; if (!v) for (const d of net.devices) delete d.rackU; this._camSet = false; E.commit(); }, 'Rack'),
+      sel(Object.entries(LOADS).map(([k, x]) => [k, `Load: ${x.label}`]), env.load, (v) => setEnv('load', v), 'How hard the machines work'),
+      sel(Object.entries(ROOMS).map(([k, x]) => [k, `Room: ${x.label}`]), env.room, (v) => setEnv('room', v), 'Where the lab lives'));
+    if (net.rack?.model) this.hud.append(sel(Object.entries(PANELS).map(([k, x]) => [k, x.label]), env.panels, (v) => setEnv('panels', v), 'Rack panels: closed cabinets are quieter but hotter'));
+    this.hud.append(
+      b(this.heat ? 'Heat view: on' : 'Heat view', () => { this.heat = !this.heat; this.renderHud(); }, this.heat ? 'on' : '', 'Colour every device by its temperature'),
+      b('Auto-place', () => { const n = autoRack(net); E.app.toast(n ? `Installed ${n} device${n > 1 ? 's' : ''}` : 'Nothing else fits in the rack', n ? 'info' : 'warn'); if (n) E.commit(); }, '', 'Put every rackable device in the rack'),
+      b('Auto-cable', () => this.autoCable(), '', 'Patch every unconnected machine into a switch'),
+      b('Reset view', () => this.fitCamera(), '', 'Back to the starting view'),
+      b('✕ 2D', () => E.toggle3d(false), '', 'Back to the 2D network diagram'));
+    // settings (built once per HUD render so typing is not interrupted)
+    const num = (label, val, on2, step, title) => { const i = el('input', { type: 'number', value: val, step, title }); i.addEventListener('change', () => on2(+i.value)); i.addEventListener('keydown', (e) => e.stopPropagation()); return el('label', { class: 'lab3d-set' }, el('span', { text: label }), i); };
+        this.teleSets.innerHTML = ''; this.teleSets.append(
+      num('Listen from (m)', env.dist, (v) => setEnv('dist', Math.max(0.3, v || 1)), 0.5, 'How far away you stand when judging the noise'),
+      num('£ per kWh', net.kwh ?? 0.25, (v) => { net.kwh = Math.max(0, v); this.E.commit(); }, 0.01, 'What one kWh costs you'),
+      num('Fans quiet below °C', env.fanLow, (v) => setEnv('fanLow', v), 1, 'Fan curve: fans idle below this temperature'),
+      num('Fans full above °C', env.fanHigh, (v) => setEnv('fanHigh', v), 1, 'Fan curve: fans at full speed above this temperature'));
+    this.hint();
+  }
+  autoCable() {
+    const net = this.net, E = this.E;
+    const sw = net.devices.filter((d) => spec(d).managed || d.type === 'uswitch').sort((a, b) => (b.rackU ? 1 : 0) - (a.rackU ? 1 : 0));
+    if (!sw.length) { E.app.toast('Add a switch first', 'warn'); return; }
+    let n = 0;
+    for (const d of net.devices) {
+      if (sw.includes(d) || !devPorts(d) || spec(d).passive || spec(d).wan || net.links.some((l) => l.a === d.id || l.b === d.id)) continue;
+      for (const s of sw) {
+        if (net.links.some((l) => (l.a === s.id && l.b === d.id) || (l.a === d.id && l.b === s.id))) break;
+        const l = { id: `l${Date.now().toString(36)}${n}`, a: s.id, b: d.id, media: E.pickMedia(s, d), len: 1 };
+        if (l.media === 'wifi') l.media = 'cat6';
+        E.assignPorts(l);
+        if (l.pa && l.pb) { net.links.push(l); n++; break; }
+      }
+    }
+    // uplink: a switch with nothing above it goes to the router
+    const rt = net.devices.find((d) => spec(d).l3 && spec(d).nat);
+    for (const s of sw) {
+      if (!rt || net.links.some((l) => (l.a === s.id && sw.concat(rt).some((x) => x.id === l.b && x !== s)) || (l.b === s.id && sw.concat(rt).some((x) => x.id === l.a && x !== s)))) continue;
+      const l = { id: `l${Date.now().toString(36)}u${n}`, a: rt.id, b: s.id, media: 'cat6', len: 1 };
+      E.assignPorts(l); if (l.pa && l.pb) { net.links.push(l); n++; }
+    }
+    E.app.toast(n ? `Patched ${n} cable${n > 1 ? 's' : ''}` : 'Nothing left to cable', n ? 'info' : 'warn');
+    if (n) { labAutoAddress(net); E.commit(); }
+  }
+  renderTele(S) {
+    const net = this.net, env = S.env, on = this.sim.on;
+    const st = this.S; // what it settles at (also when off)
+    const T = this.teleDyn; T.innerHTML = '';
+    const big = (label, val, sub, cls = '') => el('div', { class: `lab3d-k ${cls}` }, el('small', { text: label }), el('b', { text: val }), sub ? el('span', { text: sub }) : '');
+    const wall = on ? S.wall : 0;
+    const H0 = this.teleHead;
+    H0.title = this.teleMin ? 'Show telemetry' : 'Collapse telemetry';
+    H0.children[0].textContent = on ? (S.booting ? 'Booting…' : 'Live readings') : 'Lab is off';
+    H0.children[1].textContent = this.teleMin ? `${Math.round(wall)} W ▾` : on ? 'telemetry ▴' : `would draw ${Math.round(st.wall)} W ▴`;
+    if (this.teleMin) return;
+    // sparkline
+    const cv = el('canvas', { width: 260, height: 54, class: 'lab3d-spark' });
+    const c = cv.getContext('2d'), H = this.sim.hist, mx = Math.max(10, ...H.map((x) => x.w)) * 1.15;
+    c.strokeStyle = '#3ddc84'; c.lineWidth = 2; c.beginPath();
+    H.forEach((x, i) => { const X = 260 - (this.sim.t - x.t) / 30 * 260, Y = 52 - x.w / mx * 48; i ? c.lineTo(X, Y) : c.moveTo(X, Y); }); c.stroke();
+    c.fillStyle = '#7d8a99'; c.font = '10px Segoe UI'; c.fillText(`${Math.round(mx)} W`, 4, 11); c.fillText('last 30 s', 210, 11);
+    T.append(el('div', { class: 'lab3d-grid' },
+      big('Wall power', `${Math.round(wall)} W`, `flat out ${Math.round(this.peak.wall)} W`),
+      big('Cost / month', `£${(st.wall * 24 * 30.4 / 1000 * (net.kwh ?? 0.25)).toFixed(2)}`, `at £${(net.kwh ?? 0.25).toFixed(2)}/kWh`),
+      big('Room air', `${(on ? S.roomAir : ROOMS[env.room].t).toFixed(1)} °C`, ROOMS[env.room].label),
+      big('Rack air', S.rackAir != null ? `${(on ? S.rackAir : ROOMS[env.room].t).toFixed(1)} °C` : '—', net.rack?.model ? PANELS[env.panels].label : 'no rack'),
+      big('Hottest CPU', on && S.hot ? `${Math.round(this.sim.st.get(S.hot.d.id)?.temp ?? S.hot.temp)} °C` : '—', S.hot ? S.hot.d.name : '', S.throttled.length && on ? 'bad' : ''),
+      big(`Noise at ${env.dist} m`, on && isFinite(S.noise) ? `${Math.round(S.noise)} dB(A)` : '—', on && isFinite(S.noise) ? noiseWord(S.noise) : '', on && S.noise > 40 && ROOMS[env.room].quiet ? 'bad' : '')), cv,
+      el('div', { class: 'lab3d-bar' }, el('small', { text: `Socket load ${Math.round(wall / 2990 * 100)} % of a 13 A plug` }), el('i', { style: `width:${Math.min(100, wall / 2990 * 100)}%` })));
+    if (on && S.throttled.length) T.append(el('p', { class: 'lab3d-warn', text: `⚠ Thermal throttling: ${S.throttled.map((x) => `${x.d.name} (−${Math.round(x.throttle * 100)} % speed)`).join(', ')} — the cooler can't keep up. Lower the load, a cooler room, open panels or a bigger cooler.` }));
+    const errs = [...this.sim.st.entries()].filter(([, s]) => s.phase === 'noos' || s.phase === 'fail');
+    for (const [id, s] of errs) T.append(el('p', { class: 'lab3d-warn', text: `✗ ${net.devices.find((d) => d.id === id)?.name}: ${s.why}` }));
+    // per device
+    const tb = el('table', { class: 'lab3d-t' });
+    tb.append(el('tr', {}, el('th', { text: 'Device' }), el('th', { text: 'State' }), el('th', { text: '°C' }), el('th', { text: 'Fan' }), el('th', { text: 'W' })));
+    for (const d of net.devices) {
+      const s = this.sim.st.get(d.id); if (!s || d.type === 'internet') continue;
+      const comp = isComputer(d);
+      const tr = el('tr', { class: this.E.sel.has(d.id) ? 'sel' : '' }, el('td', { text: d.name }), el('td', { text: on ? phaseText(s) : 'off' }), el('td', { text: on && (comp || s.phase !== 'off') ? Math.round(s.temp) : '' }), el('td', { text: on && st.devs.get(d.id)?.fans && s.phase !== 'off' ? `${Math.round(s.fan * 100)}%` : '' }), el('td', { text: on ? Math.round(s.wall) : '' }));
+      if (s.throttle > 0.02) tr.classList.add('hot');
+      tr.addEventListener('click', () => { this.E.sel = new Set([d.id]); this.E.renderProps(); this.applySel(); });
+      tb.append(tr);
+    }
+    T.append(tb);
+  }
+}
+function phaseText(s) {
+  return { off: 'off', post: 'POST', boot: 'booting', running: s.throttle > 0.02 ? 'throttling' : 'running', on: 'on', noos: 'no boot disk', fail: "won't boot" }[s.phase] || s.phase;
+}

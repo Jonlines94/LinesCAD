@@ -101,10 +101,11 @@ export class Electronics {
           t('trace', 'Trace', 'trace', 'Trace the path between two devices (T)', 'measure')),
         group('Plan', btn('params', 'Auto IP', () => this.autoIp(), { title: 'Give every device behind a router an address, mask and gateway' }),
           btn('interference', 'Check', () => this.showIssues(), { title: 'Check ports, cabling limits, PoE budget, IP plan and Internet reachability' })),
-        group('Homelab', btn('home', 'Missions', () => this.openMissions(), { on: !!this._mis && !this._mis.box.hidden, title: 'Homelab Academy: guided lessons and break/fix scenarios with XP' }),
+        group('Homelab', btn('rack', '3D rack', () => this.toggle3d(), { on: this.is3d, title: 'Build it for real: a 3D rack you fill with parts, patch with cables and power on — watch power, temperatures, fans and noise' }),
+          btn('home', 'Missions', () => this.openMissions(), { on: !!this._mis && !this._mis.box.hidden, title: 'Homelab Academy: guided lessons and break/fix scenarios with XP' }),
           btn('terminal', 'Terminal', () => this.openTerminalFor(), { title: 'Open a terminal on the selected machine (or the first one): ping, ssh, docker, apt, qm, nslookup…' }),
           btn('search', 'Browser', () => this.openBrowser(this.net.devices.find((x) => this.sel.has(x.id) && isComputer(x))?.id), { title: 'A web browser on a client machine: Proxmox, Pi-hole, TrueNAS, router admin… as served over your simulated network' }),
-          btn('rack', 'Rack & power', () => this.rackView(), { title: 'Rack layout, power draw, UPS runtime, running cost and a priced shopping list' })),
+          btn('bolt', 'Rack & power', () => this.rackView(), { title: 'Rack layout, power draw, UPS runtime, running cost and a priced shopping list' })),
       );
     } else {
       r.append(
@@ -600,7 +601,7 @@ export class Electronics {
             P.append(field('VLAN', d.vlan ?? 1, (v) => { d.vlan = Math.max(1, Math.min(4094, Math.round(+v) || 1)); }, { unit: 'access VLAN' }));
           }
           if (t.wan) P.append(field('Plan speed', d.isp ?? t.isp, (v) => { d.isp = Math.max(1, +v || t.isp); }, { unit: 'Mb/s' }));
-          if (t.managed || d.type === 'uswitch' || d.type === 'patch') P.append(field('RJ45 ports', rj45(d), (v) => { d.ports = Math.max(4, Math.min(48, Math.round(+v) || t.ports)); }, { options: [5, 8, 16, 24, 48].map((n) => [n, `${n} × ${fmtSpeed(t.speed || 1000)}b/s${n === t.ports ? ' (default)' : ''}`]), rerender: true }));
+          if (t.managed || d.type === 'uswitch' || d.type === 'patch' || d.type === 'patch10') P.append(field('RJ45 ports', rj45(d), (v) => { d.ports = Math.max(4, Math.min(48, Math.round(+v) || t.ports)); }, { options: [5, 8, 16, 24, 48].map((n) => [n, `${n} × ${fmtSpeed(t.speed || 1000)}b/s${n === t.ports ? ' (default)' : ''}`]), rerender: true }));
           if (t.poe) P.append(field('PoE budget', d.poeBudget ?? t.poe.budget, (v) => { d.poeBudget = Math.max(0, +v || 0); }, { unit: `W · max ${t.poe.perPort} W/port (802.3${t.poe.std})` }));
           if (t.pd) P.append(field('Power', d.powered || 'poe', (v) => { d.powered = v; }, { options: [['poe', `PoE 802.3${t.pd.std} (${t.pd.w} W)`], ['adapter', 'Own power adapter']] }));
           P.append(field('Notes', d.notes, (v) => { d.notes = v; }, { ph: 'location, model, serial…' }));

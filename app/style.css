@@ -679,3 +679,55 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .wnet .muted { color: #6b7787; font-size: 12px; }
 .wlogin { display: flex; gap: 6px; margin-top: 10px; }
 .wlogin input { flex: 1; border: 1px solid #c3ccd6; border-radius: 5px; padding: 5px; }
+
+/* ---------- 3D rack (homelab game view) ---------- */
+.lab3d { position: absolute; inset: 0; z-index: 1; background: #20252c; overflow: hidden; }
+.lab3d[hidden] { display: none; }
+.lab3d-c { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.lab3d-hud { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 5px; flex-wrap: wrap; align-items: center; z-index: 2; pointer-events: none; }
+.lab3d-hud > * { pointer-events: auto; }
+.lab3d-tele.min { bottom: auto; width: 200px; }
+.lab3d-tele.min .lab3d-sets { display: none; }
+.lab3d-th { cursor: pointer; }
+.lab3d-hud select, .lab3d-b { background: rgba(18, 22, 27, .86); color: #e8edf2; border: 1px solid #3a424c; border-radius: 7px; padding: 5px 8px; font: 12px 'Segoe UI', system-ui, sans-serif; cursor: pointer; backdrop-filter: blur(6px); }
+.lab3d-hud select { max-width: 190px; }
+.lab3d-b:hover { border-color: #5d6b7a; }
+.lab3d-b.go { background: #1f7a43; border-color: #2fa35c; font-weight: 600; }
+.lab3d-b.on { background: #8a2a22; border-color: #c2473b; font-weight: 600; }
+.lab3d-tele { position: absolute; right: 10px; top: calc(var(--hud-h, 32px) + 20px); max-height: calc(100% - var(--hud-h, 32px) - 30px); width: 280px; overflow-y: auto; background: rgba(15, 18, 23, .88); color: #dfe6ed; border: 1px solid #333b45; border-radius: 10px; padding: 10px 12px; font: 12px 'Segoe UI', system-ui, sans-serif; z-index: 2; backdrop-filter: blur(6px); }
+.lab3d-th { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.lab3d-th b { font-size: 14px; }
+.lab3d-th small { color: #8d99a6; }
+.lab3d-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.lab3d-k { background: #1a1f26; border: 1px solid #2b333d; border-radius: 7px; padding: 6px 8px; display: flex; flex-direction: column; min-width: 0; }
+.lab3d-k small { color: #8d99a6; font-size: 10.5px; }
+.lab3d-k b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.lab3d-k span { color: #9aa6b3; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lab3d-k.bad { border-color: #c2473b; background: #2a1716; }
+.lab3d-spark { width: 100%; height: 54px; margin-top: 8px; background: #11151a; border-radius: 6px; }
+.lab3d-bar { margin: 6px 0; }
+.lab3d-bar small { color: #9aa6b3; }
+.lab3d-bar i { display: block; height: 5px; border-radius: 3px; background: linear-gradient(90deg, #3ddc84, #ffb23a); margin-top: 3px; }
+.lab3d-warn { color: #ffb4a8; background: #2a1716; border: 1px solid #5c2a25; border-radius: 6px; padding: 6px 8px; margin: 6px 0; line-height: 1.35; }
+.lab3d-t { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.lab3d-t th { text-align: left; color: #8d99a6; font-weight: 500; font-size: 10.5px; border-bottom: 1px solid #2b333d; padding: 3px 2px; }
+.lab3d-t td { padding: 3px 2px; border-bottom: 1px solid #1f262e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; cursor: pointer; }
+.lab3d-t tr.sel td { background: #1d3150; }
+.lab3d-t tr.hot td { color: #ffb23a; }
+.lab3d-sets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.lab3d-set { display: flex; flex-direction: column; gap: 2px; color: #8d99a6; font-size: 10.5px; }
+.lab3d-set input { background: #11151a; color: #e8edf2; border: 1px solid #333b45; border-radius: 5px; padding: 4px 6px; width: 100%; box-sizing: border-box; }
+.lab3d-tip { position: absolute; z-index: 3; pointer-events: none; background: rgba(12, 15, 19, .94); color: #e6ecf2; border: 1px solid #3a424c; border-radius: 7px; padding: 6px 9px; font: 12px 'Segoe UI', system-ui, sans-serif; max-width: 250px; line-height: 1.4; }
+.lab3d-tip small { color: #9aa6b3; }
+.lab3d-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; background: rgba(15, 18, 23, .8); color: #c3ccd6; border: 1px solid #333b45; border-radius: 8px; padding: 5px 12px; font: 12px 'Segoe UI', system-ui, sans-serif; pointer-events: none; white-space: nowrap; max-width: calc(100% - 340px); overflow: hidden; text-overflow: ellipsis; }
+.lab-pill.challenge { background: #b8860b22; color: #b8860b; }
+.lab-budget { display: flex; justify-content: space-between; margin: 8px 0 3px; font-size: 12px; }
+.lab-budget.over b { color: #e0443f; }
+.aw-bar.money > div { background: #2fa35c; }
+.aw-bar.over > div { background: #e0443f; }
+.lab-stars { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px; }
+.lab-stars .big { font-size: 20px; color: #e3a21a; letter-spacing: 2px; }
+.lab-stars small { color: var(--fg3); }
+.lab-goals.stretch li .chk { color: #e3a21a; }
+.lab-mis-item .xp.stars { color: #e3a21a; font-size: 12px; letter-spacing: 1px; }
+.el-canvas:has(.lab3d:not([hidden])) .lab-mis { top: calc(var(--hud-h, 32px) + 20px); max-height: calc(100% - var(--hud-h, 32px) - 32px); }

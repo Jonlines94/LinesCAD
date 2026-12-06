@@ -11,6 +11,9 @@ const ok = (c, msg) => { console.log(`${c ? '  ok ' : 'FAIL '} ${msg}`); if (!c)
 const dev = (net, n) => net.devices.find((d) => d.name === n);
 const wl = (net, pred) => net.devices.flatMap((d) => L.apps(d).map((w) => ({ d, w }))).find(({ w }) => pred(w));
 const web = (net, log, from, url) => { const H = V.hosts(net), c = H.find((h) => h.key === dev(net, from).id); const r = browse(net, c, url, H); log.push({ type: 'web', from: c.key, ok: r.ok, to: r.target?.key, ui: r.ui }); return r; };
+let kk = 0;
+const add = (net, type, name, extra = {}) => { const d = { id: 'x' + (kk++), type, name, x: 0, y: 0, ...extra }; net.devices.push(d); return d; };
+const link = (net, a, b) => { const l = { id: 'l' + (kk++), a: a.id, b: b.id, media: 'cat6', len: 1 }; l.pa = N.freePort(net, a, 'cat6', b, l); l.pb = N.freePort(net, b, 'cat6', a, l); net.links.push(l); };
 const shell = (net, log, name) => new LabShell(net, dev(net, name).id, { onEvent: (e) => log.push(e) });
 
 const SOLVE = {
@@ -54,6 +57,13 @@ const SOLVE = {
     const vm = wl(net, (w) => w.kind === 'vm'); L.addWorkload(vm.d, { kind: 'docker', app: 'npm', parent: vm.w.id }); L.addWorkload(vm.d, { kind: 'docker', app: 'wireguard', parent: vm.w.id });
     dev(net, 'Router').forwards = `443 ${vm.w.ip}\n51820 ${vm.w.ip}`;
   },
+  // budget challenges: the ★★★ builds
+  'ch-pocket'(net) { net.rack = { model: 't10_4' }; const pi = add(net, 'pi', 'pi', { hw: { cpu: 'bcm2712', ram: 4, disks: [{ type: 'sd', gb: 32 }] } }); link(net, dev(net, 'Router'), pi); L.autoRack(net); V.labAutoAddress(net); },
+  'ch-dns'(net) { net.rack = { model: 't10_4' }; for (const n of ['dns1', 'dns2']) { const pi = add(net, 'pi', n, { hw: { cpu: 'bcm2712', ram: 4, disks: [{ type: 'sd', gb: 32 }] }, pkgs: ['docker'] }); L.addWorkload(pi, { kind: 'docker', app: 'pihole' }); link(net, dev(net, 'Router'), pi); } L.autoRack(net); V.labAutoAddress(net); dev(net, 'Router').dns = dev(net, 'dns1').ip; },
+  'ch-hyper'(net) { net.rack = { model: 't10_4' }; const sw = add(net, 'uswitch', 'sw'); const pve = add(net, 'minipc', 'pve', { os: 'proxmox', hw: { cpu: 'i5_8500t', ram: 32, disks: [{ type: 'nvme', gb: 1000 }] } }); for (let i = 0; i < 3; i++) L.addWorkload(pve, { kind: 'lxc', name: 'ct' + i, os: 'debian', cpu: 1, ram: 2, disk: 16 }); link(net, sw, pve); link(net, dev(net, 'Router'), sw); L.autoRack(net); V.labAutoAddress(net); },
+  'ch-media'(net) { net.rack = { model: 't10_8' }; const sw = add(net, 'uswitch', 'sw'); const nas = add(net, 'nas', 'nas', { os: 'truenas', pool: 'mirror', hw: { cpu: 'n100', ram: 16, disks: [{ type: 'nvme', gb: 250 }, { type: 'hdd', gb: 8000 }, { type: 'hdd', gb: 8000 }] } }); L.addWorkload(nas, { kind: 'docker', app: 'jellyfin' }); link(net, sw, nas); link(net, dev(net, 'Router'), sw); L.autoRack(net); V.labAutoAddress(net); },
+  'ch-quiet'(net) { net.rack = { model: 't10_8' }; const sw = add(net, 'uswitch', 'sw'); const pve = add(net, 'minipc', 'pve', { os: 'proxmox', hw: { cpu: 'n100', ram: 32, disks: [{ type: 'nvme', gb: 1000 }] } }); for (let i = 0; i < 2; i++) L.addWorkload(pve, { kind: 'lxc', name: 'ct' + i, os: 'debian', cpu: 1, ram: 2, disk: 16 }); const nas = add(net, 'nas', 'nas', { os: 'truenas', pool: 'mirror', hw: { cpu: 'n100', ram: 16, disks: [{ type: 'nvme', gb: 250 }, { type: 'ssd', gb: 2000 }, { type: 'ssd', gb: 2000 }] } }); link(net, sw, pve); link(net, sw, nas); link(net, dev(net, 'Router'), sw); L.autoRack(net); V.labAutoAddress(net); },
+  'ch-cupboard'(net) { net.rack = { model: 't10_12' }; const sw = add(net, 'switch10', 'sw'); for (const n of ['a', 'b', 'c']) { const d = add(net, 'minipc', n, { os: 'debian', hw: { cpu: 'n100', ram: 16, disks: [{ type: 'nvme', gb: 500 }] } }); link(net, sw, d); } link(net, dev(net, 'Router'), sw); const u = add(net, 'ups', 'ups', { model: 'ups1000' }); for (const d of net.devices) if (L.isComputer(d) || d === sw) d.ups = u.id; L.autoRack(net); V.labAutoAddress(net); },
   'fix-dns'(net, log) {
     const d = shell(net, log, 'Desktop'); ok(/timed out/.test(d.exec('nslookup google.com')), 'nslookup shows the DNS server is not answering');
     const vm = wl(net, (w) => w.name === 'docker').w; new LabShell(net, vm.id).exec('docker start pihole');
@@ -74,6 +84,7 @@ for (const m of M.MISSIONS) {
   SOLVE[m.id](net, log);
   st = M.evalMission(net, log);
   ok(st.complete, `${m.id}: solvable — ${st.goals.filter((g) => !g.ok).map((g) => g.text).join('; ') || 'all goals met'}`);
+  if (m.stretch) ok(st.stars === 3, `${m.id}: ★★★ reachable (£${st.spend} of £${m.budget}) ${st.stretch.filter((g) => !g.ok).map((g) => g.text).join('; ')}`);
   ok(!L.labIssues(net).concat(V.labNetIssues(net), N.netIssues(net)).some((i) => i.level === 'err'), `${m.id}: no errors after the fix ${L.labIssues(net).concat(V.labNetIssues(net), N.netIssues(net)).filter((i) => i.level === 'err').map((i) => i.msg).join(' | ')}`);
 }
 {

@@ -5,6 +5,8 @@
 import { spec, freePort, validIp, sameNet, tracePath } from './netmodel.js';
 import { OSES, APPS, apps, osOf, isOn, addWorkload, storage, resources, upsLoad, labIssues, rackIssues, rackable, autoRack, hardware } from './homelab.js';
 import { hosts, reach, resolve, labAutoAddress, labNetIssues, parseForwards } from './labnet.js';
+import { labTotals, isComputer, CPUS, RACKS } from './homelab.js';
+import { steady, bootPlan, envOf } from './labthermal.js';
 
 // ================================================================ builder
 let k = 0;
@@ -273,6 +275,131 @@ export const MISSIONS = [
     learn: 'With ZFS you grow a mirror by replacing each disk with a bigger one in turn. Keep pools under ~80 % full.',
   },
 ];
+
+// ================================================================ budget challenges (3D rack)
+// Start from the ISP kit on the desk (Internet, ONT, router — already owned, not counted), pick a
+// rack and buy parts within the budget. Pass = every goal; ★★ / ★★★ = the stretch targets.
+const chSetup = (room) => (net) => { const B = builder(net); const inet = B.D('internet', 'Internet', 0, -380, { isp: 500 }), ont = B.D('modem', 'ONT', 0, -270, { kit: true }), rt = B.D('router', 'Router', 0, -170, { kit: true }); B.L(inet, ont, { len: 900 }); B.L(ont, rt); labAutoAddress(net); net.env = { room, load: 'auto', dist: 1 }; };
+export const spendOf = (net) => Math.round(labTotals(net).gbp - (net.mission?.base || 0));
+const spend = (C) => spendOf(C.net);
+const simAt = (C, load, dist) => { const k = `${load}|${dist}`; return ((C._s ||= {})[k] ||= steady(C.net, { load, dist: dist ?? 1, room: missionById(C.net.mission?.id)?.room || envOf(C.net).room })); };
+const rackOk = (C) => !!C.net.rack?.model && !rackIssues(C.net).length;
+const tenInch = (C) => RACKS[C.net.rack?.model]?.w === 10;
+const boots = (d) => bootPlan(d).kind === 'ok';
+const online = (C, d) => { const h = C.host(d.id); return !!h && !!d.ip && reach(C.net, h, '1.1.1.1', {}, C.H).ok; };
+const racked = (C, pred = () => true) => C.net.devices.filter((d) => d.rackU && isComputer(d) && pred(d));
+const rackW = (C, load) => { const S = simAt(C, load); return C.net.devices.filter((d) => d.rackU).reduce((s, d) => s + (S.devs.get(d.id)?.wall || 0), 0); };
+const cool = (C, load) => !simAt(C, load).throttled.length;
+const runningApp = (C, list, pred = () => true) => C.allWl.filter(({ d, w }) => list.includes(w.app) && w.running !== false && isOn(d) && boots(d) && pred(d, w));
+const appHost = (C, list) => runningApp(C, list).map(({ d }) => d);
+const qsync = (d) => /Quick Sync/.test(CPUS[hardware(d)?.cpu]?.igpu || '');
+const CHALLENGES = [
+  {
+    id: 'ch-pocket', kind: 'challenge', level: 1, xp: 120, budget: 220, room: 'bedroom', title: 'Pocket server',
+    brief: 'Your first rack: a single Raspberry Pi 5 in a 10-inch mini rack, wired up and online. It lives in a bedroom, so keep it quiet.',
+    setup: chSetup('bedroom'),
+    goals: [
+      { text: 'A 10-inch rack with everything fitting', check: (C) => tenInch(C) && rackOk(C) },
+      { text: 'A Raspberry Pi in the rack that boots an OS', check: (C) => racked(C, (d) => d.type === 'pi' && boots(d)).length >= 1 },
+      { text: 'Cabled up and reaching the Internet', check: (C) => racked(C, (d) => d.type === 'pi').some((d) => online(C, d)) },
+      { text: 'Spend ≤ £220', check: (C) => spend(C) <= 220 },
+    ],
+    stretch: [
+      { text: '★★ The rack idles under 12 W', check: (C) => rackW(C, 'idle') < 12 },
+      { text: '★★★ Spend ≤ £190', check: (C) => spend(C) <= 190 },
+    ],
+    hints: ['Choose a 10-inch rack in the top bar of the 3D view.', 'Pick "Raspberry Pi 5" on the left, then click a free rack unit. Its disk and OS are in the properties panel (a 32 GB microSD is enough).', 'Drag from the Pi\'s port to a free port on the router — or add a small switch and use Auto-cable. Skipping the switch saves money for ★★★.'],
+    learn: 'A Pi 5 idles around 3 W at the wall: a whole year of running costs less than a takeaway. 4 GB is plenty for DNS, small containers and Home Assistant.',
+  },
+  {
+    id: 'ch-dns', kind: 'challenge', level: 1, xp: 150, budget: 350, room: 'living', title: 'Two of everything',
+    brief: 'Ad blocking for the whole house that survives one box rebooting: two Pis, each running Pi-hole (or AdGuard Home), and the router handing one out as DNS.',
+    setup: chSetup('living'),
+    goals: [
+      { text: 'Two machines in the rack running an ad blocker', check: (C) => new Set(appHost(C, ['pihole', 'adguard']).filter((d) => d.rackU).map((d) => d.id)).size >= 2 },
+      { text: 'Both are online', check: (C) => { const H = [...new Set(appHost(C, ['pihole', 'adguard']).filter((d) => d.rackU))]; return H.length >= 2 && H.every((d) => online(C, d)); } },
+      { text: 'The router gives out one of them as DNS', check: (C) => { const r = C.dev('Router'); return runningApp(C, ['pihole', 'adguard']).some(({ d, w }) => r?.dns && (r.dns === d.ip || r.dns === w.ip || r.dns === C.allWl.find((x) => x.w.id === w.parent)?.w.ip)); } },
+      { text: 'Spend ≤ £350', check: (C) => spend(C) <= 350 },
+    ],
+    stretch: [
+      { text: '★★ Rack under 25 W even when busy', check: (C) => rackW(C, 'busy') < 25 },
+      { text: '★★★ Spend ≤ £290', check: (C) => spend(C) <= 290 },
+    ],
+    hints: ['Two Pis + a small switch in a 10-inch rack. Pi OS can run Docker: add Pi-hole under VMs, containers & apps.', 'Plug both in, then select the router: DNS server → one Pi\'s address.', 'Smaller RAM (4 GB) and microSD cards keep the cost down.'],
+    learn: 'Clients are given a primary and a secondary DNS server; with two blockers a reboot or SD-card failure no longer takes the whole house offline.',
+  },
+  {
+    id: 'ch-hyper', kind: 'challenge', level: 2, xp: 200, budget: 650, room: 'office', title: 'Hypervisor on a shelf',
+    brief: 'One small, efficient box that runs everything: Proxmox with room for VMs and containers, cool enough to never throttle when it works hard.',
+    setup: chSetup('office'),
+    goals: [
+      { text: 'A mini PC in the rack running Proxmox with ≥ 32 GB RAM', check: (C) => racked(C, (d) => d.type === 'minipc' && osOf(d) === 'proxmox' && boots(d) && hardware(d).ram >= 32).length >= 1 },
+      { text: 'At least 3 VMs / LXC containers on it', check: (C) => racked(C, (d) => osOf(d) === 'proxmox').some((d) => apps(d).filter((w) => w.kind === 'vm' || w.kind === 'lxc').length >= 3) },
+      { text: 'Online through a switch', check: (C) => racked(C, (d) => osOf(d) === 'proxmox').some((d) => online(C, d)) },
+      { text: 'No thermal throttling when busy', check: (C) => cool(C, 'busy') },
+      { text: 'Spend ≤ £650', check: (C) => spend(C) <= 650 },
+    ],
+    stretch: [
+      { text: '★★ The rack idles under 20 W', check: (C) => rackW(C, 'idle') < 20 },
+      { text: '★★★ Quieter than 32 dB(A) at 1 m when busy', check: (C) => simAt(C, 'busy').noise < 32 },
+    ],
+    hints: ['A mini PC with an i5-8500T or N305 goes on a 10-inch rack shelf.', 'A hungry desktop CPU in a mini PC throttles when busy — pick a T-series or N-series chip.', 'Add VMs/LXC under VMs, containers & apps.'],
+    learn: 'Used 1-litre business PCs (35 W T-series CPUs) are the classic homelab hypervisor: quiet, 5–10 W idle, and cheap on the second-hand market.',
+  },
+  {
+    id: 'ch-media', kind: 'challenge', level: 2, xp: 200, budget: 900, room: 'living', title: 'Quick Sync cinema',
+    brief: 'A media server for the living room: Jellyfin or Plex with hardware transcoding, and at least 8 TB of storage that survives a dead drive.',
+    setup: chSetup('living'),
+    goals: [
+      { text: 'Jellyfin or Plex running on a CPU with Quick Sync', check: (C) => runningApp(C, ['jellyfin', 'plex'], (d) => qsync(d)).length >= 1 },
+      { text: '≥ 8 TB usable storage with redundancy, in the rack', check: (C) => racked(C).some((d) => { const s = storage(d); return s && s.redundancy >= 1 && s.usable >= 8000; }) },
+      { text: 'Every machine racked and online', check: (C) => { const M = C.net.devices.filter((d) => isComputer(d) && osOf(d)); return M.length && rackOk(C) && M.every((d) => d.rackU && online(C, d)); } },
+      { text: 'Spend ≤ £900', check: (C) => spend(C) <= 900 },
+    ],
+    stretch: [
+      { text: '★★ The whole rack idles under 30 W', check: (C) => rackW(C, 'idle') < 30 },
+      { text: '★★★ Quieter than 35 dB(A) at 2 m when busy', check: (C) => simAt(C, 'busy', 2).noise < 35 },
+    ],
+    hints: ['Intel N100 / N305 / i5 T-series chips have Quick Sync.', 'A NAS with 2 × 8 TB in a mirror gives 8 TB usable; it can run Jellyfin itself.', 'Hard drives idle at ~5 W each — fewer, bigger disks save power.'],
+    learn: 'Quick Sync transcodes several 4K streams at a few watts; without it each stream eats 2–4 CPU cores.',
+  },
+  {
+    id: 'ch-quiet', kind: 'challenge', level: 3, xp: 250, budget: 1200, room: 'bedroom', title: 'Lights out',
+    brief: 'A full lab in a bedroom: a hypervisor and a NAS, with someone trying to sleep two metres away.',
+    setup: chSetup('bedroom'),
+    goals: [
+      { text: 'A hypervisor (Proxmox) with ≥ 2 VMs / containers', check: (C) => C.net.devices.some((d) => osOf(d) === 'proxmox' && boots(d) && apps(d).filter((w) => w.kind === 'vm' || w.kind === 'lxc').length >= 2) },
+      { text: 'A NAS with a redundant pool', check: (C) => C.net.devices.some((d) => boots(d) && OSES[osOf(d)]?.roles.includes('nas') && storage(d).redundancy >= 1) },
+      { text: 'All of it racked, online, nothing throttling when busy', check: (C) => { const M = C.net.devices.filter((d) => isComputer(d) && osOf(d)); return M.length >= 2 && rackOk(C) && M.every((d) => d.rackU && online(C, d)) && cool(C, 'busy'); } },
+      { text: 'Quieter than 30 dB(A) at 2 m when busy', check: (C) => simAt(C, 'busy', 2).noise < 30 },
+      { text: 'Spend ≤ £1200', check: (C) => spend(C) <= 1200 },
+    ],
+    stretch: [
+      { text: '★★ No throttling even flat out', check: (C) => cool(C, 'stress') },
+      { text: '★★★ Whole lab under £9 a month to run', check: (C) => simAt(C, 'auto').month < 9 },
+    ],
+    hints: ['Hard drives and small fans are the loud parts: SSDs and big slow fans are quiet.', 'Side panels / a closed cabinet take a few dB off — but trap heat.', 'Low-power CPUs (N-series, T-series) run their fans slower.'],
+    learn: 'Noise adds up logarithmically: two equal sources are only 3 dB louder than one, but one loud fan drowns everything else.',
+  },
+  {
+    id: 'ch-cupboard', kind: 'challenge', level: 3, xp: 250, budget: 1500, room: 'cupboard', title: 'Under the stairs',
+    brief: 'Everything in the cupboard under the stairs: three machines, battery backup and no airflow. Make it survive a hot afternoon of hard work.',
+    setup: chSetup('cupboard'),
+    goals: [
+      { text: 'At least 3 machines booting an OS, all racked and online', check: (C) => { const M = C.net.devices.filter((d) => isComputer(d) && boots(d)); return M.length >= 3 && rackOk(C) && M.every((d) => d.rackU && online(C, d)); } },
+      { text: 'On a UPS with ≥ 10 minutes of runtime', check: (C) => C.net.devices.filter((d) => d.type === 'ups').some((u) => { const L = upsLoad(C.net, u); return L.fed.filter(isComputer).length >= 3 && L.mins >= 10; }) },
+      { text: 'No thermal throttling when busy', check: (C) => cool(C, 'busy') },
+      { text: 'Spend ≤ £1500', check: (C) => spend(C) <= 1500 },
+    ],
+    stretch: [
+      { text: '★★ Rack air under 30 °C when busy', check: (C) => (simAt(C, 'busy').rackAir ?? 99) < 30 },
+      { text: '★★★ Spend ≤ £1100', check: (C) => spend(C) <= 1100 },
+    ],
+    hints: ['A cupboard traps heat: every watt counts twice.', 'Open-frame racks and low-power chips keep the air cool.', 'Choose each machine\'s "Powered from" = the UPS; the mini DC UPS is small, a 1000 VA one runs longer.'],
+    learn: 'In a closed space the air temperature climbs with every watt: an efficient lab is also a cooler, quieter and longer-on-battery lab.',
+  },
+];
+MISSIONS.push(...CHALLENGES);
 export const missionById = (id) => MISSIONS.find((m) => m.id === id);
 
 // state of the active mission: [{text, ok}] + complete
@@ -286,12 +413,16 @@ export function evalMission(net, log) {
     if (g.event && ok) sticky[i] = true;
     return { text: g.text, ok: ok || (!!g.event && !!sticky[i]), event: !!g.event };
   });
-  return { m, goals, complete: goals.every((g) => g.ok) };
+  const complete = goals.every((g) => g.ok);
+  const stretch = (m.stretch || []).map((g) => { let ok = false; try { ok = !!g.check(C); } catch { ok = false; } return { text: g.text, ok }; });
+  const stars = complete ? 1 + stretch.filter((g) => g.ok).length : 0;
+  return { m, goals, complete, stretch, stars, spend: m.budget ? spendOf(net) : null };
 }
 export function startMission(net, id) {
   const m = missionById(id); if (!m) return null;
   m.setup(net);
   net.mission = { id, done: {}, hints: 0 };
+  if (m.budget) net.mission.base = labTotals(net).gbp;
   return m;
 }
 
@@ -300,6 +431,8 @@ const KEY = 'linescad.labProgress';
 export const LEVELS = [[0, 'Newcomer'], [300, 'Tinkerer'], [700, 'Homelabber'], [1200, 'Sysadmin'], [1800, 'Architect']];
 export function loadProgress() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return {}; } }
 export function saveProgress(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage off: progress lasts for this session only */ } }
+// a challenge's XP grows with its best star rating (1★ 60 %, 2★ 80 %, 3★ 100 %)
+export const starXp = (m, stars) => Math.round(m.xp * (0.4 + 0.2 * stars));
 export function progressInfo(p) {
   const xp = Object.values(p.done || {}).reduce((s, x) => s + (+x || 0), 0);
   let li = 0; for (let i = 0; i < LEVELS.length; i++) if (xp >= LEVELS[i][0]) li = i;

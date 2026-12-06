@@ -8,12 +8,13 @@ import {
 } from './homelab.js';
 import { hosts, reach, resolverOf, ADS, labAutoAddress, parseForwards } from './labnet.js';
 import { browse, webPorts, urlFor, parseUrl } from './labweb.js';
-import { MISSIONS, missionById, evalMission, startMission, loadProgress, saveProgress, progressInfo, fullLab } from './labmissions.js';
+import { MISSIONS, missionById, evalMission, startMission, loadProgress, saveProgress, progressInfo, fullLab, starXp } from './labmissions.js';
 
 const stop = (inp) => { inp.addEventListener('keydown', (e) => e.stopPropagation()); return inp; };
 const btn = (text, onClick, cls = '', title = '') => { const b = el('button', { class: cls, text, title }); b.addEventListener('click', (e) => { e.stopPropagation(); onClick(e); }); return b; };
 const sel = (opts, value, onChange) => { const s = el('select', {}); for (const [k, l] of opts) s.append(el('option', { value: k, text: l, selected: String(k) === String(value ?? '') ? true : null })); s.addEventListener('change', () => onChange(s.value)); return stop(s); };
 const LEVEL = ['', 'Beginner', 'Intermediate', 'Advanced'];
+const ROOM_NAME = { bedroom: 'bedroom', living: 'living room', office: 'office', cupboard: 'cupboard', loft: 'loft', garage: 'garage' };
 const bar = (f, cls = '') => el('div', { class: 'aw-bar ' + cls }, el('div', { style: `width:${Math.max(0, Math.min(100, f * 100)).toFixed(1)}%` }));
 
 export function installAcademy(E) {
@@ -33,12 +34,23 @@ export function installAcademy(E) {
     if (st.complete && !net.mission.complete) {
       net.mission.complete = true;
       const p = loadProgress(); p.done ||= {};
-      const first = !p.done[st.m.id];
-      p.done[st.m.id] = Math.max(p.done[st.m.id] || 0, st.m.xp);
+      const before = p.done[st.m.id] || 0, xp = st.m.stretch ? starXp(st.m, st.stars) : st.m.xp;
+      p.done[st.m.id] = Math.max(before, xp);
+      if (st.m.stretch) { p.stars ||= {}; p.stars[st.m.id] = Math.max(p.stars[st.m.id] || 0, st.stars); }
       saveProgress(p);
-      this._misCelebrate = { id: st.m.id, xp: first ? st.m.xp : 0 };
-      this.app.toast(first ? `Mission complete: ${st.m.title} (+${st.m.xp} XP)` : `Mission complete: ${st.m.title}`, 'info');
-    }
+      const gain = Math.max(0, xp - before);
+      this._misCelebrate = { id: st.m.id, xp: gain };
+      this.app.toast(`${st.m.stretch ? `Challenge passed ${'★'.repeat(st.stars)}` : 'Mission complete'}: ${st.m.title}${gain ? ` (+${gain} XP)` : ''}`, 'info');
+    } else if (st.complete && st.m.stretch) {
+      // more stars later: keep improving the build
+      const p = loadProgress(); p.stars ||= {};
+      if (st.stars > (p.stars[st.m.id] || 0)) {
+        const before = p.done?.[st.m.id] || 0, xp = starXp(st.m, st.stars);
+        p.stars[st.m.id] = st.stars; (p.done ||= {})[st.m.id] = Math.max(before, xp); saveProgress(p);
+        this._misCelebrate = { id: st.m.id, xp: (this._misCelebrate?.id === st.m.id ? this._misCelebrate.xp : 0) + Math.max(0, xp - before) };
+        this.app.toast(`${'★'.repeat(st.stars)} ${st.m.title}${xp > before ? ` (+${xp - before} XP)` : ''}`, 'info');
+      }
+    } else if (!st.complete && net.mission.complete) net.mission.complete = false;
     this.openMissions(false);
     this.misRender(st);
   };
@@ -66,14 +78,26 @@ export function installAcademy(E) {
     st = st || (net.mission ? evalMission(net, this._labLog || []) : null);
     if (st && M.view !== 'list') {
       const m = st.m;
-      B.append(el('div', { class: 'lab-mis-crumb' }, btn('‹ All missions', () => { M.view = 'list'; this.misRender(); }, 'lab-link'), el('span', { class: `lab-pill ${m.kind}`, text: m.kind === 'fix' ? 'Break / fix' : LEVEL[m.level] })));
+      B.append(el('div', { class: 'lab-mis-crumb' }, btn('‹ All missions', () => { M.view = 'list'; this.misRender(); }, 'lab-link'), el('span', { class: `lab-pill ${m.kind}`, text: m.kind === 'fix' ? 'Break / fix' : m.kind === 'challenge' ? `Challenge · ${LEVEL[m.level]}` : LEVEL[m.level] })));
       B.append(el('h3', { text: m.title }), el('p', { class: 'lab-mis-brief', text: m.brief }));
       const ul = el('ul', { class: 'lab-goals' });
       for (const g of st.goals) ul.append(el('li', { class: g.ok ? 'ok' : '' }, el('span', { class: 'chk', text: g.ok ? '✓' : '' }), el('span', { text: g.text })));
       B.append(ul, bar(st.goals.filter((g) => g.ok).length / st.goals.length));
+      if (m.budget) {
+        const f = st.spend / m.budget;
+        B.append(el('div', { class: 'lab-budget' + (f > 1 ? ' over' : '') }, el('span', { text: 'Budget' }), el('b', { text: `£${st.spend} of £${m.budget}` })), bar(f, f > 1 ? 'over' : 'money'));
+      }
+      if (st.stretch?.length) {
+        const best = loadProgress().stars?.[m.id] || 0;
+        B.append(el('div', { class: 'lab-stars' }, el('span', { class: 'big', text: '★'.repeat(st.stars) + '☆'.repeat(3 - st.stars) }), el('small', { text: best ? `best ${'★'.repeat(best)}` : 'pass = ★' })));
+        const sl = el('ul', { class: 'lab-goals stretch' });
+        for (const g of st.stretch) sl.append(el('li', { class: g.ok && st.complete ? 'ok' : '' }, el('span', { class: 'chk', text: g.ok && st.complete ? '★' : '' }), el('span', { text: g.text })));
+        B.append(sl);
+        if (!this.is3d) B.append(el('div', { class: 'el-actions' }, btn('Open the 3D rack', () => this.toggle3d(true), 'primary')));
+      }
       if (st.complete) {
         const c = this._misCelebrate?.id === m.id ? this._misCelebrate : null;
-        B.append(el('div', { class: 'lab-done' }, el('b', { text: `🏆 Mission complete${c?.xp ? ` · +${c.xp} XP` : ''}` }), el('p', { text: m.learn })));
+        B.append(el('div', { class: 'lab-done' }, el('b', { text: `🏆 ${m.stretch ? `Challenge passed ${'★'.repeat(st.stars)}` : 'Mission complete'}${c?.xp ? ` · +${c.xp} XP` : ''}` }), el('p', { text: m.learn }), m.stretch && st.stars < 3 ? el('p', { class: 'note', text: 'Keep tweaking the build for more stars.' }) : ''));
         const next = MISSIONS[MISSIONS.indexOf(m) + 1];
         const row = el('div', { class: 'el-actions' });
         if (next) row.append(btn(`Next: ${next.title}`, () => this.startMission(next.id), 'primary'));
@@ -92,14 +116,15 @@ export function installAcademy(E) {
     // list
     B.append(el('p', { class: 'lab-mis-brief', text: 'Learn by building: each mission sets up a lab in the drawing and checks your work live. Use the properties panel, the terminal and the browser just like real kit.' }));
     if (net.mission) B.append(el('div', { class: 'el-actions' }, btn(`Continue: ${missionById(net.mission.id)?.title}`, () => { M.view = 'mission'; this.misRender(); }, 'primary')));
-    const groups = [['Lessons', MISSIONS.filter((m) => m.kind === 'lesson')], ['Break / fix', MISSIONS.filter((m) => m.kind === 'fix')]];
+    const groups = [['Lessons', MISSIONS.filter((m) => m.kind === 'lesson')], ['Break / fix', MISSIONS.filter((m) => m.kind === 'fix')], ['Budget challenges (3D rack)', MISSIONS.filter((m) => m.kind === 'challenge')]];
+    const starsOf = loadProgress().stars || {};
     for (const [title, list] of groups) {
       B.append(el('h4', { text: title }));
       for (const m of list) {
         const it = el('button', { class: 'lab-mis-item' + (done[m.id] ? ' done' : '') + (net.mission?.id === m.id ? ' on' : '') },
           el('span', { class: 'st', text: done[m.id] ? '✓' : '' }),
-          el('span', { class: 'tt' }, el('b', { text: m.title }), el('small', { text: `${LEVEL[m.level]} · ${m.goals.length} goals` })),
-          el('span', { class: 'xp', text: `${m.xp} XP` }));
+          el('span', { class: 'tt' }, el('b', { text: m.title }), el('small', { text: m.budget ? `${LEVEL[m.level]} · £${m.budget} budget · ${ROOM_NAME[m.room] || ''}` : `${LEVEL[m.level]} · ${m.goals.length} goals` })),
+          m.stretch ? el('span', { class: 'xp stars', text: '★'.repeat(starsOf[m.id] || 0) + '☆'.repeat(3 - (starsOf[m.id] || 0)) }) : el('span', { class: 'xp', text: `${m.xp} XP` }));
         it.addEventListener('click', () => this.startMission(m.id));
         B.append(it);
       }
@@ -117,6 +142,7 @@ export function installAcademy(E) {
     if (this._web) { this._web.box.hidden = true; this._web.client = null; this._web.hist = []; }
     this.sel.clear(); this.commit(); this.fit();
     this.openMissions(false); this._mis.box.hidden = false; this._mis.view = 'mission';
+    if (missionById(id)?.kind === 'challenge') { if (this._r3) this._r3._camSet = false; this.toggle3d(true); }
     this.refresh();
   };
 

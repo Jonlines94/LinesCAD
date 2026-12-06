@@ -12,7 +12,8 @@ const MONO = 'font-family="Consolas, Menlo, monospace"';
 
 // ================================================================ network hardware
 const PIT = 14, ROWP = 13, SFPW = 20;
-const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'server', 'rackserver']);
+const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'server', 'rackserver', 'switch10', 'patch10']);
+const isPatch = (d) => d.type === 'patch' || d.type === 'patch10';
 const SRV = new Set(['server', 'rackserver']);
 
 function panel(d) {
@@ -82,9 +83,9 @@ export function devArt(d, { ports = new Map(), hi = null } = {}) {
   const jacks = () => { let m = ''; for (let p = 1; p <= rj45(d) + sfpN(d); p++) { const [x, y, dir, kind] = g.port(p); m += kind === 'rj45' ? jack(x, y, dir, ports.get(p), ports.get(p)?.poe) : cage(x, y, ports.get(p), kind === 'pon'); } return m; };
   const metal = (id, a, b) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
   switch (d.type) {
-    case 'switch': case 'poeswitch': case 'uswitch': case 'firewall': case 'patch': case 'server': case 'rackserver': {
-      const dark = d.type !== 'uswitch' && d.type !== 'patch';
-      const face = d.type === 'firewall' ? ['#7b1f22', '#4f1214'] : d.type === 'uswitch' ? ['#f1f3f5', '#cfd5db'] : d.type === 'patch' ? ['#3a3f46', '#24282d'] : ['#3b4148', '#1f2327'];
+    case 'switch': case 'poeswitch': case 'uswitch': case 'firewall': case 'patch': case 'server': case 'rackserver': case 'switch10': case 'patch10': {
+      const dark = d.type !== 'uswitch' && !isPatch(d);
+      const face = d.type === 'firewall' ? ['#7b1f22', '#4f1214'] : d.type === 'uswitch' ? ['#f1f3f5', '#cfd5db'] : isPatch(d) ? ['#3a3f46', '#24282d'] : ['#3b4148', '#1f2327'];
       const gid = `gm${d.type}`;
       const ears = RACK.has(d.type) && d.type !== 'uswitch' ? `<rect x="${-w / 2 - 9}" y="${-h / 2}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><rect x="${w / 2 - 1}" y="${-h / 2}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><ellipse cx="${-w / 2 - 4}" cy="${-h / 2 + 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${-w / 2 - 4}" cy="${h / 2 - 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${w / 2 + 4}" cy="${-h / 2 + 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${w / 2 + 4}" cy="${h / 2 - 8}" rx="2" ry="3" fill="#4a5058"/>` : '';
       const fg = dark ? '#e9edf1' : '#2b3138';
@@ -94,8 +95,8 @@ export function devArt(d, { ports = new Map(), hi = null } = {}) {
       return `<defs>${metal(gid, face[0], face[1])}</defs>${ears}
         <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${d.type === 'uswitch' ? 5 : 2}" fill="url(#${gid})" ${outline || 'stroke="#15181b" stroke-width="0.8"'}/>
         <rect x="${-w / 2 + 1}" y="${-h / 2 + 1}" width="${w - 2}" height="2" fill="#ffffff" opacity="0.12"/>
-        ${!SRV.has(d.type) ? `<text x="${-w / 2 + 6}" y="${-h / 2 + 11}" font-size="7" font-weight="700" fill="${fg}" opacity="0.9" ${F}>${esc(d.type === 'patch' ? 'CAT6A' : d.type === 'firewall' ? 'FIREWALL' : `${rj45(d)}-PORT`)}</text>` : ''}
-        ${d.type !== 'patch' ? pwrLed(-w / 2 + (SRV.has(d.type) ? w - 10 : 8), SRV.has(d.type) ? -h / 2 + 8 : h / 2 - (t.poe ? 16 : 8)) : ''}
+        ${!SRV.has(d.type) ? `<text x="${-w / 2 + 6}" y="${-h / 2 + 11}" font-size="7" font-weight="700" fill="${fg}" opacity="0.9" ${F}>${esc(isPatch(d) ? 'CAT6A' : d.type === 'firewall' ? 'FIREWALL' : `${rj45(d)}-PORT`)}</text>` : ''}
+        ${!isPatch(d) ? pwrLed(-w / 2 + (SRV.has(d.type) ? w - 10 : 8), SRV.has(d.type) ? -h / 2 + 8 : h / 2 - (t.poe ? 16 : 8)) : ''}
         ${deco}${jacks()}`;
     }
     case 'internet':

@@ -11,6 +11,7 @@ import {
 import { labAutoAddress, hosts } from './labnet.js';
 import { LabShell } from './labcli.js';
 import { installAcademy } from './labacademy.js';
+import { Rack3D } from './rack3d.js';
 
 const gbp = (n) => `£${Math.round(n).toLocaleString('en-GB')}`;
 const stop = (inp) => { inp.addEventListener('keydown', (e) => e.stopPropagation()); return inp; };
@@ -27,6 +28,21 @@ function bar(label, used, total, fmt) {
 export function installLab(E) {
   const P = E.prototype;
   installAcademy(E);
+
+  // ------------------------------------------------------------ 3D rack (game view)
+  P.toggle3d = function (on = !this.is3d) {
+    if (on && this.tab !== 'network') this.setTab('network');
+    if (on) { this._r3 ||= new Rack3D(this); this._r3.open(); this._r3.renderHud(); }
+    else this._r3?.close();
+    this.app.renderRibbon();
+  };
+  Object.defineProperty(P, 'is3d', { get() { return !!this._r3?.isOpen; } });
+  const refresh0 = P.refresh;
+  P.refresh = function () { refresh0.call(this); if (this.is3d && this.active) { if (this.tab !== 'network') this._r3.close(); else { this._r3.rebuild(); this._r3.renderHud(); } } };
+  const show0 = P.show;
+  P.show = function (on, tab) { if (!on && this.is3d) this._r3.close(); show0.call(this, on, tab); };
+  const setTab0 = P.setTab;
+  P.setTab = function (t) { if (t !== 'network' && this.is3d) this._r3.close(); setTab0.call(this, t); };
 
   // ------------------------------------------------------------ properties
   P.labProps = function (Pn, d) {

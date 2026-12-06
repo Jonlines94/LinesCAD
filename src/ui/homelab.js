@@ -48,6 +48,7 @@ export const CHASSIS = {
 const APPLIANCE = {
   internet: [0, 0, 0], modem: [6, 10, 0, 0, 0, 1], router: [8, 15, 150, 0, 0, 1], firewall: [18, 30, 450, 1, 300],
   switch: [18, 30, 280, 1, 250], poeswitch: [22, 40, 350, 1, 300], uswitch: [3, 6, 30, 0, 0, 1], ap: [0, 0, 130], patch: [0, 0, 45, 1, 100],
+  switch10: [5, 9, 120, 1, 150], patch10: [0, 0, 30, 1, 60],
   mobile: [0, 0, 0], printer: [6, 40, 150], camera: [0, 0, 70], voip: [0, 0, 70], tv: [60, 120, 450], iot: [1, 2, 20],
 };
 export const UPS_MODELS = {
@@ -55,18 +56,39 @@ export const UPS_MODELS = {
   ups1000: { label: 'Line-interactive 1000 VA', va: 1000, w: 600, wh: 130, price: 140, base: 7 },
   ups1500: { label: 'Line-interactive 1500 VA', va: 1500, w: 900, wh: 216, price: 200, base: 9 },
   ups1500r: { label: 'Smart UPS 1500 VA, 2U rack (pure sine)', va: 1500, w: 1000, wh: 430, price: 650, base: 15, u: 2, depth: 480 },
+  upsdc: { label: 'Mini DC UPS for mini racks (12 V / 19 V)', va: 0, w: 60, wh: 58, price: 45, base: 1.5, shelf: 1, dims: [120, 30, 120] },
   ups3000r: { label: 'Smart UPS 3000 VA, 2U rack (pure sine)', va: 3000, w: 2700, wh: 860, price: 1400, base: 25, u: 2, depth: 660 },
 };
+// w = rack standard in inches (10" mini racks take 10" gear and shelves; 19" takes the usual rack gear)
 export const RACKS = {
+  t10_4: { label: '10-inch 4U mini rack (open frame)', u: 4, depth: 300, price: 70, w: 10, open: true },
+  t10_8: { label: '10-inch 8U mini rack (open frame)', u: 8, depth: 300, price: 95, w: 10, open: true },
+  t10_12: { label: '10-inch 12U mini rack (open frame)', u: 12, depth: 300, price: 130, w: 10, open: true },
   r6: { label: '6U wall cabinet (450 mm deep)', u: 6, depth: 450, price: 90 },
   r9: { label: '9U wall cabinet (450 mm deep)', u: 9, depth: 450, price: 120 },
   r12: { label: '12U wall cabinet (600 mm deep)', u: 12, depth: 600, price: 180 },
   r22: { label: '22U floor rack (800 mm deep)', u: 22, depth: 800, price: 380 },
   r42: { label: '42U floor rack (1000 mm deep)', u: 42, depth: 1000, price: 650 },
 };
+for (const r of Object.values(RACKS)) r.w ||= 19;
+// physical size of each kind of device, mm [width, height, depth] (typical; 19" rack gear is 440 wide
+// without ears, 10" gear 222). Used for rack fit and the 3D view.
+export const DIMS = {
+  minipc: [180, 36, 180], pi: [95, 32, 70], nas: [220, 170, 230], server: [200, 400, 450], rackserver: [440, 87, 700],
+  pc: [210, 450, 450], laptop: [330, 20, 230], ups: [150, 230, 350], switch: [440, 44, 250], poeswitch: [440, 44, 300],
+  uswitch: [160, 28, 100], firewall: [440, 44, 300], patch: [440, 44, 100], router: [230, 45, 150], modem: [150, 40, 120],
+  switch10: [222, 44, 150], patch10: [222, 44, 60], ap: [160, 30, 160], camera: [80, 80, 140], voip: [200, 90, 180],
+  printer: [400, 250, 380], tv: [960, 560, 60], mobile: [75, 160, 8], iot: [60, 60, 30], internet: [0, 0, 0],
+};
+export const devDims = (d) => {
+  if (d.type === 'ups') { const m = UPS_MODELS[d.model || 'ups1500']; return m.dims || (m.u ? [440, 87, m.depth] : DIMS.ups); }
+  return DIMS[d.type] || [150, 50, 150];
+};
 
 // new device types for the network library (merged into NET_TYPES so the whole network designer knows them)
 export const LAB_TYPES = {
+  switch10: { label: '10-inch 8-port 2.5G switch', cat: 'Homelab', color: '#2e7d6e', glyph: 'switch', ports: 8, speed: 2500, sfp: 1, sfpSpeed: 10000, managed: true },
+  patch10: { label: '10-inch patch panel (12)', cat: 'Homelab', color: '#6b7787', glyph: 'patch', ports: 12, speed: 10000, passive: true, noIp: true },
   minipc: { label: 'Mini PC (homelab)', cat: 'Homelab', color: '#475569', glyph: 'minipc', ports: 2, speed: 2500, static: true },
   rackserver: { label: 'Rack server (2U)', cat: 'Homelab', color: '#334155', glyph: 'server', ports: 4, speed: 1000, sfp: 2, sfpSpeed: 10000, static: true },
   pi: { label: 'Raspberry Pi 5', cat: 'Homelab', color: '#b3264b', glyph: 'pi', ports: 1, speed: 1000, wlan: true, static: true },
@@ -345,7 +367,7 @@ export function labBom(net) {
     else { const a = APPLIANCE[d.type]; if (a?.[2]) rows.push([NET_TYPES[d.type].label, '1', a[2]]); }
     for (const w of apps(d)) if (OSES[w.os]?.price) rows.push([`${OSES[w.os].label} licence (${w.name})`, '1', OSES[w.os].price]);
   }
-  if (net.rack?.model) { const r = RACKS[net.rack.model]; rows.push([r.label, '1', r.price]); const sh = net.devices.filter((d) => d.rackU && !rackSize(d).u).length; if (sh) rows.push(['1U/2U rack shelves', `× ${sh}`, sh * 25]); }
+  if (net.rack?.model) { const r = RACKS[net.rack.model]; rows.push([r.label, '1', r.price]); const sh = net.devices.filter((d) => d.rackU && !rackSize(d).u).length; if (sh) rows.push([r.w === 10 ? '10-inch rack shelves' : '1U/2U rack shelves', `× ${sh}`, sh * (r.w === 10 ? 15 : 25)]); }
   // merge identical lines
   const m = new Map();
   for (const [k, q, p] of rows) { const c = m.get(k); if (c) { c[2] += p; const n = (parseInt(String(c[1]).replace('× ', ''), 10) || 1) + (parseInt(String(q).replace('× ', ''), 10) || 1); c[1] = `× ${n}`; } else m.set(k, [k, q, p]); }
@@ -355,10 +377,10 @@ export function labBom(net) {
 // ================================================================ rack
 // u: rack units when mounted on rails; shelf: units used when sitting on a shelf
 export function rackSize(d) {
-  if (d.type === 'ups') { const m = UPS_MODELS[d.model || 'ups1500']; return m.u ? { u: m.u, depth: m.depth } : { shelf: 3 }; }
-  if (isComputer(d)) { const c = CHASSIS[d.type]; return c.u ? { u: c.u, depth: c.depth } : c.shelf ? { shelf: c.shelf } : {}; }
+  if (d.type === 'ups') { const m = UPS_MODELS[d.model || 'ups1500']; return m.u ? { u: m.u, depth: m.depth } : { shelf: m.shelf || 3, depth: devDims(d)[2] }; }
+  if (isComputer(d)) { const c = CHASSIS[d.type]; return c.u ? { u: c.u, depth: c.depth } : c.shelf ? { shelf: c.shelf, depth: devDims(d)[2] } : {}; }
   const a = APPLIANCE[d.type]; if (!a) return {};
-  return a[3] ? { u: a[3], depth: a[4] } : a[5] ? { shelf: a[5] } : {};
+  return a[3] ? { u: a[3], depth: a[4] } : a[5] ? { shelf: a[5], depth: devDims(d)[2] } : {};
 }
 export const rackable = (d) => { const s = rackSize(d); return !!(s.u || s.shelf); };
 export const rackUnits = (d) => { const s = rackSize(d); return s.u || s.shelf || 0; };
@@ -370,7 +392,8 @@ export function rackIssues(net) {
     if (!n) { out.push({ level: 'err', msg: `${d.name} cannot go in a rack`, ids: [d.id] }); continue; }
     if (top > r.u || top - n + 1 < 1) out.push({ level: 'err', msg: `${d.name} (${n}U at U${top}) does not fit in the ${r.u}U rack`, ids: [d.id] });
     for (let u = top - n + 1; u <= top; u++) { if (used.has(u) && used.get(u) !== d) out.push({ level: 'err', msg: `${d.name} overlaps ${used.get(u).name} at U${u}`, ids: [d.id, used.get(u).id] }); used.set(u, d); }
-    const s = rackSize(d);
+    const s = rackSize(d), w = devDims(d)[0], inner = r.w === 10 ? 222 : 450;
+    if (w > inner + 1) out.push({ level: 'err', msg: `${d.name} is ${w} mm wide — it does not fit a ${r.w}-inch rack (${inner} mm between the rails)${r.w === 10 ? '; use 10-inch gear or a shelf device' : ''}`, ids: [d.id] });
     if (s.depth && s.depth > r.depth - 50) out.push({ level: 'err', msg: `${d.name} is ${s.depth} mm deep — too deep for the ${r.depth} mm ${r.label.split(' (')[0]} (allow ~50 mm for cables)`, ids: [d.id] });
   }
   return out;
@@ -380,8 +403,10 @@ export function autoRack(net) {
   const taken = new Set();
   for (const d of net.devices.filter((x) => x.rackU)) for (let u = +d.rackU - rackUnits(d) + 1; u <= +d.rackU; u++) taken.add(u);
   // patch panel and switches at the top, servers in the middle, UPS at the bottom (heaviest)
-  const order = (d) => (d.type === 'patch' ? 0 : spec(d).managed || d.type === 'uswitch' ? 1 : d.type === 'firewall' || d.type === 'router' || d.type === 'modem' ? 2 : d.type === 'ups' ? 9 : 5);
-  const todo = net.devices.filter((d) => !d.rackU && rackable(d) && !spec(d).wan).sort((a, b) => order(a) - order(b));
+  const order = (d) => (d.type === 'patch' || d.type === 'patch10' ? 0 : spec(d).managed || d.type === 'uswitch' ? 1 : d.type === 'firewall' || d.type === 'router' || d.type === 'modem' ? 2 : d.type === 'ups' ? 9 : 5);
+  const inner = r.w === 10 ? 222 : 450;
+  const fitsRack = (d) => devDims(d)[0] <= inner + 1 && !(rackSize(d).depth > r.depth - 50);
+  const todo = net.devices.filter((d) => !d.rackU && rackable(d) && !spec(d).wan && !d.kit && fitsRack(d)).sort((a, b) => order(a) - order(b));
   let n = 0;
   for (const d of todo) {
     const k = rackUnits(d), bottom = d.type === 'ups';
