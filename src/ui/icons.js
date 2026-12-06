@@ -10,6 +10,8 @@ const P = {
   clock: 'M12 3a9 9 0 110 18a9 9 0 110-18 M12 7v5l3 2',
   render: 'M3 17l5-6 4 4 3-3 6 5 M3 4h18v16H3z M16 8.5a1.5 1.5 0 100-.01',
   electronics: 'M7 3v4 M12 3v4 M17 3v4 M7 17v4 M12 17v4 M17 17v4 M5 7h14v10H5z M9 10h6v4H9z',
+  terminal: 'M3 4h18v16H3z M7 9l3 3-3 3 M12 15h5',
+  rack: 'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h8 M5 19h14',
   network: 'M10 3h4v4h-4z M3 17h4v4H3z M10 17h4v4h-4z M17 17h4v4h-4z M12 7v6 M5 17v-4h14v4 M12 13v4',
   circuit: 'M2 12h4l2-5 3 10 3-10 2 5h6 M20 9v6',
   design: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',

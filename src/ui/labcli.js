@@ -1,0 +1,525 @@
+// Homelab terminal: a simulated shell on any device, VM or container. Commands read and change the
+// same model as the drawing (installing an OS, docker run, qm create, apt install, poweroff…), and
+// network commands (ping, traceroute, nslookup, curl, nc, ssh) are answered by labnet's reachability
+// and DNS simulation, with a "↳" line explaining why something fails.
+import { spec, validIp } from './netmodel.js';
+import {
+  OSES, APPS, CPUS, DISKS, apps, osOf, isOn, isComputer, resources, storage, hardware, addWorkload, removeWorkload, canHost,
+  envOs, envPkgs, appByImage, appPorts, osCheck, fmtGB, fmtTB, nextVmid, children,
+} from './homelab.js';
+import { hosts, hostByKey, reach, resolve, resolverOf, fam, WEB } from './labnet.js';
+
+const WHY = '\u21b3 ';
+const pad = (s, n) => String(s).padEnd(n);
+const rnd = (seed) => { let x = seed * 9301 + 49297; return () => { x = (x * 9301 + 49297) % 233280; return x / 233280; }; };
+
+export class LabShell {
+  constructor(net, key, { onChange } = {}) {
+    this.net = net; this.onChange = onChange || (() => {});
+    this.stack = [{ key }];
+    this.closed = false;
+    this.history = [];
+  }
+  get H() { return hosts(this.net); }
+  get host() { return hostByKey(this.net, this.stack[this.stack.length - 1].key); }
+  get user() { const s = this.stack[this.stack.length - 1]; const h = this.host; return s.user || (h && OSES[h.osKey]?.user) || 'admin'; }
+  get mode() {
+    const h = this.host; if (!h) return 'gone';
+    if (isComputer(h.dev) && !h.wl) { if (!isOn(h.dev)) return 'off'; if (!osOf(h.dev)) return 'bios'; }
+    if (h.wl && h.wl.running === false) return 'off';
+    return fam(h) || 'appliance';
+  }
+  prompt() {
+    const h = this.host, m = this.mode;
+    if (!h) return '$ ';
+    if (m === 'bios' || m === 'off') return `${h.name}> `;
+    if (m === 'windows') return 'C:\\Users\\' + this.user + '>';
+    if (m === 'router' || m === 'appliance') return `${h.host}# `;
+    const u = this.user;
+    return `${u}@${h.host}:~${u === 'root' ? '#' : '$'} `;
+  }
+  banner() {
+    const h = this.host, m = this.mode;
+    if (!h) return 'Session closed.';
+    if (m === 'off') return `${h.name} is switched off. Type "poweron" to start it.`;
+    if (m === 'bios') { const hw = hardware(h.dev); return `${CPUS[hw.cpu].label} · ${hw.ram} GB RAM · ${(hw.disks || []).map((x) => `${DISKS[x.type].label} ${fmtTB(x.gb)}`).join(', ') || 'no disks'}\nNo bootable device found.\nType "install <os>" to install an operating system (try "install list").`; }
+    const os = OSES[h.osKey];
+    if (m === 'windows') return `Microsoft Windows [Version ${os.kernel}]\n(c) Microsoft Corporation. All rights reserved.\n`;
+    if (os) return `${os.label} (${os.kernel})${h.wl ? ` — ${h.wl.kind === 'vm' ? 'virtual machine' : 'LXC container'} on ${h.dev.name}` : ''}\nType "help" for the commands this simulator understands.\n`;
+    return `${spec(h.dev).label} ${h.name} — management shell. Type "help".\n`;
+  }
+
+  exec(line) {
+    line = String(line || '').trim();
+    if (!line) return '';
+    this.history.push(line);
+    const argv = line.match(/"[^"]*"|'[^']*'|\S+/g).map((a) => a.replace(/^["']|["']$/g, ''));
+    let cmd = argv[0];
+    this.sudo = cmd === 'sudo';
+    if (cmd === 'sudo') { argv.shift(); cmd = argv[0]; if (!cmd) return 'usage: sudo command'; }
+    const m = this.mode;
+    if (cmd === 'clear' || cmd === 'cls') return '\x1bclear';
+    if (cmd === 'exit' || cmd === 'logout') return this.exit();
+    if (cmd === 'history') return this.history.map((x, i) => `${pad(i + 1, 5)}${x}`).join('\n');
+    try {
+      if (m === 'off') return this.offCmd(cmd);
+      if (m === 'bios') return this.biosCmd(cmd, argv);
+      if (m === 'windows') return this.winCmd(cmd, argv);
+      return this.nixCmd(cmd, argv, m);
+    } catch (e) { return `${cmd}: ${e.message}`; }
+  }
+  changed() { this.onChange(); }
+  exit() {
+    if (this.stack.length > 1) { const h = this.host; this.stack.pop(); return `logout\nConnection to ${h?.ip || h?.name} closed.`; }
+    this.closed = true; return 'logout';
+  }
+
+  // ---------------------------------------------------------------- power / install
+  offCmd(cmd) {
+    const h = this.host;
+    if (cmd === 'poweron' || cmd === 'start' || cmd === 'boot') {
+      if (h.wl) { if (!isOn(h.dev)) return `${h.dev.name} (the host) is off`; h.wl.running = true; } else h.dev.on = true;
+      this.changed(); return `Powering on ${h.name}…\n` + this.banner();
+    }
+    return `${h.name} is off. Type "poweron".`;
+  }
+  biosCmd(cmd, argv) {
+    const d = this.host.dev;
+    if (cmd === 'help') return 'install list        operating systems you can install\ninstall <os>        install one (e.g. install proxmox)\npoweroff            switch the machine off';
+    if (cmd === 'poweroff') { d.on = false; this.changed(); return 'Power off.'; }
+    if (cmd !== 'install') return `${cmd}: no operating system — type "install list"`;
+    const want = (argv[1] || '').toLowerCase();
+    if (!want || want === 'list') return Object.entries(OSES).map(([k, o]) => { const c = osCheck(d, k); return `${pad(k, 11)}${pad(o.label, 32)}${c.ok ? 'ok' : 'NO: ' + c.errs[0]}`; }).join('\n');
+    const key = Object.keys(OSES).find((k) => k === want || OSES[k].label.toLowerCase().startsWith(want));
+    if (!key) return `unknown OS "${want}" — try "install list"`;
+    const c = osCheck(d, key);
+    if (!c.ok) return `Installer stopped: ${c.errs.join('; ')}`;
+    d.os = key; this.changed();
+    return `Booting ${OSES[key].label} installer…\nPartitioning ${hardware(d).disks?.[0] ? DISKS[hardware(d).disks[0].type].label : 'disk'}… done\nInstalling base system… done\n${c.warns.map((w) => WHY + w).join('\n')}${c.warns.length ? '\n' : ''}Rebooting.\n\n` + this.banner();
+  }
+
+  // ---------------------------------------------------------------- shared network commands
+  lookup(target) {
+    const r = resolve(this.net, this.host, target, this.H);
+    if (!r.ok) return { err: r.why };
+    return { ip: r.ip, r };
+  }
+  ping(argv, win) {
+    let n = 4; const a = argv.slice(1);
+    const ci = a.findIndex((x) => x === '-c' || x === '-n'); if (ci >= 0) { n = Math.max(1, Math.min(10, +a[ci + 1] || 4)); a.splice(ci, 2); }
+    const target = a.find((x) => !x.startsWith('-'));
+    if (!target) return win ? 'Usage: ping [-n count] target_name' : 'ping: usage error: Destination address required';
+    const L = this.lookup(target);
+    if (L.err) return win ? `Ping request could not find host ${target}. Please check the name and try again.\n${WHY}${L.err}` : `ping: ${target}: Temporary failure in name resolution\n${WHY}${L.err}`;
+    if (L.ip === '0.0.0.0') return `${win ? 'Pinging' : 'PING'} ${target} [0.0.0.0]\n${win ? 'PING: transmit failed. General failure.' : 'connect: Invalid argument'}\n${WHY}${target} is blocked by ${L.r.blocked} (answered 0.0.0.0)`;
+    const R = reach(this.net, this.host, L.ip, {}, this.H);
+    const rand = rnd(L.ip.length * 7 + n), times = [];
+    const lines = [win ? `\nPinging ${target}${target !== L.ip ? ` [${L.ip}]` : ''} with 32 bytes of data:` : `PING ${target} (${L.ip}) 56(84) bytes of data.`];
+    const ttl = R.target?.internet ? 117 : R.target && fam(R.target) === 'windows' ? 128 : 64;
+    for (let i = 1; i <= n; i++) {
+      if (R.ok) { const t = R.ms * (0.85 + rand() * 0.4); times.push(t); lines.push(win ? `Reply from ${L.ip}: bytes=32 time${t < 1 ? '<1' : '=' + Math.round(t)}ms TTL=${ttl}` : `64 bytes from ${L.ip}: icmp_seq=${i} ttl=${ttl} time=${t < 1 ? t.toFixed(3) : t.toFixed(1)} ms`); }
+      else lines.push(win ? (/Unreachable/.test(R.why) ? `Reply from ${this.host.ip}: Destination host unreachable.` : 'Request timed out.') : /Unreachable|unreachable/.test(R.why) ? `From ${this.host.ip || '0.0.0.0'} icmp_seq=${i} Destination Host Unreachable` : '');
+    }
+    const got = times.length;
+    if (win) lines.push(`\nPing statistics for ${L.ip}:\n    Packets: Sent = ${n}, Received = ${got}, Lost = ${n - got} (${Math.round((n - got) / n * 100)}% loss),`);
+    else {
+      lines.push(`\n--- ${target} ping statistics ---\n${n} packets transmitted, ${got} received, ${Math.round((n - got) / n * 100)}% packet loss, time ${(n - 1) * 1000 + 3}ms`);
+      if (got) { const mn = Math.min(...times), mx = Math.max(...times), av = times.reduce((s, x) => s + x, 0) / got; lines.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${av.toFixed(3)}/${mx.toFixed(3)}/${((mx - mn) / 3).toFixed(3)} ms`); }
+    }
+    if (!R.ok) lines.push(WHY + R.why);
+    else if (R.hops.length > 1) lines.push(`${WHY}path: ${R.hops.join(' → ')}`);
+    return lines.filter((x) => x !== '').join('\n');
+  }
+  trace(argv, win) {
+    const target = argv.slice(1).find((x) => !x.startsWith('-'));
+    if (!target) return 'usage: traceroute host';
+    const L = this.lookup(target); if (L.err) return `${target}: Name or service not known\n${WHY}${L.err}`;
+    const R = reach(this.net, this.host, L.ip, {}, this.H);
+    const out = [win ? `\nTracing route to ${target} [${L.ip}]\nover a maximum of 30 hops:\n` : `traceroute to ${target} (${L.ip}), 30 hops max, 60 byte packets`];
+    // layer-3 hops only: the gateway, the ISP, the target (switches and APs are invisible to traceroute)
+    const hops = [];
+    if (R.via) hops.push([R.via.name, R.via.ip]);
+    else if (R.target?.internet && this.host.gw) { const g = this.H.find((h) => h.ip === this.host.gw); hops.push([g?.host || this.host.gw, this.host.gw]); }
+    if (R.target?.internet) { hops.push(['isp-gw', '100.64.0.1'], ['core1.isp.net', '62.252.0.1']); }
+    if (R.ok) hops.push([R.target.name, L.ip]);
+    let ms = 0.4;
+    hops.forEach(([n, ip], i) => { ms += i === 1 && R.target?.internet ? 6 : 0.3; const t = (x) => `${(ms * x).toFixed(3)} ms`; out.push(win ? `  ${i + 1}    ${Math.max(1, Math.round(ms))} ms    ${Math.max(1, Math.round(ms))} ms    ${Math.max(1, Math.round(ms))} ms  ${n} [${ip}]` : ` ${i + 1}  ${n} (${ip})  ${t(1)}  ${t(1.05)}  ${t(0.97)}`); });
+    if (!R.ok) { out.push(win ? `  ${hops.length + 1}     *        *        *     Request timed out.` : ` ${hops.length + 1}  * * *`); out.push(WHY + R.why); }
+    else out.push(`${WHY}switched path: ${R.hops.join(' → ')}`);
+    return out.join('\n');
+  }
+  nslookup(argv) {
+    const name = argv.slice(1).find((x) => !x.startsWith('-') && !x.startsWith('+') && !x.startsWith('@'));
+    if (!name) return 'usage: nslookup name';
+    const r = resolve(this.net, this.host, name, this.H);
+    const srv = r.server || resolverOf(this.net, this.host, this.H) || '—';
+    const sname = this.H.find((h) => h.ip === srv);
+    if (argv[0] === 'dig') {
+      if (!r.ok) return `;; ${r.why}`;
+      return `;; QUESTION SECTION:\n;${name}.\t\t\tIN\tA\n\n;; ANSWER SECTION:\n${name}.\t\t300\tIN\tA\t${r.ip}\n\n;; SERVER: ${srv}#53(${sname?.name || srv})${r.blocked ? `\n${WHY}blocked by ${r.blocked}` : ''}`;
+    }
+    if (argv[0] === 'host') return r.ok ? `${name} has address ${r.ip}${r.blocked ? `\n${WHY}blocked by ${r.blocked}` : ''}` : `Host ${name} not found\n${WHY}${r.why}`;
+    const head = `Server:\t\t${srv}${sname ? ` (${sname.name})` : ''}\nAddress:\t${srv}#53\n`;
+    if (!r.ok) return `${/timed out/.test(r.why) ? ';; ' + r.why : head + '\n** ' + r.why}`;
+    return `${head}\n${r.local ? '' : 'Non-authoritative answer:\n'}Name:\t${name}\nAddress: ${r.ip}${r.blocked ? `\n${WHY}${name} is on ${r.blocked}'s block list` : ''}`;
+  }
+  curl(argv) {
+    const url = argv.slice(1).find((x) => !x.startsWith('-'));
+    if (!url) return 'curl: try \'curl http://host:port\'';
+    const m = url.match(/^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?/);
+    if (!m) return `curl: (3) URL using bad/illegal format`;
+    const scheme = m[1] || 'http', hostName = m[2], port = +(m[3] || (scheme === 'https' ? 443 : 80));
+    const L = this.lookup(hostName); if (L.err) return `curl: (6) Could not resolve host: ${hostName}\n${WHY}${L.err}`;
+    if (L.ip === '0.0.0.0') return `curl: (7) Failed to connect to ${hostName} port ${port}: Connection refused\n${WHY}blocked by ${L.r.blocked}`;
+    const R = reach(this.net, this.host, L.ip, { port }, this.H);
+    if (!R.ok) return `curl: (${R.refused ? 7 : 28}) ${R.refused ? `Failed to connect to ${hostName} port ${port}: Connection refused` : `Failed to connect to ${hostName} port ${port} after 10001 ms: Timeout was reached`}\n${WHY}${R.why}`;
+    const T = R.target;
+    if (T.internet) return `HTTP/2 200\ncontent-type: text/html; charset=UTF-8\n\n<!doctype html><title>${WEB[hostName]?.[1] || hostName}</title>…\n${WHY}${R.hops.join(' → ')} (${R.ms.toFixed(1)} ms)`;
+    const sv = T.services.find((s) => s.port === port);
+    const ptls = scheme === 'http' && [443, 8006, 9443, 8443].includes(port);
+    if (ptls) return `curl: (52) Empty reply from server\n${WHY}${sv.what} on port ${port} speaks HTTPS — use https://`;
+    if (/SSH|DNS|SQL|SMB|MQTT|RTSP|DHCP|SIP|game|VPN|NFS|sync/.test(sv.what)) return `curl: (1) Received HTTP/0.9 when not allowed\n${WHY}port ${port} is ${sv.what}, not a web page`;
+    return `HTTP/1.1 200 OK\ncontent-type: text/html\n\n<!doctype html><title>${sv.what.replace(/ (web|admin|dashboard)$/, '')}</title>…\n${WHY}${T.name}${T.wl ? ` (${T.wl.kind === 'vm' ? 'VM' : 'LXC'} on ${T.dev.name})` : ''} answered on ${port} — ${sv.what} · ${R.ms.toFixed(2)} ms`;
+  }
+  nc(argv) {
+    const rest = argv.slice(1).filter((x) => !x.startsWith('-'));
+    const [target, port] = rest;
+    if (!target || !port) return 'usage: nc -zv host port';
+    const L = this.lookup(target); if (L.err) return `nc: getaddrinfo for host "${target}" port ${port}: Name or service not known\n${WHY}${L.err}`;
+    const R = reach(this.net, this.host, L.ip, { port: +port }, this.H);
+    if (R.ok) { const sv = R.target.services?.find((s) => s.port === +port); return `Connection to ${target} (${L.ip}) ${port} port [tcp/*] succeeded!${sv ? `\n${WHY}${sv.what}` : ''}`; }
+    return `nc: connect to ${target} (${L.ip}) port ${port} (tcp) ${R.refused ? 'failed: Connection refused' : 'timed out: Operation now in progress'}\n${WHY}${R.why}`;
+  }
+  ssh(argv) {
+    const arg = argv.slice(1).find((x) => !x.startsWith('-'));
+    if (!arg) return 'usage: ssh [user@]host';
+    const [u, target] = arg.includes('@') ? arg.split('@') : [null, arg];
+    const L = this.lookup(target); if (L.err) return `ssh: Could not resolve hostname ${target}: Name or service not known\n${WHY}${L.err}`;
+    const R = reach(this.net, this.host, L.ip, { port: 22 }, this.H);
+    if (!R.ok) return `ssh: connect to host ${target} port 22: ${R.refused ? 'Connection refused' : 'Connection timed out'}\n${WHY}${R.why}`;
+    if (R.target.internet) return `${target}: Permission denied (publickey).`;
+    this.stack.push({ key: R.target.key, user: u || null });
+    return `Connected to ${R.target.name} (${L.ip}).\n` + this.banner();
+  }
+
+  // ---------------------------------------------------------------- Windows
+  winCmd(cmd, argv) {
+    const h = this.host; cmd = cmd.toLowerCase();
+    switch (cmd) {
+      case 'help': return 'ipconfig  ping  tracert  nslookup  curl  ssh  hostname  whoami  systeminfo  shutdown /s  cls  exit';
+      case 'ipconfig': return `\nWindows IP Configuration\n\nEthernet adapter Ethernet:\n\n   IPv4 Address. . . . . . . . . . . : ${h.ip || '169.254.12.34 (no DHCP answer)'}\n   Subnet Mask . . . . . . . . . . . : ${maskStr(h.prefix)}\n   Default Gateway . . . . . . . . . : ${h.gw || ''}${argv.includes('/all') ? `\n   DNS Servers . . . . . . . . . . . : ${resolverOf(this.net, h, this.H) || ''}` : ''}`;
+      case 'ping': return this.ping(argv, true);
+      case 'tracert': return this.trace(argv, true);
+      case 'nslookup': return this.nslookup(argv);
+      case 'curl': return this.curl(argv);
+      case 'ssh': return this.ssh(argv);
+      case 'hostname': return h.host.toUpperCase();
+      case 'whoami': return `${h.host}\\${this.user}`.toLowerCase();
+      case 'systeminfo': { const r = h.wl ? null : resources(h.dev); return `Host Name:                 ${h.host.toUpperCase()}\nOS Name:                   ${OSES[h.osKey].label}\nOS Version:                ${OSES[h.osKey].kernel}\nProcessor(s):              ${r ? r.chip.label : `${h.wl.cpu} vCPU`}\nTotal Physical Memory:     ${(r ? r.ram : h.wl.ram) * 1024} MB`; }
+      case 'shutdown': if (h.wl) h.wl.running = false; else h.dev.on = false; this.changed(); this.closed = true; return 'Shutting down…';
+      default: return `'${cmd}' is not recognized as an internal or external command,\noperable program or batch file.`;
+    }
+  }
+
+  // ---------------------------------------------------------------- Linux / BSD / router shells
+  nixCmd(cmd, argv, m) {
+    const h = this.host, d = h.dev, osKey = h.osKey, os = OSES[osKey];
+    const parent = h.wl ? h.wl.id : null;
+    const router = m === 'router' || m === 'appliance';
+    switch (cmd) {
+      case 'help': return router
+        ? 'ping, traceroute, nslookup, ip a, ip route, leases (DHCP), arp, exit'
+        : ['network:  ip a · ip route · ping · traceroute · nslookup / dig / host · curl · nc -zv · ssh',
+          'system:   hostname · uname -a · cat /etc/os-release · cat /etc/resolv.conf · free -h · df -h · lsblk · lscpu · nproc · uptime · top · reboot · poweroff',
+          os?.roles.includes('apt') || os?.dockerPkg ? 'packages: apt update · apt install <pkg> (docker.io, samba, wireguard, nginx, mariadb-server…) · apt remove <pkg>' : '',
+          'docker:   docker ps [-a] · docker run -d --name N -p 8080:80 IMAGE · docker stop|start|rm N · docker images',
+          'services: systemctl status|start|stop NAME',
+          os?.roles.includes('vm') && osKey === 'proxmox' ? 'proxmox:  qm list · qm create ID --name N --memory MB --cores N · qm start|stop|destroy ID · pct list · pct create ID --hostname N · pct start|stop ID' : '',
+          os?.roles.includes('zfs') ? 'storage:  zpool status · zpool list' : '',
+          osKey === 'haos' ? 'home assistant: ha core info · ha addons · ha host reboot' : ''].filter(Boolean).join('\n');
+      case 'ping': return this.ping(argv);
+      case 'traceroute': case 'tracepath': case 'mtr': return this.trace(argv);
+      case 'nslookup': case 'dig': case 'host': return this.nslookup(argv);
+      case 'curl': case 'wget': return this.curl(argv);
+      case 'nc': case 'ncat': case 'telnet': return this.nc(cmd === 'telnet' ? ['nc', ...argv.slice(1)] : argv);
+      case 'ssh': return this.ssh(argv);
+      case 'ip': case 'ifconfig': return this.ipCmd(argv, router);
+      case 'hostname': return h.host;
+      case 'whoami': return this.user;
+      case 'echo': return argv.slice(1).join(' ');
+      case 'pwd': return this.user === 'root' ? '/root' : `/home/${this.user}`;
+      case 'ls': return router ? '' : (envPkgs(d, parent).includes('docker') ? 'docker-compose.yml' : '');
+      case 'leases': case 'arp': {
+        if (!router) return `${cmd}: command not found`;
+        const rows = this.H.filter((x) => x.ip && x.key !== h.key && x.gw === h.ip);
+        return rows.length ? rows.map((x) => `${pad(x.ip, 16)}${pad(macOf(x.key), 19)}${x.host}`).join('\n') : '(no clients)';
+      }
+      case 'uname': return argv.includes('-a') ? `${m === 'bsd' ? 'FreeBSD' : 'Linux'} ${h.host} ${os?.kernel || ''} #1 SMP ${CPUS[hardware(d)?.cpu]?.arch || 'x86_64'} GNU/Linux` : m === 'bsd' ? 'FreeBSD' : 'Linux';
+      case 'cat': return this.cat(argv[1]);
+      case 'free': return this.free();
+      case 'df': return this.df();
+      case 'lsblk': return this.lsblk();
+      case 'lscpu': case 'nproc': return this.cpu(cmd);
+      case 'uptime': case 'top': case 'htop': return this.top(cmd);
+      case 'apt': case 'apt-get': return this.apt(argv);
+      case 'docker': return this.docker(argv);
+      case 'systemctl': case 'service': return this.systemctl(cmd === 'service' ? ['systemctl', argv[2], argv[1]] : argv);
+      case 'qm': return this.qm(argv);
+      case 'pct': return this.pct(argv);
+      case 'zpool': return this.zpool(argv);
+      case 'ha': return this.ha(argv);
+      case 'reboot': return `Broadcast message from root: The system will reboot now!\nConnection closed.\n\n${this.banner()}`;
+      case 'poweroff': case 'shutdown': case 'halt': {
+        if (h.wl) h.wl.running = false; else d.on = false;
+        this.changed(); const msg = `${h.name} is powering off.`; const r = this.exit(); return `${msg}\n${r}`;
+      }
+      default: return `${cmd}: command not found${['vim', 'nano', 'vi'].includes(cmd) ? ' (editors are not simulated — use the properties panel)' : ''}`;
+    }
+  }
+  ipCmd(argv, router) {
+    const h = this.host, d = h.dev;
+    const sub = argv[0] === 'ifconfig' ? 'a' : argv[1] || 'a';
+    const nic = router ? 'br-lan' : h.wl ? (h.wl.kind === 'vm' ? 'ens18' : 'eth0') : h.osKey === 'proxmox' ? 'vmbr0' : 'enp1s0';
+    if (sub.startsWith('r')) return h.ip ? `${h.gw ? `default via ${h.gw} dev ${nic} proto static\n` : ''}${netOf(h.ip, h.prefix)}/${h.prefix} dev ${nic} proto kernel scope link src ${h.ip}` : '';
+    const lines = ['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo'];
+    lines.push(`2: ${nic}: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state ${this.net.links.some((l) => l.a === d.id || l.b === d.id) ? 'UP' : 'DOWN'}\n    link/ether ${macOf(h.key)}${h.ip ? `\n    inet ${h.ip}/${h.prefix} brd ${bcastOf(h.ip, h.prefix)} scope global ${nic}` : ''}${(+h.vlan || 1) !== 1 ? `\n    (access VLAN ${h.vlan})` : ''}`);
+    if (router) (d.vlans || []).forEach((f, i) => lines.push(`${3 + i}: br-lan.${f.vlan}@br-lan: <UP,LOWER_UP>\n    inet ${f.ip}/${f.prefix || 24} scope global br-lan.${f.vlan}`));
+    if (envPkgs(d, h.wl?.id).includes('docker')) lines.push(`${lines.length + 1}: docker0: <BROADCAST,MULTICAST,UP>\n    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0`);
+    if (!h.wl && h.osKey === 'proxmox') apps(d).filter((w) => w.kind === 'vm' && w.running !== false).forEach((w) => lines.push(`${lines.length + 1}: tap${w.vmid}i0: <BROADCAST,MULTICAST,PROMISC,UP> master vmbr0`));
+    return lines.join('\n');
+  }
+  cat(f) {
+    const h = this.host, os = OSES[h.osKey];
+    if (f === '/etc/os-release') return `PRETTY_NAME="${os?.label || 'Linux'}"\nNAME="${(os?.label || 'Linux').split(' ')[0]}"\nID=${h.osKey}`;
+    if (f === '/etc/resolv.conf') { const r = resolverOf(this.net, h, this.H); return `# from DHCP\nnameserver ${r || ''}\nsearch lan`; }
+    if (f === '/etc/hostname') return h.host;
+    if (f === '/etc/hosts') return `127.0.0.1\tlocalhost\n${h.ip ? `${h.ip}\t${h.host}.lan ${h.host}` : ''}`;
+    if (f === '/proc/cpuinfo') return this.cpu('lscpu');
+    return `cat: ${f || ''}: No such file or directory`;
+  }
+  // memory/disk/cpu of this host (a whole machine, or a VM/LXC's allocation)
+  free() {
+    const h = this.host, d = h.dev, r = resources(d);
+    let total, used;
+    if (h.wl) { total = +h.wl.ram; used = Math.min(total, r.inner.get(h.wl.id)?.ram ?? (OSES[h.wl.os]?.ramUse || 0.3)); }
+    else { total = r.ram; used = Math.min(total, r.alloc); }
+    const g = (x) => (x >= 1 ? `${x.toFixed(1)}Gi` : `${Math.round(x * 1024)}Mi`);
+    return `               total        used        free      shared  buff/cache   available\nMem:   ${pad(g(total), 12)}${pad(g(used), 12)}${pad(g(Math.max(0, total - used) * 0.6), 12)}${pad('12Mi', 12)}${pad(g(Math.max(0, total - used) * 0.4), 12)}${g(Math.max(0, total - used))}\nSwap:  0B          0B          0B${used > total * 0.95 ? `\n${WHY}almost out of memory` : ''}`;
+  }
+  df() {
+    const h = this.host, d = h.dev;
+    if (h.wl) { const used = apps(d).filter((w) => w.parent === h.wl.id).reduce((s, w) => s + (+w.disk || 0), 0) + (OSES[h.wl.os]?.disk || 2) * 0.6; return `Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1       ${pad(h.wl.disk + 'G', 6)}${pad(Math.round(used) + 'G', 5)}${pad(Math.max(0, Math.round(h.wl.disk - used)) + 'G', 6)}${pad(Math.min(100, Math.round(used / h.wl.disk * 100)) + '%', 5)}/`; }
+    const st = storage(d), r = resources(d), os = OSES[h.osKey];
+    const rows = ['Filesystem      Size  Used Avail Use% Mounted on'];
+    if (st.boot) { const used = (os?.disk || 4) * 0.5 + (st.data.length ? 0 : r.disk); rows.push(`/dev/root       ${pad(fmtTB(st.boot.gb), 6)}${pad(fmtTB(used), 6)}${pad(fmtTB(Math.max(0, st.boot.gb - used)), 6)}${Math.min(100, Math.round(used / st.boot.gb * 100))}% /`); }
+    if (st.data.length) rows.push(`${pad(os?.roles.includes('zfs') ? 'tank' : '/dev/md0', 16)}${pad(fmtTB(st.usable), 6)}${pad(fmtTB(r.disk), 6)}${pad(fmtTB(Math.max(0, st.usable - r.disk)), 6)}${Math.min(100, Math.round(r.disk / Math.max(1, st.usable) * 100))}% /mnt/${os?.roles.includes('zfs') ? 'tank' : 'data'}`);
+    return rows.join('\n');
+  }
+  lsblk() {
+    const h = this.host, d = h.dev;
+    if (h.wl) return `NAME   SIZE TYPE MOUNTPOINT\nsda    ${h.wl.disk}G disk\n└─sda1 ${h.wl.disk}G part /`;
+    let s = 0, n = 0;
+    return ['NAME        SIZE TYPE MODEL', ...(hardware(d).disks || []).map((x) => `${pad(x.type === 'nvme' ? `nvme${n++}n1` : x.type === 'sd' ? 'mmcblk0' : `sd${'abcdefghijklmnop'[s++]}`, 12)}${pad(fmtTB(x.gb), 5)}disk ${DISKS[x.type].label}`)].join('\n');
+  }
+  cpu(cmd) {
+    const h = this.host, hw = hardware(h.dev), c = CPUS[hw.cpu];
+    const n = h.wl ? +h.wl.cpu : c.threads;
+    if (cmd === 'nproc') return String(n);
+    return `Architecture:        ${c.arch === 'arm64' ? 'aarch64' : 'x86_64'}\nCPU(s):              ${n}\nModel name:          ${h.wl && h.wl.kind === 'vm' ? 'QEMU Virtual CPU (host passthrough: ' + c.label + ')' : c.label}\nThread(s) per core:  ${h.wl ? 1 : c.threads / c.cores}\nCore(s):             ${h.wl ? n : c.cores}\nCPU max MHz:         ${c.ghz * 1000}\nVirtualization:      ${c.vt ? (c.label.includes('AMD') ? 'AMD-V' : c.arch === 'arm64' ? 'ARM VHE' : 'VT-x') : 'none'}`;
+  }
+  top(cmd) {
+    const h = this.host, d = h.dev, r = resources(d);
+    const load = h.wl ? Math.min(+h.wl.cpu, r.inner.get(h.wl.id)?.cpu || 0.05) : r.cpu;
+    const up = `up 3 days,  4:12,  1 user,  load average: ${load.toFixed(2)}, ${(load * 0.9).toFixed(2)}, ${(load * 0.8).toFixed(2)}`;
+    if (cmd === 'uptime') return ` 14:02:11 ${up}`;
+    const procs = (h.wl ? apps(d).filter((w) => w.parent === h.wl.id) : apps(d).filter((w) => !w.parent)).filter((w) => w.running !== false);
+    const rows = procs.map((w, i) => `${pad(1000 + i * 137, 8)}${pad(w.kind === 'vm' ? 'root' : '1000', 9)}${pad(((w.cpu || 0) * 100 / (h.wl ? +h.wl.cpu : r.threads) * (w.kind === 'vm' ? 0.3 : 1)).toFixed(1), 7)}${pad((w.ram / (h.wl ? +h.wl.ram : r.ram) * 100).toFixed(1), 7)}${w.kind === 'vm' ? `kvm (${w.vmid} ${w.name})` : w.kind === 'lxc' ? `lxc-start ${w.vmid}` : APPS[w.app]?.image.split('/').pop() || w.name}`);
+    return `top - 14:02:11 ${up}\n${this.free().split('\n')[1]}\n\n    PID USER     %CPU   %MEM   COMMAND\n${rows.join('\n') || '      1 root     0.0    0.1    systemd'}`;
+  }
+
+  // ---------------------------------------------------------------- packages, docker, services
+  needInternet() {
+    const r = resolve(this.net, this.host, 'deb.debian.org', this.H);
+    if (!r.ok) return `Temporary failure resolving 'deb.debian.org'\n${WHY}${r.why}`;
+    const R = reach(this.net, this.host, r.ip, { port: 443 }, this.H);
+    return R.ok ? '' : `Could not connect to deb.debian.org:443\n${WHY}${R.why}`;
+  }
+  apt(argv) {
+    const h = this.host, d = h.dev, parent = h.wl?.id || null, os = OSES[envOs(d, parent)];
+    if (!os?.roles.includes('apt') && !os?.dockerPkg) return `${argv[0]}: command not found${os?.roles.includes('nas') ? ` (${os.label} manages packages from its web UI)` : ''}`;
+    if (this.user !== 'root' && !this.sudo && ['install', 'remove', 'purge', 'update', 'upgrade'].includes(argv[1])) return 'E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\nE: Unable to acquire the dpkg frontend lock, are you root? (try sudo)';
+    const sub = argv[1];
+    if (sub === 'update') { const e = this.needInternet(); if (e) return `Err:1 http://deb.debian.org bookworm InRelease\n${e}`; return 'Hit:1 http://deb.debian.org stable InRelease\nReading package lists... Done\nAll packages are up to date.'; }
+    if (sub === 'upgrade') { const e = this.needInternet(); return e || '0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.'; }
+    const pkgs = argv.slice(2).filter((x) => !x.startsWith('-'));
+    if (sub === 'install') {
+      if (!pkgs.length) return '0 upgraded, 0 newly installed.';
+      const e = this.needInternet(); if (e) return e;
+      const out = [];
+      for (const p of pkgs) {
+        if (['docker.io', 'docker-ce', 'docker'].includes(p)) { const pk = envPkgs(d, parent); if (!pk.includes('docker')) pk.push('docker'); out.push(`Setting up docker.io (26.1.3) ...\nCreated symlink /etc/systemd/system/multi-user.target.wants/docker.service.`); continue; }
+        const key = Object.keys(APPS).find((k) => APPS[k].apt === p || k === p);
+        if (!key || !APPS[key].apt) { out.push(['curl', 'htop', 'git', 'vim', 'nano', 'net-tools', 'dnsutils', 'qemu-guest-agent'].includes(p) ? `Setting up ${p} ...` : `E: Unable to locate package ${p}`); continue; }
+        if (apps(d).some((w) => w.app === key && (w.parent || null) === parent)) { out.push(`${p} is already the newest version.`); continue; }
+        const err = canHost(d, 'native', parent); if (err) { out.push(`E: ${err}`); continue; }
+        addWorkload(d, { kind: 'native', app: key, parent, name: key });
+        out.push(`Setting up ${p} ...\nCreated symlink /etc/systemd/system/multi-user.target.wants/${p}.service.\n${WHY}${APPS[key].label} now listens on ${appPorts({ app: key }).map((x) => x[0]).join(', ')}`);
+      }
+      this.changed(); return `Reading package lists... Done\n${out.join('\n')}`;
+    }
+    if (sub === 'remove' || sub === 'purge') {
+      const out = [];
+      for (const p of pkgs) {
+        if (p.startsWith('docker')) { const pk = envPkgs(d, parent); const i = pk.indexOf('docker'); if (i >= 0) pk.splice(i, 1); out.push(`Removing docker.io ...`); continue; }
+        const w = apps(d).find((x) => (x.parent || null) === parent && x.kind === 'native' && (APPS[x.app]?.apt === p || x.app === p));
+        if (w) { removeWorkload(d, w.id); out.push(`Removing ${p} ...`); } else out.push(`Package '${p}' is not installed, so not removed`);
+      }
+      this.changed(); return out.join('\n');
+    }
+    return `Usage: apt [update|upgrade|install|remove] pkg…`;
+  }
+  dockerEnv() {
+    const h = this.host, d = h.dev, parent = h.wl?.id || null, osKey = envOs(d, parent), os = OSES[osKey];
+    if (!os?.roles.includes('docker')) return { err: osKey === 'proxmox' ? 'docker: command not found\n↳ Proxmox does not run Docker on the host: create an LXC (pct create) or VM (qm create) and install Docker inside it' : `docker: command not found` };
+    if (os.dockerPkg && !envPkgs(d, parent).includes('docker')) return { err: 'docker: command not found\n↳ install it first: sudo apt install docker.io' };
+    return { d, parent };
+  }
+  docker(argv) {
+    const E = this.dockerEnv(); if (E.err) return E.err;
+    const { d, parent } = E;
+    const mine = () => apps(d).filter((w) => w.kind === 'docker' && (w.parent || null) === parent);
+    const find = (n) => mine().find((w) => w.name === n || w.id === n);
+    const sub = argv[1];
+    if (sub === 'ps') {
+      const all = argv.includes('-a');
+      const rows = mine().filter((w) => all || w.running !== false);
+      return `CONTAINER ID   IMAGE                              STATUS          PORTS                       NAMES\n` + rows.map((w) => `${pad(w.id.slice(-12).padStart(12, '0'), 15)}${pad(APPS[w.app]?.image || w.app, 35)}${pad(w.running === false ? 'Exited (0) 2m' : 'Up 3 days', 16)}${pad(w.running === false ? '' : appPorts(w).map(([p, pr]) => `0.0.0.0:${p}->${pr === 'udp' ? p + '/udp' : p}`).join(', '), 28)}${w.name}`).join('\n');
+    }
+    if (sub === 'images') return 'REPOSITORY                         TAG       SIZE\n' + [...new Set(mine().map((w) => APPS[w.app]?.image))].map((i) => `${pad(i, 35)}latest    ${200 + (i.length * 37) % 600}MB`).join('\n');
+    if (sub === 'pull' || sub === 'run') {
+      const a = argv.slice(2); let name = null, port = null; const env = [];
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] === '--name') name = a[++i];
+        else if (a[i] === '-p' || a[i] === '--publish') { const pp = a[++i]; port = +String(pp).split(':')[0]; }
+        else if (a[i] === '-e' || a[i] === '-v' || a[i] === '--restart' || a[i] === '--network') { env.push(a[++i]); }
+      }
+      const image = a.filter((x, i) => !x.startsWith('-') && !['--name', '-p', '--publish', '-e', '-v', '--restart', '--network'].includes(a[i - 1])).pop();
+      if (!image) return `"docker ${sub}" requires at least 1 argument.`;
+      const key = appByImage(image);
+      const reg = resolve(this.net, this.host, 'registry-1.docker.io', this.H);
+      const R = reg.ok ? reach(this.net, this.host, reg.ip, { port: 443 }, this.H) : null;
+      if (!reg.ok || !R.ok) return `Unable to find image '${image}:latest' locally\ndocker: Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io: ${reg.ok ? 'i/o timeout' : 'no such host'}\n${WHY}${reg.ok ? R.why : reg.why}`;
+      if (!key) return `Unable to find image '${image}:latest' locally\ndocker: Error response from daemon: pull access denied for ${image}, repository does not exist\n${WHY}the simulator knows: ${Object.values(APPS).map((x) => x.image).slice(0, 8).join(', ')}… (see "Add app" in the panel)`;
+      if (sub === 'pull') return `latest: Pulling from ${APPS[key].image}\nStatus: Downloaded newer image for ${APPS[key].image}:latest`;
+      name = name || key;
+      if (find(name)) return `docker: Error response from daemon: Conflict. The container name "/${name}" is already in use.`;
+      const want = appPorts({ app: key, port }).map(([p, pr]) => `${p}/${pr}`);
+      const taken = new Map();
+      for (const w of apps(d)) if ((w.parent || null) === parent && w.running !== false && w.kind !== 'vm' && w.kind !== 'lxc') for (const [p, pr] of appPorts(w)) taken.set(`${p}/${pr}`, w.name);
+      for (const [p] of OSES[envOs(d, parent)].services) taken.set(`${p}/tcp`, 'the host');
+      const clash = want.find((k) => taken.has(k));
+      if (clash) return `docker: Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:${clash.split('/')[0]} failed: port is already allocated\n${WHY}${taken.get(clash)} already uses ${clash} — publish on another port, e.g. -p ${+clash.split('/')[0] + 8000}:${APPS[key].ports[0][0]}`;
+      const w = addWorkload(d, { kind: 'docker', app: key, parent, name, port: port || undefined });
+      this.changed();
+      return `Unable to find image '${APPS[key].image}:latest' locally\nlatest: Pulling from ${APPS[key].image}\nStatus: Downloaded newer image\n${w.id.padStart(12, '0')}${'0123456789abcdef'.repeat(3).slice(0, 40)}\n${WHY}${APPS[key].label} is up on ${appPorts(w).map(([p]) => p).join(', ')} — try: curl http://${this.host.ip || 'localhost'}:${appPorts(w)[0]?.[0] ?? ''}`;
+    }
+    if (['stop', 'start', 'restart', 'rm', 'kill'].includes(sub)) {
+      const out = [];
+      for (const n of argv.slice(2).filter((x) => !x.startsWith('-'))) {
+        const w = find(n); if (!w) { out.push(`Error response from daemon: No such container: ${n}`); continue; }
+        if (sub === 'rm') { if (w.running !== false && !argv.includes('-f')) { out.push(`Error response from daemon: cannot remove container "/${n}": container is running: stop the container before removing or force remove`); continue; } removeWorkload(d, w.id); }
+        else w.running = sub !== 'stop' && sub !== 'kill';
+        out.push(n);
+      }
+      this.changed(); return out.join('\n');
+    }
+    if (sub === 'logs') { const w = find(argv[2]); return w ? `[${APPS[w.app]?.label}] started, listening on ${appPorts(w).map(([p]) => p).join(', ')}` : `Error: No such container: ${argv[2]}`; }
+    return 'Usage:  docker [ps|run|pull|stop|start|restart|rm|logs|images]';
+  }
+  systemctl(argv) {
+    const h = this.host, d = h.dev, parent = h.wl?.id || null;
+    const [, sub, name] = argv;
+    if (!name) return sub === 'list-units' ? apps(d).filter((w) => (w.parent || null) === parent && w.kind === 'native').map((w) => `${APPS[w.app].apt}.service  loaded ${w.running === false ? 'inactive dead' : 'active running'}`).join('\n') : 'usage: systemctl status|start|stop|restart NAME';
+    const n = name.replace(/\.service$/, '');
+    if (n === 'docker') { const ok = envPkgs(d, parent).includes('docker'); return ok ? '● docker.service - Docker Application Container Engine\n     Active: active (running)' : 'Unit docker.service could not be found.'; }
+    if (n === 'ssh' || n === 'sshd') return '● ssh.service - OpenBSD Secure Shell server\n     Active: active (running)';
+    const w = apps(d).find((x) => (x.parent || null) === parent && x.kind === 'native' && (APPS[x.app]?.apt === n || x.app === n || (n === 'smbd' && x.app === 'samba') || (n.startsWith('wg-quick') && x.app === 'wireguard')));
+    if (!w) return `Unit ${n}.service could not be found.`;
+    if (sub === 'start' || sub === 'restart' || sub === 'enable') { w.running = true; this.changed(); return ''; }
+    if (sub === 'stop' || sub === 'disable') { w.running = false; this.changed(); return ''; }
+    return `● ${n}.service - ${APPS[w.app].label}\n     Loaded: loaded (/lib/systemd/system/${n}.service; enabled)\n     Active: ${w.running === false ? 'inactive (dead)' : 'active (running) since Mon 09:12:01; 3 days ago'}\n     Listen: ${appPorts(w).map(([p, pr]) => `${p}/${pr}`).join(', ')}`;
+  }
+  qm(argv) {
+    const h = this.host, d = h.dev;
+    if (h.osKey !== 'proxmox' || h.wl) return 'qm: command not found';
+    const sub = argv[1];
+    const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+    const vms = () => apps(d).filter((w) => w.kind === 'vm');
+    if (sub === 'list') return `      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID\n` + vms().map((w) => `${String(w.vmid).padStart(10)} ${pad(w.name, 20)} ${pad(w.running === false ? 'stopped' : 'running', 10)} ${pad(w.ram * 1024, 10)} ${pad(w.disk + '.00', 12)} ${w.running === false ? 0 : 4000 + w.vmid}`).join('\n');
+    const id = +argv[2];
+    if (sub === 'create') {
+      if (!id) return 'qm create <vmid> [--name N] [--memory MB] [--cores N] [--ostype l26|win11] [--scsi0 local-lvm:32]';
+      if (apps(d).some((w) => w.vmid === id)) return `unable to create VM ${id} - VM ${id} already exists on node '${h.host}'`;
+      const ostype = opt('--ostype') || 'l26', osName = opt('--os');
+      const os = osName && OSES[osName] ? osName : ostype.startsWith('win') ? 'win11' : 'ubuntu';
+      const disk = +(String(opt('--scsi0') || '').split(':')[1] || 32);
+      const w = addWorkload(d, { kind: 'vm', vmid: id, name: opt('--name') || `vm${id}`, ram: Math.max(0.5, (+opt('--memory') || 2048) / 1024), cpu: +opt('--cores') || 2, disk, os, running: false });
+      this.changed(); return `${WHY}VM ${id} (${w.name}) created with ${OSES[os].label}, ${w.cpu} cores, ${fmtGB(w.ram)}, ${disk} GB disk — start it with: qm start ${id}`;
+    }
+    const w = vms().find((x) => x.vmid === id); if (sub && !w) return `Configuration file 'nodes/${h.host}/qemu-server/${id}.conf' does not exist`;
+    if (sub === 'start') { const r = resources(d); if (r.alloc + +w.ram > r.ram) return `kvm: cannot allocate memory — VM ${id} needs ${fmtGB(+w.ram)}, ${fmtGB(Math.max(0, r.ram - r.alloc))} free on ${h.name}`; w.running = true; this.changed(); return ''; }
+    if (sub === 'stop' || sub === 'shutdown') { w.running = false; this.changed(); return ''; }
+    if (sub === 'destroy') { if (w.running !== false) return `VM ${id} is running - destroy failed`; removeWorkload(d, w.id); this.changed(); return `destroyed VM ${id}`; }
+    if (sub === 'config') return `cores: ${w.cpu}\nmemory: ${w.ram * 1024}\nname: ${w.name}\nnet0: virtio,bridge=vmbr0${w.vlan ? `,tag=${w.vlan}` : ''}\nostype: ${OSES[w.os]?.fam === 'windows' ? 'win11' : 'l26'}\nscsi0: local-lvm:vm-${id}-disk-0,size=${w.disk}G${w.ip ? `\nipconfig0: ip=${w.ip}/${w.prefix || d.prefix || 24},gw=${w.gw || d.gw}` : ''}`;
+    if (sub === 'set') { const ip = opt('--ipconfig0'); if (ip) { const m = ip.match(/ip=([\d.]+)(?:\/(\d+))?/); if (m) { w.ip = m[1]; if (m[2]) w.prefix = +m[2]; } } if (opt('--memory')) w.ram = +opt('--memory') / 1024; if (opt('--cores')) w.cpu = +opt('--cores'); this.changed(); return ''; }
+    if (sub === 'terminal' || sub === 'enter') { this.stack.push({ key: w.id }); return this.banner(); }
+    return 'qm [list|create|start|stop|shutdown|destroy|config|set|terminal] <vmid>';
+  }
+  pct(argv) {
+    const h = this.host, d = h.dev;
+    if (h.osKey !== 'proxmox' || h.wl) return 'pct: command not found';
+    const sub = argv[1], opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+    const cts = () => apps(d).filter((w) => w.kind === 'lxc');
+    if (sub === 'list') return `VMID       Status     Lock         Name\n` + cts().map((w) => `${pad(w.vmid, 11)}${pad(w.running === false ? 'stopped' : 'running', 23)}${w.name}`).join('\n');
+    const id = +argv[2];
+    if (sub === 'create') {
+      if (!id) return 'pct create <vmid> local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst --hostname N --memory MB --cores N';
+      if (apps(d).some((w) => w.vmid === id)) return `CT ${id} already exists`;
+      const tmpl = argv[3] || ''; const os = /ubuntu/.test(tmpl) ? 'ubuntu' : 'debian';
+      const w = addWorkload(d, { kind: 'lxc', vmid: id, name: opt('--hostname') || `ct${id}`, ram: Math.max(0.25, (+opt('--memory') || 512) / 1024), cpu: +opt('--cores') || 1, disk: +(String(opt('--rootfs') || '').split(':')[1] || 8), os, running: false });
+      this.changed(); return `${WHY}container ${id} (${w.name}, ${OSES[os].label}) created — pct start ${id}, then pct enter ${id}`;
+    }
+    const w = cts().find((x) => x.vmid === id); if (sub && !w) return `Configuration file 'nodes/${h.host}/lxc/${id}.conf' does not exist`;
+    if (sub === 'start') { w.running = true; this.changed(); return ''; }
+    if (sub === 'stop' || sub === 'shutdown') { w.running = false; this.changed(); return ''; }
+    if (sub === 'destroy') { if (w.running !== false) return `CT ${id} is running`; removeWorkload(d, w.id); this.changed(); return ''; }
+    if (sub === 'enter') { if (w.running === false) return `CT ${id} not running`; this.stack.push({ key: w.id, user: 'root' }); return this.banner(); }
+    if (sub === 'set') { const n = opt('--net0'); const m = n && n.match(/ip=([\d.]+)(?:\/(\d+))?/); if (m) { w.ip = m[1]; if (m[2]) w.prefix = +m[2]; } this.changed(); return ''; }
+    return 'pct [list|create|start|stop|destroy|enter|set] <vmid>';
+  }
+  zpool(argv) {
+    const h = this.host, d = h.dev, os = OSES[h.osKey];
+    if (h.wl || !os?.roles.includes('zfs')) return 'zpool: command not found';
+    const st = storage(d);
+    if (!st.data.length) return 'no pools available';
+    const r = resources(d);
+    if (argv[1] === 'list') return `NAME   SIZE  ALLOC   FREE  HEALTH\ntank   ${pad(fmtTB(st.usable), 6)}${pad(fmtTB(r.disk), 7)}${pad(fmtTB(Math.max(0, st.usable - r.disk)), 7)}${st.err ? 'FAULTED' : 'ONLINE'}`;
+    const vdev = st.layout === 'single' ? '' : `    ${st.layout}-0                 ONLINE       0     0     0\n`;
+    let s = 0;
+    return `  pool: tank\n state: ${st.err ? 'FAULTED' : 'ONLINE'}\nconfig:\n\n    NAME                     STATE     READ WRITE CKSUM\n    tank                     ONLINE       0     0     0\n${vdev}${st.data.map(() => `      sd${'bcdefghijklmnop'[s++]}                    ONLINE       0     0     0`).join('\n')}\n\nerrors: No known data errors${st.redundancy ? '' : `\n${WHY}no redundancy: one failed disk loses the pool`}`;
+  }
+  ha(argv) {
+    const h = this.host, d = h.dev;
+    if (h.osKey !== 'haos') return 'ha: command not found';
+    if (argv[1] === 'core') return 'version: 2025.1.0\nport: 8123\nstate: running';
+    if (argv[1] === 'addons') return children(d, h.wl?.id || null).filter((w) => w.kind === 'addon').map((w) => `- name: ${APPS[w.app]?.label}\n  state: ${w.running === false ? 'stopped' : 'started'}`).join('\n') || 'addons: []';
+    if (argv[1] === 'host' && argv[2] === 'reboot') return 'Command completed successfully.';
+    return 'Usage: ha [core info|addons|host reboot]';
+  }
+}
+
+const maskStr = (p) => { const m = p <= 0 ? 0 : (0xffffffff << (32 - p)) >>> 0; return [m >>> 24, (m >> 16) & 255, (m >> 8) & 255, m & 255].join('.'); };
+function netOf(ip, p) { const a = ip.split('.').map(Number), m = maskStr(p).split('.').map(Number); return a.map((x, i) => x & m[i]).join('.'); }
+function bcastOf(ip, p) { const a = ip.split('.').map(Number), m = maskStr(p).split('.').map(Number); return a.map((x, i) => (x & m[i]) | (255 - m[i])).join('.'); }
+function macOf(key) { let h = 0; for (const c of String(key)) h = (h * 31 + c.charCodeAt(0)) >>> 0; const b = [0xbc, 0x24, 0x11, (h >> 16) & 255, (h >> 8) & 255, h & 255]; return b.map((x) => x.toString(16).padStart(2, '0')).join(':'); }
+export { validIp, nextVmid };

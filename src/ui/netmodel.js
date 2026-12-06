@@ -142,12 +142,12 @@ export function spanningTree(net) {
   return { blocked, storms };
 }
 
-const ipToInt = (s) => { const p = String(s || '').trim().split('.'); if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || +x > 255)) return null; return ((+p[0] << 24) >>> 0) + (+p[1] << 16) + (+p[2] << 8) + +p[3]; };
+export const ipToInt = (s) => { const p = String(s || '').trim().split('.'); if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || +x > 255)) return null; return ((+p[0] << 24) >>> 0) + (+p[1] << 16) + (+p[2] << 8) + +p[3]; };
 export const intToIp = (n) => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255].join('.');
 export const maskOf = (prefix) => (prefix <= 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0);
 export const validIp = (s) => ipToInt(s) != null;
 export const sameNet = (a, b, prefix) => ipToInt(a) != null && ipToInt(b) != null && ((ipToInt(a) & maskOf(prefix)) >>> 0) === ((ipToInt(b) & maskOf(prefix)) >>> 0);
-const isPrivate = (ip) => { const n = ipToInt(ip); if (n == null) return false; return (n >>> 24) === 10 || (n >>> 20) === 0xac1 || (n >>> 16) === 0xc0a8; };
+export const isPrivate = (ip) => { const n = ipToInt(ip); if (n == null) return false; return (n >>> 24) === 10 || (n >>> 20) === 0xac1 || (n >>> 16) === 0xc0a8; };
 
 // which PSE feeds a powered device (its first wired neighbour that has PoE)
 function poePlan(net) {
@@ -171,7 +171,7 @@ export function netIssues(net) {
     const ur = portsUsed(net, d, 'rj45'), us = portsUsed(net, d, 'sfp');
     if (ur > rj45(d)) out.push({ level: 'err', msg: `${d.name} needs ${ur} copper ports but has ${rj45(d)}`, ids: [d.id] });
     if (us > sfpN(d) && !t.wan) out.push({ level: 'err', msg: sfpN(d) ? `${d.name} needs ${us} SFP (fibre) ports but has ${sfpN(d)}` : `${d.name} has no fibre (SFP) port — use copper or a media converter`, ids: [d.id] });
-    if (!net.links.some((l) => l.a === d.id || l.b === d.id)) out.push({ level: 'warn', msg: `${d.name} is not connected`, ids: [d.id] });
+    if (!net.links.some((l) => l.a === d.id || l.b === d.id) && (devPorts(d) || t.wlan)) out.push({ level: 'warn', msg: `${d.name} is not connected`, ids: [d.id] });
   }
   for (const l of net.links) {
     const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b) continue;
@@ -208,7 +208,7 @@ export function netIssues(net) {
     if (!isPrivate(d.ip)) out.push({ level: 'warn', msg: `${d.name}: ${d.ip} is a public address — LANs normally use 10.x, 172.16–31.x or 192.168.x`, ids: [d.id] });
     if (d.gw && validIp(d.gw) && !sameNet(d.ip, d.gw, pre)) out.push({ level: 'err', msg: `${d.name}: gateway ${d.gw} is outside its subnet ${intToIp(net0)}/${pre}`, ids: [d.id] });
     if (!t.l3 && !d.gw && net.devices.some((x) => spec(x).l3)) out.push({ level: 'warn', msg: `${d.name} has no default gateway — it can only reach its own subnet`, ids: [d.id] });
-    if (d.gw && !t.l3 && !net.devices.some((x) => x.ip === d.gw)) out.push({ level: 'warn', msg: `${d.name}: no device has the gateway address ${d.gw}`, ids: [d.id] });
+    if (d.gw && !t.l3 && !net.devices.some((x) => x.ip === d.gw || (x.vlans || []).some((f) => f.ip === d.gw))) out.push({ level: 'warn', msg: `${d.name}: no device has the gateway address ${d.gw}`, ids: [d.id] });
   }
   for (const d of net.devices) { const t = spec(d); if (!t.noIp && !t.passive && !d.ip && !t.wan) out.push({ level: 'info', msg: `${d.name} has no IP address yet (Auto IP fills these in)`, ids: [d.id] }); }
   // DHCP scope size per router
@@ -309,7 +309,7 @@ export function tracePath(net, a, b) {
       if ((+A.vlan || 1) !== (+B.vlan || 1)) notes.push(`different VLANs (${+A.vlan || 1} vs ${+B.vlan || 1}) — same subnet but no layer-2 path`);
       else notes.push('same subnet and VLAN: switched directly');
     } else if (!A.gw) notes.push(`${A.name} has no gateway — it cannot reach another subnet`);
-    else if (!l3.length && !net.devices.some((d) => d.ip === A.gw)) notes.push(`gateway ${A.gw} does not exist`);
+    else if (!l3.length && !net.devices.some((d) => d.ip === A.gw || (d.vlans || []).some((f) => f.ip === A.gw))) notes.push(`gateway ${A.gw} does not exist`);
     else notes.push(`routed via ${A.gw}`);
   } else if (spec(A).wan || spec(B).wan) {
     const lan = spec(A).wan ? B : A;

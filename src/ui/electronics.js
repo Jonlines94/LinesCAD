@@ -14,6 +14,9 @@ import {
   parseSI, fmtSI, LED_COL, MODELS, BATTERIES, PARTS, partPins, rotP, pinPos, key, onSeg, netlist, operatingPoint, LiveSim,
   circuitIssues, spiceNetlist, nearestE, batteryLife,
 } from './circmodel.js';
+import { installLab } from './labui.js';
+import { labIssues, isComputer, osOf, apps as labApps, OSES, isOn } from './homelab.js';
+import { labAutoAddress, labNetIssues } from './labnet.js';
 import { devGeom, devArt, cablePath, cableArt, plugArt, partArt, scopeScreen, netColour } from './elecart.js';
 
 // ================================================================ shared helpers
@@ -98,6 +101,8 @@ export class Electronics {
           t('trace', 'Trace', 'trace', 'Trace the path between two devices (T)', 'measure')),
         group('Plan', btn('params', 'Auto IP', () => this.autoIp(), { title: 'Give every device behind a router an address, mask and gateway' }),
           btn('interference', 'Check', () => this.showIssues(), { title: 'Check ports, cabling limits, PoE budget, IP plan and Internet reachability' })),
+        group('Homelab', btn('terminal', 'Terminal', () => this.openTerminalFor(), { title: 'Open a terminal on the selected machine (or the first one): ping, ssh, docker, apt, qm, nslookup…' }),
+          btn('rack', 'Rack & power', () => this.rackView(), { title: 'Rack layout, power draw, UPS runtime, running cost and a priced shopping list' })),
       );
     } else {
       r.append(
@@ -113,6 +118,11 @@ export class Electronics {
       group('Edit', btn('cancel', 'Delete', () => this.del(), { disabled: !this.sel.size, title: 'Delete the selection (Del)' }), btn('fit', 'Fit', () => this.fit(), { title: 'Fit all (F6)' })),
       group('Output', btn('export', 'Export', (e) => this.exportMenu(e.currentTarget), { title: net ? 'PNG / SVG drawing, bill of materials (CSV)' : 'PNG / SVG schematic, bill of materials (CSV), SPICE netlist' })),
     );
+  }
+  openTerminalFor() {
+    const d = this.net.devices.find((x) => this.sel.has(x.id) && (isComputer(x) || x.ip)) || this.net.devices.find((x) => isComputer(x)) || this.net.devices.find((x) => x.ip);
+    if (!d) { this.app.toast('Add a computer (mini PC, server, PC, Raspberry Pi…) first', 'warn'); return; }
+    this.openTerminal(d.id);
   }
   speedMenu(anchor) {
     const r = anchor.getBoundingClientRect();
@@ -217,7 +227,7 @@ export class Electronics {
   netMarkup({ T, sel, live }) {
     const net = this.net, out = [], real = this.real;
     const byId = new Map(net.devices.map((d) => [d.id, d]));
-    const issues = live ? netIssues(net) : [];
+    const issues = live ? this.allIssues() : [];
     const bad = new Set(issues.filter((i) => i.level === 'err').flatMap((i) => i.ids));
     const tr = this.trace;
     const stp = spanningTree(net);
@@ -275,9 +285,17 @@ export class Electronics {
       if (live || l.len) links.push(`<text x="${(a.x + b.x) / 2 - uy * 11}" y="${(a.y + b.y) / 2 + ux * 11 + 3}" font-size="9.5" text-anchor="middle" fill="${blocked ? '#d9822b' : T.fg2}" pointer-events="none" ${font}>${esc(blocked ? 'STP blocked' : [sp.mbps ? fmtSpeed(sp.mbps) + 'b/s' : 'no link', l.len ? `${l.len} m` : ''].filter(Boolean).join(' · '))}</text>`);
     }
     if (this.conn?.a && this.conn.to) { const a = byId.get(this.conn.a); if (a) links.push(`<line x1="${a.x}" y1="${a.y}" x2="${this.conn.to[0]}" y2="${this.conn.to[1]}" stroke="${T.sel}" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/>`); }
+    // UPS power cords (dashed amber)
+    const cords = [];
+    for (const d of net.devices) {
+      const u = d.ups && byId.get(d.ups); if (!u) continue;
+      cords.push(`<path d="M${u.x} ${u.y}L${d.x} ${d.y}" stroke="#e0a526" stroke-width="1.6" stroke-dasharray="2 4" fill="none" opacity="0.75" pointer-events="none"/>`);
+    }
     // devices
     for (const d of net.devices) {
       const t = spec(d), on = sel.has(d.id), traced = tr?.devs?.includes(d.id);
+      const osk = isComputer(d) ? osOf(d) : null, nw = isComputer(d) ? labApps(d).length : 0;
+      const sub2 = isComputer(d) ? (!isOn(d) ? 'powered off' : osk ? `${OSES[osk].label.replace(/ (CE|VE|SCALE|Server|Pro|OS Lite)\b.*$/, '').replace(/ \d.*$/, '')}${nw ? ` · ${nw} running` : ''}` : 'no OS') : '';
       const box = this.devBox(d);
       const ports = devPorts(d), used = portsUsed(net, d);
       const stroke = traced ? T.hot : on ? T.sel : bad.has(d.id) ? T.err : null;
@@ -289,7 +307,7 @@ export class Electronics {
           <g transform="translate(${d.x} ${d.y})" filter="url(#shadow)">${devArt(d, { ports: portState.get(d.id) })}</g>${handle}</g>`);
         // labels go on top of the patch leads, with a halo so they stay readable
         labels.push(`<g pointer-events="none" stroke="${T.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke"><text x="${d.x}" y="${d.y + box.h / 2 + 14}" font-size="11" font-weight="600" text-anchor="middle" fill="${T.fg}" ${font}>${esc(d.name)}</text>
-          <text x="${d.x}" y="${d.y + box.h / 2 + 25}" font-size="9" text-anchor="middle" fill="${T.fg2}" ${font}>${esc(sub)}${+d.vlan > 1 ? ` · VLAN ${+d.vlan}` : ''}</text></g>`);
+          <text x="${d.x}" y="${d.y + box.h / 2 + 25}" font-size="9" text-anchor="middle" fill="${T.fg2}" ${font}>${esc(sub)}${+d.vlan > 1 ? ` · VLAN ${+d.vlan}` : ''}</text>${sub2 ? `<text x="${d.x}" y="${d.y + box.h / 2 + 36}" font-size="9" font-weight="600" text-anchor="middle" fill="${osk && isOn(d) ? '#2e8bd8' : T.warn}" ${font}>${esc(sub2)}</text>` : ''}</g>`);
         continue;
       }
       const x = d.x - DEV_W / 2, y = d.y - DEV_H / 2;
@@ -301,6 +319,7 @@ export class Electronics {
         <text x="${d.x}" y="${y + 68}" font-size="9.5" text-anchor="middle" fill="${T.fg2}" ${font}>${esc(sub)}</text>
         ${ports > 2 && d.ip ? `<text x="${x + DEV_W - 6}" y="${y + 14}" font-size="8.5" text-anchor="end" fill="${T.fg2}" ${font}>${used}/${ports}</text>` : ''}
         ${+d.vlan > 1 ? `<rect x="${x + 5}" y="${y + 5}" width="22" height="12" rx="3" fill="${VLAN_COL[+d.vlan % VLAN_COL.length]}"/><text x="${x + 16}" y="${y + 14}" font-size="8" text-anchor="middle" fill="#fff" ${font}>V${+d.vlan}</text>` : ''}
+        ${sub2 ? `<text x="${d.x}" y="${y + DEV_H + 12}" font-size="9" font-weight="600" text-anchor="middle" fill="${osk && isOn(d) ? '#2e8bd8' : T.warn}" ${font}>${esc(sub2)}</text>` : ''}
         ${handle}</g>`);
     }
     if (live && this.place && this.mouse) {
@@ -309,7 +328,7 @@ export class Electronics {
       else out.push(`<g opacity="0.55" pointer-events="none"><rect x="${px - DEV_W / 2}" y="${py - DEV_H / 2}" width="${DEV_W}" height="${DEV_H}" rx="10" fill="${T.card}" stroke="${T.sel}" stroke-dasharray="4 3"/><rect x="${px - 17}" y="${py - DEV_H / 2 + 8}" width="34" height="34" rx="8" fill="${t.color}"/></g>`);
     }
     // real look: hardware under the leads, plugs on top; diagram: lines under the tiles
-    return (real ? [...devs, ...links, ...plugs, ...labels] : [...links, ...devs]).join('') + out.join('');
+    return (real ? [...cords, ...devs, ...links, ...plugs, ...labels] : [...cords, ...links, ...devs]).join('') + out.join('');
   }
 
   // part symbol in its own coordinates (rotated by the caller's transform)
@@ -583,6 +602,7 @@ export class Electronics {
           if (t.poe) P.append(field('PoE budget', d.poeBudget ?? t.poe.budget, (v) => { d.poeBudget = Math.max(0, +v || 0); }, { unit: `W · max ${t.poe.perPort} W/port (802.3${t.poe.std})` }));
           if (t.pd) P.append(field('Power', d.powered || 'poe', (v) => { d.powered = v; }, { options: [['poe', `PoE 802.3${t.pd.std} (${t.pd.w} W)`], ['adapter', 'Own power adapter']] }));
           P.append(field('Notes', d.notes, (v) => { d.notes = v; }, { ph: 'location, model, serial…' }));
+          this.labProps(P, d);
           const links = this.net.links.filter((x) => x.a === d.id || x.b === d.id);
           if (links.length) {
             P.append(el('h4', { text: 'Connections' }));
@@ -665,6 +685,7 @@ export class Electronics {
     if (net) this.netSummary(P); else this.circSummary(P);
   }
 
+  allIssues() { const n = this.net; return [...netIssues(n), ...labIssues(n), ...labNetIssues(n)]; }
   issueList(P, issues) {
     P.append(el('h4', { text: issues.length ? `Checks (${issues.filter((i) => i.level !== 'info').length} issues)` : 'Checks' }));
     if (!issues.length) { P.append(el('p', { class: 'note ok', text: '✓ No problems found' })); return; }
@@ -674,8 +695,9 @@ export class Electronics {
   }
   netSummary(P) {
     const net = this.net;
-    if (!net.devices.length) { P.append(el('p', { class: 'note', text: 'Pick a device on the left and click in the drawing. Start with Internet → router → switch, then add access points and devices.' })); const b = el('button', { text: 'Load a small office example' }); b.addEventListener('click', () => this.exampleNetwork()); P.append(el('div', { class: 'el-actions' }, b)); return; }
-    this.issueList(P, netIssues(net));
+    if (!net.devices.length) { P.append(el('p', { class: 'note', text: 'Pick a device on the left and click in the drawing. Start with Internet → router → switch, then add access points and devices.' })); const b = el('button', { text: 'Small office example' }); b.addEventListener('click', () => this.exampleNetwork()); const b2 = el('button', { text: 'Homelab example' }); b2.addEventListener('click', () => this.exampleHomelab()); P.append(el('div', { class: 'el-actions' }, b, b2)); return; }
+    this.issueList(P, this.allIssues());
+    this.labSummary(P);
     P.append(el('h4', { text: 'Bill of materials' }));
     const t = el('table', { class: 'el-table' });
     for (const [k, n] of netBom(net)) t.append(el('tr', {}, el('td', { text: k }), el('td', { text: n })));
@@ -801,12 +823,12 @@ export class Electronics {
   }
   autoIp() {
     if (!this.net.devices.some((d) => spec(d).l3)) { this.app.toast('Add a router or firewall first — it hands out the addresses', 'warn'); return; }
-    const n = autoAddress(this.net);
+    const n = labAutoAddress(this.net);
     this.commit();
     this.app.toast(n ? `Assigned ${n} address${n > 1 ? 'es' : ''}` : 'Every device already has a valid address');
   }
   showIssues() {
-    const iss = this.tab === 'network' ? netIssues(this.net) : [...(this.simResult().warnings || []), ...circuitIssues(this.circ)];
+    const iss = this.tab === 'network' ? this.allIssues() : [...(this.simResult().warnings || []), ...circuitIssues(this.circ)];
     this.sel.clear(); this.refresh();
     const n = iss.filter((i) => i.level !== 'info').length;
     this.app.toast(n ? `${n} issue${n > 1 ? 's' : ''} — listed on the right` : 'No problems found', n ? 'warn' : 'info');
@@ -1183,3 +1205,5 @@ function cleanWire(w) {
   for (let i = p.length - 2; i >= 1; i--) { const a = p[i - 1], b = p[i], c = p[i + 1]; if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) p.splice(i, 1); }
   w.pts = p;
 }
+
+installLab(Electronics);
