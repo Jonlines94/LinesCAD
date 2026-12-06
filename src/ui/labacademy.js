@@ -139,7 +139,7 @@ export function installAcademy(E) {
     startMission(net, id);
     this._labLog = []; this._misCelebrate = null;
     if (this._term) this._term.box.hidden = true;
-    if (this._web) { this._web.box.hidden = true; this._web.client = null; this._web.hist = []; }
+    if (this._web) { this._web.box.hidden = true; const t = this.webNewTab(null); this._webWin.tabs = [t]; this._web = t; }
     this.sel.clear(); this.commit(); this.fit();
     this.openMissions(false); this._mis.box.hidden = false; this._mis.view = 'mission';
     if (missionById(id)?.kind === 'challenge') { if (this._r3) this._r3._camSet = false; this.toggle3d(true); }
@@ -156,24 +156,78 @@ export function installAcademy(E) {
     clientKey = known(clientKey) ? clientKey : known(this._web?.client) ? this._web.client : this.defaultClient();
     if (!clientKey) { this.app.toast('Add a computer with an operating system to browse from (a desktop PC works)', 'warn'); return; }
     if (!this._web) {
-      const head = el('div', { class: 'lab-web-h' }), page = el('div', { class: 'lab-web-p' });
-      const box = el('div', { class: 'lab-web' }, head, page);
+      const head = el('div', { class: 'lab-web-h' }), page = el('div', { class: 'lab-web-p' }), tabs = el('div', { class: 'lab-web-tabs' });
+      const box = el('div', { class: 'lab-web' }, tabs, head, page);
+      box.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        const k = e.key.toLowerCase();
+        if (k === 't') { e.preventDefault(); e.stopPropagation(); this.webTab(null); }
+        else if (k === 'w') { e.preventDefault(); e.stopPropagation(); this.webCloseTab(this._web); }
+        else if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); const T = this._webWin.tabs, i = T.indexOf(this._web); this.webSwitch(T[(i + (e.shiftKey ? T.length - 1 : 1)) % T.length]); }
+      }, true);
       this.canvasWrap.append(box);
-      head.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button,select,input')) return;
+      const drag = (e) => {
+        if (e.target.closest('button,select,input,.lab-web-tab')) return;
         const r = box.getBoundingClientRect(), pr0 = this.canvasWrap.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
         const mv = (m) => { box.style.left = `${Math.max(0, m.clientX - pr0.left - dx)}px`; box.style.top = `${Math.max(0, m.clientY - pr0.top - dy)}px`; box.style.right = 'auto'; box.style.bottom = 'auto'; };
         const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
-      });
-      this._web = { box, head, page, hist: [] };
+      };
+      head.addEventListener('pointerdown', drag); tabs.addEventListener('pointerdown', drag);
+      this._webWin = { box, head, page, tabsEl: tabs, tabs: [] };
+      this._web = this.webNewTab(clientKey); this._webWin.tabs.push(this._web);
+    }
+    const Wn = this._webWin, wasHidden = Wn.box.hidden;
+    Wn.box.hidden = false;
+    // a link from outside (terminal, 🌐 buttons) opens in a new tab once the current one is in use
+    if (url && !wasHidden && this._web.url) {
+      const same = Wn.tabs.find((t) => t.url === url && t.client === clientKey);
+      if (same) { this.webSwitch(same); this.webGo(url, true); return; }
+      this.webTab(clientKey, url); return;
     }
     const W = this._web;
-    W.client = clientKey; W.box.hidden = false;
+    W.client = clientKey;
     this.webHead();
     if (url) this.webGo(url); else { W.res = null; W.url = ''; this.webRender(); W.urlIn.focus(); }
   };
+  // tabs: each keeps its own client, address, history and page state; the window parts are shared
+  P.webNewTab = function (client) { const Wn = this._webWin; return { box: Wn.box, head: Wn.head, page: Wn.page, client, url: '', res: null, hist: [] }; };
+  P.webTab = function (client, url) {
+    const Wn = this._webWin;
+    if (Wn.tabs.length >= 10) { this.app.toast('Ten tabs is plenty — close one first', 'warn'); return; }
+    const t = this.webNewTab(client || this._web?.client || this.defaultClient());
+    Wn.tabs.splice(Wn.tabs.indexOf(this._web) + 1, 0, t);
+    this.webSwitch(t);
+    if (url) this.webGo(url); else this._web.urlIn.focus();
+  };
+  P.webSwitch = function (t) {
+    if (!t) return;
+    if (this._web) this._web.scroll = this._webWin.page.scrollTop;
+    this._web = t; this.webHead(); this.webRender(); this._webWin.page.scrollTop = t.scroll || 0;
+  };
+  P.webCloseTab = function (t) {
+    const Wn = this._webWin, i = Wn.tabs.indexOf(t);
+    if (i < 0) return;
+    Wn.tabs.splice(i, 1);
+    if (!Wn.tabs.length) { Wn.box.hidden = true; const n = this.webNewTab(t.client); Wn.tabs.push(n); this._web = n; return; }
+    if (this._web === t) this.webSwitch(Wn.tabs[Math.min(i, Wn.tabs.length - 1)]); else this.webTabs();
+  };
+  P.webTabs = function () {
+    const Wn = this._webWin, bar = Wn.tabsEl, H = hosts(this.net);
+    bar.innerHTML = '';
+    for (const t of Wn.tabs) {
+      const r = t.res, host = H.find((h) => h.key === t.client);
+      const title = !r ? 'New tab' : !r.ok ? (r.blocked ? 'Blocked' : 'Can\'t reach site') : /^[a-z]/.test(r.title || '') && r.target ? `${r.target.name} ${r.title}` : r.title || r.url;
+      const tab = el('div', { class: 'lab-web-tab' + (t === this._web ? ' on' : '') + (r && !r.ok ? ' bad' : ''), title: `${t.url || 'New tab'}${host ? ` — on ${host.name}` : ''}` },
+        el('span', { class: 'fav', text: !r ? '✦' : !r.ok ? '⚠' : r.ui === 'internet' ? '🌐' : '▦' }), el('span', { class: 't', text: title }),
+        btn('×', () => this.webCloseTab(t), 'x', 'Close tab (Ctrl+W)'));
+      tab.addEventListener('pointerdown', (e) => { if (e.button === 1) { e.preventDefault(); this.webCloseTab(t); } else if (!e.target.closest('button') && t !== this._web) this.webSwitch(t); });
+      bar.append(tab);
+    }
+    bar.append(btn('+', () => this.webTab(null), 'lab-web-new', 'New tab (Ctrl+T)'));
+  };
   P.webHead = function () {
+    this.webTabs();
     const W = this._web, H = hosts(this.net).filter((h) => h.ip && (isComputer(h.dev) || h.wl) && !OSES[h.osKey]?.roles.includes('router'));
     W.head.innerHTML = '';
     const urlIn = stop(el('input', { type: 'text', class: 'lab-web-url', value: W.url || '', placeholder: 'http://192.168.1.10:8006  or  pve.lan', spellcheck: 'false' }));
@@ -186,7 +240,7 @@ export function installAcademy(E) {
       el('div', { class: 'lab-web-bar' }, W.lock, urlIn),
       el('label', { class: 'lab-web-from', text: 'on' }),
       sel(H.map((h) => [h.key, `${h.wl ? h.dev.name + ' → ' : ''}${h.name}`]), W.client, (v) => { W.client = v; if (W.url) this.webGo(W.url, true); }),
-      btn('✕', () => { W.box.hidden = true; }, 'lab-x', 'Close browser'));
+      btn('✕', () => { W.box.hidden = true; }, 'lab-x', 'Close the browser (tabs are kept)'));
   };
   P.webGo = function (url, reload) {
     const W = this._web, H = hosts(this.net);
@@ -207,6 +261,7 @@ export function installAcademy(E) {
     const keepScroll = Pg.scrollTop; Pg.innerHTML = ''; Pg.className = 'lab-web-p';
     W.lock.textContent = !r ? '' : !r.ok ? 'ⓘ' : r.u?.scheme === 'https' ? (r.ui === 'internet' ? '🔒' : '⚠ Not secure') : 'ⓘ Not secure';
     W.lock.title = r?.ok && r.u?.scheme === 'https' && r.ui !== 'internet' ? 'Self-signed certificate (normal for a homelab — a reverse proxy with Let\'s Encrypt fixes this)' : '';
+    this.webTabs();
     if (!r) { Pg.append(this.webStart()); return; }
     if (!r.ok) { Pg.classList.add('err'); Pg.append(el('div', { class: 'lab-web-err' }, el('div', { class: 'ico', text: '☹' }), el('h2', { text: r.blocked ? 'This site was blocked' : 'This site can\'t be reached' }), el('p', { class: 'why', text: '↳ ' + r.why }), el('code', { text: r.code }))); return; }
     const fn = PAGES[r.ui] || (APPS[r.ui] ? PAGES.app : PAGES.generic);
@@ -219,7 +274,7 @@ export function installAcademy(E) {
     const grid = el('div', { class: 'lab-web-tiles' });
     for (const h of hosts(this.net)) {
       if (!h.ip) continue;
-      for (const s of webPorts(h)) { const u = urlFor(h, s); grid.append(btn(`${s.ui ? OSES[s.ui]?.label?.split(' ').slice(0, 2).join(' ') || 'Router admin' : APPS[s.app]?.label || s.what}\n${h.name} · ${u.replace(/^https?:\/\//, '')}`, () => this.webGo(u), 'lab-tile')); }
+      for (const s of webPorts(h)) { const u = urlFor(h, s); const b = btn(`${s.ui ? OSES[s.ui]?.label?.split(' ').slice(0, 2).join(' ') || 'Router admin' : APPS[s.app]?.label || s.what}\n${h.name} · ${u.replace(/^https?:\/\//, '')}`, (e) => (e?.ctrlKey || e?.metaKey ? this.webTab(this._web.client, u) : this.webGo(u)), 'lab-tile', 'Click to open · Ctrl+click or middle-click for a new tab'); b.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); this.webTab(this._web.client, u); } }); grid.append(b); }
     }
     box.append(grid.children.length ? grid : el('p', { text: 'Nothing with a web interface yet.' }));
     return box;

@@ -596,6 +596,17 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 
 /* simulated browser */
 .lab-web { position: absolute; left: 360px; top: 14px; width: min(880px, calc(100% - 374px)); height: min(600px, calc(100% - 28px)); min-width: 420px; display: flex; flex-direction: column; background: #fff; color: #1d2530; border: 1px solid #b9c2cc; border-radius: 10px; box-shadow: 0 14px 44px rgba(0,0,0,.35); z-index: 7; overflow: hidden; resize: both; }
+.lab-web-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #d5dbe2; min-height: 34px; overflow-x: auto; scrollbar-width: none; }
+.lab-web-tab { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 190px; height: 28px; padding: 0 6px 0 10px; border-radius: 8px 8px 0 0; background: #c5ccd5; color: #3a4554; font: 12px system-ui, "Segoe UI", sans-serif; cursor: default; user-select: none; }
+.lab-web-tab:hover { background: #cfd6de; }
+.lab-web-tab.on { background: #e9edf1; color: #1d2530; }
+.lab-web-tab.bad .fav { color: #b5651d; }
+.lab-web-tab .fav { font-size: 11px; flex: none; }
+.lab-web-tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab-web-tab .x { flex: none; width: 18px; height: 18px; border: none; border-radius: 50%; background: transparent; color: #5a6676; font-size: 14px; line-height: 1; padding: 0; cursor: pointer; }
+.lab-web-tab .x:hover { background: rgba(0,0,0,.12); color: #1d2530; }
+.lab-web-new { flex: none; width: 26px; height: 26px; margin: 0 0 1px 2px; border: none; border-radius: 50%; background: transparent; color: #3a4554; font-size: 18px; line-height: 1; cursor: pointer; }
+.lab-web-new:hover { background: rgba(0,0,0,.1); }
 .lab-web-h { display: flex; align-items: center; gap: 5px; padding: 6px 8px; background: #e9edf1; border-bottom: 1px solid #c9d1da; cursor: move; }
 .lab-web-h .lab-x { color: #4a5563; font-size: 14px; }
 .lab-web-h select { max-width: 170px; font-size: 11.5px; border: 1px solid #c3ccd6; border-radius: 5px; background: #fff; color: #1d2530; padding: 2px 4px; }

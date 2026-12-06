@@ -124,7 +124,7 @@ export function lookMaterials() {
     floor: keep(new THREE.MeshStandardMaterial({ ...woodFloor(), roughness: 0.62, metalness: 0 })),
     wall: keep(new THREE.MeshStandardMaterial({ ...paintedWall(), roughness: 0.95 })),
     skirting: keep(new THREE.MeshStandardMaterial({ color: '#e8e6e1', roughness: 0.5 })),
-    desk: keep(new THREE.MeshStandardMaterial({ ...deskWood(), roughness: 0.45, metalness: 0 })),
+    desk: keep(new THREE.MeshStandardMaterial({ ...deskWood(), roughness: 0.62, metalness: 0 })),
     deskLeg: keep(new THREE.MeshStandardMaterial({ color: '#1e2124', roughness: 0.35, metalness: 0.8 })),
     rug: keep(new THREE.MeshStandardMaterial({ ...rug(), roughness: 1 })),
     rackSteel: keep(new THREE.MeshPhysicalMaterial({ color: '#16181b', roughness: 0.5, metalness: 0.35, clearcoat: 0.25, clearcoatRoughness: 0.5 })),

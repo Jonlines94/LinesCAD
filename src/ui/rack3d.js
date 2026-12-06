@@ -14,6 +14,7 @@ import { spec, MEDIA, devPorts, rj45, sfpN, NET_TYPES } from './netmodel.js';
 import { devGeom, devArt } from './elecart.js';
 import { RACKS, rackSize, rackUnits, rackable, rackIssues, autoRack, devDims, isComputer, hardware, UPS_MODELS, CPUS, OSES, osOf } from './homelab.js';
 import { labAutoAddress } from './labnet.js';
+import { buildClient, tickClient, deskFoot, isClientBuild } from './rack3dpc.js';
 import { LabSim, steady, envOf, ROOMS, LOADS, PANELS, COOLING, noiseWord } from './labthermal.js';
 
 const UH = 44.45; // one rack unit, mm
@@ -165,22 +166,26 @@ export class Rack3D {
     this.objs.clear(); this.pickables = []; this.cables = []; this.portHits = [];
     this.S = steady(net); this.peak = steady(net, { load: 'stress' });
     const L = this.L = this.layout();
+    // plan the desk first (rows of off-rack gear; a desktop's keyboard sits in front of it), then size the desk to fit
+    const off = net.devices.filter((d) => !(d.rackU && L.r) && d.type !== 'internet');
+    const x0 = L.small ? L.outer / 2 + 200 : L.deskX0 + 160, deskEnd = L.deskX0 + L.deskW - 120;
+    let dx = x0, z0 = L.deskZ0 - 50, rowDep = 0, back = z0;
+    const plan = [];
+    for (const d of off) {
+      const [w0, , dep] = this.size(d, false), w = deskFoot(d, w0), lead = d.type === 'pc' ? 230 : 60;
+      if (dx + w > deskEnd && dx > x0) { dx = x0; z0 -= rowDep + 60; rowDep = 0; }
+      plan.push([d, { x: dx + w / 2, z: z0 - lead, y: DESK_H }]);
+      rowDep = Math.max(rowDep, lead + Math.min(dep, 520)); back = Math.min(back, z0 - rowDep);
+      dx += w + 70;
+    }
+    L.deskD = Math.max(750, L.deskZ0 - back + 60);
     this.buildRoom(L);
     if (L.r) this.buildRack(L);
-    // devices
-    const off = net.devices.filter((d) => !(d.rackU && L.r) && d.type !== 'internet');
-    let dx = L.small ? L.outer / 2 + 200 : L.deskX0 + 160, row = 0;
-    const deskEnd = L.deskX0 + L.deskW - 120;
     for (const d of net.devices) {
       if (d.type === 'internet') { this.addDevice(d, { wall: true }); continue; }
       if (d.rackU && L.r) { this.addDevice(d, { rack: true }); continue; }
     }
-    for (const d of off) {
-      const [w, , dep] = this.size(d, false);
-      if (dx + w > deskEnd) { dx = L.small ? L.outer / 2 + 200 : L.deskX0 + 160; row++; }
-      this.addDevice(d, { x: dx + w / 2, z: -60 - row * 280 - (dep > 300 ? 0 : 0), y: L.base > 0 || true ? DESK_H : 0 });
-      dx += w + 70;
-    }
+    for (const [d, at] of plan) this.addDevice(d, at);
     this.buildCables();
     this.buildPower();
     if (fitCam || !this._camSet) this.fitCamera();
@@ -191,7 +196,7 @@ export class Rack3D {
     const add = (geo, mat, x, y, z, o = {}) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (o.rx) m.rotation.x = o.rx; if (o.ry) m.rotation.y = o.ry; m.castShadow = o.cast ?? true; m.receiveShadow = o.recv ?? true; W.add(m); return m; };
     const floor = add(new THREE.PlaneGeometry(20000, 20000), M.floor, 0, 0, 0, { rx: -Math.PI / 2, cast: false });
     M.floor.map.repeat.set(14, 14); M.floor.roughnessMap.repeat.set(14, 14); void floor;
-    this.wallZ = -Math.max(L.depth, 600) - 450;
+    this.wallZ = Math.min(-Math.max(L.depth, 600) - 450, L.deskZ0 - L.deskD - 120);
     add(new THREE.PlaneGeometry(20000, 6000), M.wall, 0, 3000, this.wallZ, { cast: false });
     add(new THREE.BoxGeometry(20000, 90, 16), M.skirting, 0, 45, this.wallZ + 8, { cast: false });
     // window: frame, cross bars and a bright sky behind
@@ -328,6 +333,7 @@ export class Rack3D {
     // light gear = glossy plastic, dark gear = powder-coated steel
     const sideMat = light ? new THREE.MeshPhysicalMaterial({ color: bodyCol, roughness: 0.4, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.35 })
       : new THREE.MeshPhysicalMaterial({ color: bodyCol, roughness: 0.5, metalness: 0.45, clearcoat: 0.15, clearcoatRoughness: 0.6 });
+    if (!inRack && !at.wall && isClientBuild(d) && buildClient(this, d, { x, y, z: zFront }, o, sideMat)) { this.world.add(grp); this.objs.set(d.id, o); return; }
     const ft = d.type === 'internet' ? null : this.faceTexture(d);
     const faceMat = new THREE.MeshStandardMaterial({ map: ft?.tex || null, color: ft ? '#ffffff' : bodyCol, roughness: 0.5, metalness: 0.15, alphaTest: 0.35, envMapIntensity: 0.7 });
     const rackGear = inRack && !!rackSize(d).u;
@@ -650,7 +656,7 @@ export class Rack3D {
       const live = s.phase === 'running' || s.phase === 'on' || s.phase === 'boot';
       for (const m of o.leds) { const on = live && (Math.random() < 0.7 || !this.sim.on); m.material.emissive.set(on ? '#3dff7a' : '#000'); m.material.color.set(on ? '#3dff7a' : '#111'); }
       for (const f of o.fans) f.children.forEach((c, i) => { if (i > 0 && c.type === 'Group') c.rotation.z += s.fan * dt * 40; });
-      for (const f of o.fans) f.rotation.z += 0; // keep
+      if (o.screen || o.glow) tickClient(o, s);
       // heat view: whole case glows at CPU / board temperature
       const tint = this.heat && s ? heatCol(s.temp) : null;
       if (!this.E.sel.has(o.d.id)) { o.mats[0].emissive.set(tint || '#000'); o.mats[0].emissiveIntensity = tint ? 0.65 : 1; }
