@@ -87,6 +87,101 @@ for (const m of M.MISSIONS) {
   if (m.stretch) ok(st.stars === 3, `${m.id}: ★★★ reachable (£${st.spend} of £${m.budget}) ${st.stretch.filter((g) => !g.ok).map((g) => g.text).join('; ')}`);
   ok(!L.labIssues(net).concat(V.labNetIssues(net), N.netIssues(net)).some((i) => i.level === 'err'), `${m.id}: no errors after the fix ${L.labIssues(net).concat(V.labNetIssues(net), N.netIssues(net)).filter((i) => i.level === 'err').map((i) => i.msg).join(' | ')}`);
 }
+
+// The same missions solved only by typing in terminals — static addresses, no Auto IP, no DHCP.
+const run = (net, who, cmds, log = []) => { const d = typeof who === 'string' ? dev(net, who) : null; const sh = new LabShell(net, d ? d.id : who, { onEvent: (e) => log.push(e) }); return cmds.map((c) => sh.exec(c)); };
+const TYPED = {
+  'first-server'(net, log) {
+    const pve = dev(net, 'pve'), sw = dev(net, 'Switch');
+    const l = { id: 'l1', a: sw.id, b: pve.id, media: 'cat6', len: 2 }; l.pa = N.freePort(net, sw, 'cat6', pve, l); l.pb = N.freePort(net, pve, 'cat6', sw, l); net.links.push(l);
+    run(net, 'pve', ['install proxmox']);
+    const out = run(net, 'pve', ['ip addr add 192.168.1.10/24 dev vmbr0', 'ip route add default via 192.168.1.1', 'ip a']);
+    ok(/inet 192\.168\.1\.10\/24/.test(out[2]), 'ip a shows the typed address');
+    web(net, log, 'Desktop', 'https://192.168.1.10:8006');
+  },
+  'first-vm'(net, log) {
+    run(net, 'pve', ['qm create 100 --name web --memory 2048 --cores 2', 'qm start 100']);
+    const vm = wl(net, (w) => w.vmid === 100).w;
+    const out = run(net, vm.id, ['sudo ip addr add 192.168.1.20/24 dev ens18', 'sudo ip route add default via 192.168.1.1', 'ping -c 1 192.168.1.1']);
+    ok(/bytes from 192\.168\.1\.1/.test(out[2]), 'the VM pings its gateway');
+    ok(/Connected/.test(run(net, 'Desktop', ['ssh ubuntu@192.168.1.20'], log)[0]), 'ssh to the typed address');
+  },
+  pihole(net, log) {
+    const vm = wl(net, (w) => w.kind === 'vm').w;
+    run(net, vm.id, ['docker run -d --name pihole -p 53:53/udp -p 80:80 pihole/pihole']);
+    run(net, 'Router', [`dhcp dns ${vm.ip}`]);
+    web(net, log, 'Desktop', `http://${vm.ip}`);
+  },
+  media(net) {
+    const out = run(net, 'pve', ['pct create 101 local:vztmpl/debian-12 --hostname media --memory 2048 --rootfs local-lvm:16', 'pct start 101']);
+    ok(/created/.test(out[0]), 'pct create');
+    const ct = wl(net, (w) => w.vmid === 101).w; L.addWorkload(dev(net, 'pve'), { kind: 'docker', app: 'jellyfin', parent: ct.id });
+    run(net, ct.id, ['ip addr add 192.168.1.21/24 dev eth0', 'ip route add default via 192.168.1.1']);
+  },
+  'iot-vlan'(net) {
+    run(net, 'Switch', ['vlan access "Cam door" 20', 'vlan access "Cam yard" 20']);
+    run(net, 'Router', ['ip addr add 192.168.20.1/24 dev br-lan.20', 'fw add block 192.168.20.0/24 any']);
+    run(net, 'Cam door', ['ip addr flush dev eth0', 'ip addr add 192.168.20.10/24 dev eth0', 'ip route add default via 192.168.20.1']);
+    run(net, 'Cam yard', ['ip addr flush dev eth0', 'ip addr add 192.168.20.11/24 dev eth0', 'ip route add default via 192.168.20.1']);
+  },
+  remote(net) {
+    const vm = wl(net, (w) => w.kind === 'vm'); L.addWorkload(vm.d, { kind: 'docker', app: 'npm', parent: vm.w.id }); L.addWorkload(vm.d, { kind: 'docker', app: 'wireguard', parent: vm.w.id });
+    run(net, 'Router', ['portfwd del 2', 'portfwd del 1', `portfwd add 443 ${vm.w.ip}`, `portfwd add 51820 ${vm.w.ip}`]);
+  },
+  'fix-ip'(net) {
+    const w = wl(net, (x) => x.name === 'web').w;
+    const out = run(net, w.id, ['sudo ip addr flush dev ens18', 'sudo ip addr add 192.168.1.50/24 dev ens18', 'sudo ip route add default via 192.168.1.1']);
+    ok(out.every((o) => !/Error|not permitted/.test(o)), `fix-ip typed without errors ${out.join(' | ')}`);
+  },
+  'fix-ip/nmcli'(net) {
+    const w = wl(net, (x) => x.name === 'web').w;
+    run(net, w.id, ['sudo nmcli con mod ens18 ipv4.method manual ipv4.addresses 192.168.1.51/24 ipv4.gateway 192.168.1.1 ipv4.dns 192.168.1.1', 'sudo nmcli con up ens18']);
+  },
+  'fix-ip/netplan'(net) {
+    const w = wl(net, (x) => x.name === 'web').w;
+    run(net, w.id, ['sudo netplan set ethernets.ens18.addresses=[192.168.1.52/24]', 'sudo netplan set "ethernets.ens18.routes=[{to: default, via: 192.168.1.1}]"', 'sudo netplan apply']);
+  },
+  'fix-ip/dhclient'(net) { run(net, wl(net, (x) => x.name === 'web').w.id, ['sudo dhclient']); },
+  'fix-vlan'(net) {
+    run(net, 'Router', ['ip addr add 192.168.30.1/24 dev br-lan.30']);
+    run(net, 'Cam door', ['ip addr add 192.168.30.10/24 dev eth0', 'ip route add default via 192.168.30.1']);
+  },
+};
+for (const [key, solve] of Object.entries(TYPED)) {
+  const id = key.split('/')[0], net = { devices: [], links: [] }, log = [];
+  M.startMission(net, id);
+  const before = JSON.stringify(net.devices.map((d) => [d.id, d.ip, d.gw]));
+  solve(net, log);
+  const st = M.evalMission(net, log);
+  ok(st.complete, `${key}: solved by typing — ${st.goals.filter((g) => !g.ok).map((g) => g.text).join('; ') || 'all goals met'}`);
+  ok(!L.labIssues(net).concat(V.labNetIssues(net), N.netIssues(net)).some((i) => i.level === 'err'), `${key}: no errors ${L.labIssues(net).concat(V.labNetIssues(net)).concat(N.netIssues(net)).filter((i) => i.level === 'err').map((i) => i.msg).join(' | ')}`);
+  // Auto IP afterwards must not undo addresses typed by hand
+  const typed = JSON.stringify(V.hosts(net).filter((h) => (h.wl || h.dev).addr === 'manual').map((h) => [h.key, h.ip, h.gw]));
+  V.labAutoAddress(net);
+  ok(typed === JSON.stringify(V.hosts(net).filter((h) => (h.wl || h.dev).addr === 'manual').map((h) => [h.key, h.ip, h.gw])), `${key}: Auto IP leaves typed addresses alone`);
+  void before;
+}
+{
+  // terminal details: sudo, wrong interface, /32, gateway outside the subnet, Windows netsh / PowerShell
+  const net = { devices: [], links: [] }; M.startMission(net, 'fix-ip');
+  const desk = dev(net, 'Desktop');
+  let o = run(net, 'Desktop', ['netsh interface ip set address "Ethernet" static 192.168.1.60 255.255.255.0 192.168.1.1', 'ipconfig /all', 'ipconfig /renew']);
+  ok(desk.ip === '192.168.1.60' && desk.addr === 'manual' && /DHCP Enabled[ .]*: No/.test(o[1]) && /static address/.test(o[2]), 'netsh static + ipconfig /all + /renew refused on static');
+  o = run(net, 'Desktop', ['netsh interface ip set address "Ethernet" dhcp']);
+  ok(desk.addr === 'dhcp' && N.sameNet(desk.ip, '192.168.1.1', 24), `netsh … dhcp takes a lease (${desk.ip})`);
+  run(net, 'Desktop', ['New-NetIPAddress -InterfaceAlias Ethernet -IPAddress 192.168.1.61 -PrefixLength 24 -DefaultGateway 192.168.1.1', 'Set-DnsClientServerAddress -InterfaceAlias Ethernet -ServerAddresses 1.1.1.1']);
+  ok(desk.ip === '192.168.1.61' && desk.dns === '1.1.1.1', 'PowerShell New-NetIPAddress / Set-DnsClientServerAddress');
+  run(net, 'Desktop', ['netsh interface ip set address "Ethernet" static 192.168.1.1 255.255.255.0 192.168.1.1']);
+  ok(V.labNetIssues(net).some((i) => /IP conflict|192\.168\.1\.1/.test(i.msg)) || N.netIssues(net).some((i) => /192\.168\.1\.1/.test(i.msg)), 'taking the router\'s address is reported as a conflict');
+  const pve = dev(net, 'pve'), sh = new LabShell(net, pve.id);
+  ok(/Cannot find device "eth9"/.test(sh.exec('ip addr add 192.168.1.10/24 dev eth9')), 'wrong interface name is refused');
+  ok(/\/32/.test(sh.exec('ip addr add 192.168.1.10 dev vmbr0')) && +pve.prefix === 32, 'no prefix → /32 with an explanation');
+  ok(/Nexthop has invalid gateway/.test(sh.exec('ip route replace default via 10.0.0.1')), 'gateway outside the subnet is refused');
+  const vm = wl(net, (w) => w.name === 'web').w, user = new LabShell(net, vm.id); user.stack[0].user = 'ubuntu';
+  ok(/not permitted/.test(user.exec('ip addr add 192.168.1.70/24 dev ens18')) && vm.ip !== '192.168.1.70', 'a normal user needs sudo');
+  ok(/Permission denied/.test(user.exec('echo "nameserver 1.1.1.1" > /etc/resolv.conf')) && !/denied/.test(user.exec('echo "nameserver 1.1.1.1" | sudo tee /etc/resolv.conf')) && vm.dns === '1.1.1.1', 'resolv.conf needs sudo tee');
+  ok(/No DHCPOFFERS|DHCPACK/.test(new LabShell(net, vm.id).exec('dhclient')), 'dhclient talks DHCP');
+}
 {
   const net = { devices: [], links: [] }; M.fullLab(net);
   const H = V.hosts(net), lap = H.find((h) => h.name === 'Laptop');

@@ -2,12 +2,12 @@
 // same model as the drawing (installing an OS, docker run, qm create, apt install, poweroff…), and
 // network commands (ping, traceroute, nslookup, curl, nc, ssh) are answered by labnet's reachability
 // and DNS simulation, with a "↳" line explaining why something fails.
-import { spec, validIp } from './netmodel.js';
+import { spec, validIp, sameNet } from './netmodel.js';
 import {
   OSES, APPS, CPUS, DISKS, apps, osOf, isOn, isComputer, resources, storage, hardware, addWorkload, removeWorkload, canHost,
   envOs, envPkgs, appByImage, appPorts, osCheck, fmtGB, fmtTB, nextVmid, children,
 } from './homelab.js';
-import { hosts, hostByKey, reach, resolve, resolverOf, fam, WEB } from './labnet.js';
+import { hosts, hostByKey, reach, resolve, resolverOf, fam, WEB, labAutoAddress } from './labnet.js';
 
 const WHY = '\u21b3 ';
 const pad = (s, n) => String(s).padEnd(n);
@@ -65,6 +65,8 @@ export class LabShell {
       if (m === 'off') return this.offCmd(cmd);
       if (m === 'bios') return this.biosCmd(cmd, argv);
       if (m === 'windows') return this.winCmd(cmd, argv);
+      const rc = line.match(/^(?:sudo\s+)?echo\s+(?:-e\s+)?["']?nameserver\s+([\d.]+)["']?\s*(>>?|\|\s*(?:sudo\s+)?tee(?:\s+-a)?)\s*\/etc\/resolv\.conf\s*$/);
+      if (rc) { if (!this.root() && !/sudo\s+tee/.test(rc[2])) return '-bash: /etc/resolv.conf: Permission denied\n' + WHY + 'try: echo "nameserver ' + rc[1] + '" | sudo tee /etc/resolv.conf'; const r = this.setDns(rc[1]); return r || (/tee/.test(rc[2]) ? `nameserver ${rc[1]}` : ''); }
       return this.nixCmd(cmd, argv, m);
     } catch (e) { return `${cmd}: ${e.message}`; }
   }
@@ -218,8 +220,15 @@ export class LabShell {
   winCmd(cmd, argv) {
     const h = this.host; cmd = cmd.toLowerCase();
     switch (cmd) {
-      case 'help': return 'ipconfig  ping  tracert  nslookup  curl  ssh  hostname  whoami  systeminfo  shutdown /s  cls  exit';
-      case 'ipconfig': return `\nWindows IP Configuration\n\nEthernet adapter Ethernet:\n\n   IPv4 Address. . . . . . . . . . . : ${h.ip || '169.254.12.34 (no DHCP answer)'}\n   Subnet Mask . . . . . . . . . . . : ${maskStr(h.prefix)}\n   Default Gateway . . . . . . . . . : ${h.gw || ''}${argv.includes('/all') ? `\n   DNS Servers . . . . . . . . . . . : ${resolverOf(this.net, h, this.H) || ''}` : ''}`;
+      case 'help': return ['ipconfig [/all|/release|/renew]  ping  tracert  nslookup  curl  ssh  hostname  whoami  systeminfo  shutdown /s  cls  exit',
+        'static IP:  netsh interface ip set address "Ethernet" static 192.168.1.60 255.255.255.0 192.168.1.1',
+        '            netsh interface ip set dns "Ethernet" static 192.168.1.1     (… dhcp to go back to DHCP)',
+        'PowerShell: New-NetIPAddress -InterfaceAlias Ethernet -IPAddress 192.168.1.60 -PrefixLength 24 -DefaultGateway 192.168.1.1',
+        '            Set-DnsClientServerAddress -InterfaceAlias Ethernet -ServerAddresses 192.168.1.1 · Get-NetIPConfiguration'].join('\n');
+      case 'netsh': return this.netsh(argv);
+      case 'ipconfig': if (argv.some((x) => /^[/-]release$/i.test(x))) { if (this.cfgObj.addr === 'manual') return `\nWindows IP Configuration\n\nThe operation failed as no adapter is in the state permissible for\nthis operation.\n${WHY}Ethernet has a static address — switch it to DHCP with: netsh interface ip set address "Ethernet" dhcp`; this.release(); return '\nWindows IP Configuration\n\nEthernet adapter Ethernet:\n\n   IPv4 Address. . . . . . . . . . . :\n   Default Gateway . . . . . . . . . :'; }
+        if (argv.some((x) => /^[/-]renew$/i.test(x))) { if (this.cfgObj.addr === 'manual') return `\nWindows IP Configuration\n\nThe operation failed as no adapter is in the state permissible for\nthis operation.\n${WHY}Ethernet has a static address, so there is nothing to renew`; const r = this.lease(); if (!r.ok) return `\nWindows IP Configuration\n\nAn error occurred while renewing interface Ethernet : unable to contact your DHCP server. Request has timed out.\n${WHY}${r.why}`; }
+        return `\nWindows IP Configuration\n\nEthernet adapter Ethernet:\n\n   IPv4 Address. . . . . . . . . . . : ${h.ip || '169.254.12.34 (no DHCP answer)'}\n   Subnet Mask . . . . . . . . . . . : ${maskStr(h.prefix)}\n   Default Gateway . . . . . . . . . : ${h.gw || ''}${argv.some((x) => /^[/-]all$/i.test(x)) ? `\n   DHCP Enabled. . . . . . . . . . . : ${this.cfgObj.addr === 'manual' ? 'No' : 'Yes'}\n   DNS Servers . . . . . . . . . . . : ${resolverOf(this.net, h, this.H) || ''}` : ''}`;
       case 'ping': return this.ping(argv, true);
       case 'tracert': return this.trace(argv, true);
       case 'nslookup': return this.nslookup(argv);
@@ -230,7 +239,8 @@ export class LabShell {
       case 'whoami': return `${h.host}\\${this.user}`.toLowerCase();
       case 'systeminfo': { const r = h.wl ? null : resources(h.dev); return `Host Name:                 ${h.host.toUpperCase()}\nOS Name:                   ${OSES[h.osKey].label}\nOS Version:                ${OSES[h.osKey].kernel}\nProcessor(s):              ${r ? r.chip.label : `${h.wl.cpu} vCPU`}\nTotal Physical Memory:     ${(r ? r.ram : h.wl.ram) * 1024} MB`; }
       case 'shutdown': if (h.wl) h.wl.running = false; else h.dev.on = false; this.changed(); this.closed = true; return 'Shutting down…';
-      default: return `'${cmd}' is not recognized as an internal or external command,\noperable program or batch file.`;
+      default: { const r = this.psCmd(cmd, argv); if (r != null) return r; }
+        return `'${cmd}' is not recognized as an internal or external command,\noperable program or batch file.`;
     }
   }
 
@@ -241,8 +251,18 @@ export class LabShell {
     const router = m === 'router' || m === 'appliance';
     switch (cmd) {
       case 'help': return router
-        ? 'ping, traceroute, nslookup, ip a, ip route, leases (DHCP), arp, exit'
+        ? [`ping, traceroute, nslookup, ip a, ip route, ${spec(d).l3 ? 'leases, arp, ' : ''}exit`,
+          spec(d).l3 ? 'address:  ip addr add 192.168.1.1/24 dev br-lan   (the LAN address — clients use it as their gateway)' : `address:  ip addr add 192.168.1.5/24 dev ${this.nic} · ip route add default via 192.168.1.1`,
+          spec(d).l3 ? 'VLANs:    ip addr add 192.168.20.1/24 dev br-lan.20   (a VLAN 20 interface; ip addr flush dev br-lan.20 removes it)' : '',
+          spec(d).l3 ? 'DHCP:     dhcp · dhcp dns 192.168.1.53   (the DNS server handed to clients)' : '',
+          spec(d).l3 ? 'firewall: fw list · fw add block|allow SRC DST [port] · fw insert … · fw del N' : '',
+          spec(d).l3 ? 'forwards: portfwd list · portfwd add 443 192.168.1.20 · portfwd del N' : '',
+          spec(d).managed ? 'VLANs:    vlan show · vlan access <port|device> 20' : ''].filter(Boolean).join('\n')
         : ['network:  ip a · ip route · ping · traceroute · nslookup / dig / host · curl · nc -zv · ssh',
+          `static:   sudo ip addr add 192.168.1.50/24 dev ${this.nic} · sudo ip route add default via 192.168.1.1 · echo "nameserver 192.168.1.1" | sudo tee /etc/resolv.conf`,
+          `          sudo nmcli con mod "${h.wl ? this.nic : 'Wired connection 1'}" ipv4.method manual ipv4.addresses 192.168.1.50/24 ipv4.gateway 192.168.1.1 ipv4.dns 192.168.1.1 · sudo nmcli con up "${h.wl ? this.nic : 'Wired connection 1'}"`,
+          `          sudo netplan set ethernets.${this.nic}.addresses=[192.168.1.50/24] · sudo netplan apply   (also ifconfig ${this.nic} IP netmask MASK · route add default gw IP)`,
+          `dhcp:     sudo dhclient · sudo dhclient -r (release) · ip addr flush dev ${this.nic}`,
           'system:   hostname · uname -a · cat /etc/os-release · cat /etc/resolv.conf · free -h · df -h · lsblk · lscpu · nproc · uptime · top · reboot · poweroff',
           os?.roles.includes('apt') || os?.dockerPkg ? 'packages: apt update · apt install <pkg> (docker.io, samba, wireguard, nginx, mariadb-server…) · apt remove <pkg>' : '',
           'docker:   docker ps [-a] · docker run -d --name N -p 8080:80 IMAGE · docker stop|start|rm N · docker images',
@@ -257,7 +277,15 @@ export class LabShell {
       case 'nc': case 'ncat': case 'telnet': return this.nc(cmd === 'telnet' ? ['nc', ...argv.slice(1)] : argv);
       case 'ssh': return this.ssh(argv);
       case 'open': case 'firefox': case 'xdg-open': return this.browse(argv);
-      case 'ip': case 'ifconfig': return this.ipCmd(argv, router);
+      case 'ip': return argv.length >= 3 && (['add', 'del', 'delete', 'flush', 'replace', 'change'].includes(argv[2]) || /^l/.test(argv[1])) ? this.ipSet(argv, router) : this.ipCmd(argv, router);
+      case 'ifconfig': return argv.length >= 3 ? this.ifconfigSet(argv) : this.ipCmd(argv, router);
+      case 'route': return this.routeSet(argv);
+      case 'resolvectl': return this.resolvectl(argv);
+      case 'dhclient': case 'dhcpcd': return router ? `${cmd}: command not found` : this.dhclient(argv);
+      case 'nmcli': return router ? `${cmd}: command not found` : this.nmcli(argv);
+      case 'netplan': return router ? `${cmd}: command not found` : this.netplan(argv);
+      case 'dhcp': case 'fw': case 'portfwd': case 'forward': { const r = router && spec(d).l3 ? this.routerCmd(cmd, argv) : null; return r ?? `${cmd}: command not found`; }
+      case 'vlan': return router && spec(d).managed ? this.switchCmd(argv) : `${cmd}: command not found`;
       case 'hostname': return h.host;
       case 'whoami': return this.user;
       case 'echo': return argv.slice(1).join(' ');
@@ -293,19 +321,337 @@ export class LabShell {
   ipCmd(argv, router) {
     const h = this.host, d = h.dev;
     const sub = argv[0] === 'ifconfig' ? 'a' : argv[1] || 'a';
-    const nic = router ? 'br-lan' : h.wl ? (h.wl.kind === 'vm' ? 'ens18' : 'eth0') : h.osKey === 'proxmox' ? 'vmbr0' : 'enp1s0';
-    if (sub.startsWith('r')) return h.ip ? `${h.gw ? `default via ${h.gw} dev ${nic} proto static\n` : ''}${netOf(h.ip, h.prefix)}/${h.prefix} dev ${nic} proto kernel scope link src ${h.ip}` : '';
+    const nic = this.nic;
+    if (sub.startsWith('r')) return h.ip ? `${h.gw ? `default via ${h.gw} dev ${nic} proto ${(h.wl || d).addr === 'dhcp' ? 'dhcp' : 'static'}\n` : ''}${netOf(h.ip, h.prefix)}/${h.prefix} dev ${nic} proto kernel scope link src ${h.ip}` : '';
     const lines = ['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo'];
-    lines.push(`2: ${nic}: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state ${this.net.links.some((l) => l.a === d.id || l.b === d.id) ? 'UP' : 'DOWN'}\n    link/ether ${macOf(h.key)}${h.ip ? `\n    inet ${h.ip}/${h.prefix} brd ${bcastOf(h.ip, h.prefix)} scope global ${nic}` : ''}${(+h.vlan || 1) !== 1 ? `\n    (access VLAN ${h.vlan})` : ''}`);
+    lines.push(`2: ${nic}: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state ${this.net.links.some((l) => l.a === d.id || l.b === d.id) ? 'UP' : 'DOWN'}\n    link/ether ${macOf(h.key)}${h.ip ? `\n    inet ${h.ip}/${h.prefix} brd ${bcastOf(h.ip, h.prefix)} scope global ${(h.wl || d).addr === 'dhcp' ? 'dynamic ' : ''}${nic}` : ''}${(+h.vlan || 1) !== 1 ? `\n    (access VLAN ${h.vlan})` : ''}`);
     if (router) (d.vlans || []).forEach((f, i) => lines.push(`${3 + i}: br-lan.${f.vlan}@br-lan: <UP,LOWER_UP>\n    inet ${f.ip}/${f.prefix || 24} scope global br-lan.${f.vlan}`));
     if (envPkgs(d, h.wl?.id).includes('docker')) lines.push(`${lines.length + 1}: docker0: <BROADCAST,MULTICAST,UP>\n    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0`);
     if (!h.wl && h.osKey === 'proxmox') apps(d).filter((w) => w.kind === 'vm' && w.running !== false).forEach((w) => lines.push(`${lines.length + 1}: tap${w.vmid}i0: <BROADCAST,MULTICAST,PROMISC,UP> master vmbr0`));
     return lines.join('\n');
   }
+  // ---------------------------------------------------------------- typing addresses in by hand
+  // What the terminal changes: the VM/container itself, or the device. addr = 'manual' (typed in;
+  // Auto IP leaves it alone) or 'dhcp' (asks the router for a lease).
+  get cfgObj() { const h = this.host; return h.wl || h.dev; }
+  get nic() { const h = this.host, m = this.mode; return m === 'router' || m === 'appliance' ? (h.dev && spec(h.dev).l3 ? 'br-lan' : 'eth0') : m === 'windows' ? 'Ethernet' : h.wl ? (h.wl.kind === 'vm' ? 'ens18' : 'eth0') : h.osKey === 'proxmox' ? 'vmbr0' : m === 'bsd' ? 'igb0' : 'enp1s0'; }
+  root() { return this.user === 'root' || this.sudo || this.mode === 'router' || this.mode === 'appliance'; }
+  // set a static address; returns warning lines (conflicts, gateway outside the subnet)
+  setStatic(ip, prefix, gw) {
+    const o = this.cfgObj, notes = [];
+    if (ip !== undefined) {
+      const other = ip && this.H.find((x) => x.ip === ip && x.key !== this.host.key);
+      if (other) notes.push(`${WHY}${ip} is already used by ${other.name} — the two will fight over it (IP conflict)`);
+      o.ip = ip || undefined; if (prefix) o.prefix = prefix;
+    }
+    if (gw !== undefined) o.gw = gw || undefined;
+    o.addr = 'manual';
+    if (o.ip && o.gw && !sameNet(o.ip, o.gw, +o.prefix || 24)) notes.push(`${WHY}gateway ${o.gw} is not inside ${o.ip}/${o.prefix || 24} — traffic to other networks will not leave this host`);
+    this.changed(); return notes;
+  }
+  // ask the router for a lease (DHCP). → { ok, ip, gw, why }
+  lease() {
+    const o = this.cfgObj, h = this.host;
+    o.addr = 'dhcp'; o.ip = undefined; o.gw = undefined; o.dns = undefined;
+    if (!h.wl) o.prefix = undefined;
+    labAutoAddress(this.net);
+    if (h.wl && o.ip) o.gw = h.dev.gw;
+    this.changed();
+    const n = this.host;
+    if (!n.ip) return { ok: false, why: h.wl && !h.dev.gw ? `${h.dev.name} itself has no route to a router, so its bridge hears no DHCP server` : 'no router with a DHCP server answered on this cable — is it plugged in to the LAN side?' };
+    return { ok: true, ip: n.ip, prefix: n.prefix, gw: n.gw };
+  }
+  release() { const o = this.cfgObj; o.ip = undefined; o.addr = 'dhcp'; o.gw = undefined; this.changed(); }
+  parseCidr(s) {
+    const m = String(s || '').match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/);
+    if (!m || !validIp(m[1]) || (m[2] && +m[2] > 32)) return null;
+    return { ip: m[1], prefix: m[2] ? +m[2] : null };
+  }
+
+  // ip addr add|del|flush, ip route add|del default, ip link — Linux
+  ipSet(argv, router) {
+    const h = this.host, obj = argv[1], verb = argv[2], NIC = this.nic;
+    const devArg = argv.includes('dev') ? argv[argv.indexOf('dev') + 1] : null;
+    const denied = 'RTNETLINK answers: Operation not permitted\n' + WHY + 'changing addresses needs root — put sudo in front';
+    const isAddr = /^a/.test(obj), isRoute = /^r/.test(obj), isLink = /^l/.test(obj);
+    if (isLink) return ['set', 'show', 'add'].includes(verb) || !verb ? (verb === 'show' || !verb ? this.ipCmd(['ip', 'a'], router) : '') : `Command "${verb}" is unknown, try "ip link help".`;
+    if (!this.root()) return denied;
+    // a router's VLAN interfaces: br-lan.20 etc.
+    const vl = devArg && devArg.match(/^[a-z0-9-]+\.(\d+)$/);
+    if (router && isAddr && vl && spec(h.dev).l3) {
+      const d = h.dev, vlan = +vl[1]; d.vlans = d.vlans || [];
+      if (verb === 'add' || verb === 'replace') {
+        const c = this.parseCidr(argv[3]); if (!c) return `Error: any valid prefix is expected rather than "${argv[3] || ''}".`;
+        const f = d.vlans.find((x) => +x.vlan === vlan);
+        if (f) { f.ip = c.ip; f.prefix = c.prefix || 24; } else d.vlans.push({ vlan, ip: c.ip, prefix: c.prefix || 24 });
+        this.changed(); return `${WHY}VLAN ${vlan} interface ${devArg} is ${c.ip}/${c.prefix || 24}; the router hands out ${netOf(c.ip, c.prefix || 24)}/${c.prefix || 24} addresses on it`;
+      }
+      if (verb === 'del' || verb === 'flush') { d.vlans = d.vlans.filter((x) => +x.vlan !== vlan); this.changed(); return ''; }
+    }
+    if (devArg && devArg !== NIC && devArg !== 'lo' && !(router && devArg === 'br-lan')) return `Cannot find device "${devArg}"\n${WHY}this host's network card is ${NIC} (see ip a)`;
+    if (isAddr) {
+      if (verb === 'add' || verb === 'replace' || verb === 'change') {
+        const c = this.parseCidr(argv[3]);
+        if (!c) return `Error: any valid prefix is expected rather than "${argv[3] || ''}".`;
+        if (!devArg) return 'Not enough information: "dev" argument is required.';
+        const o = this.cfgObj, out = [];
+        if (verb === 'add' && o.ip && o.ip === c.ip && (+o.prefix || 24) === (c.prefix || 32)) return 'RTNETLINK answers: File exists';
+        if (o.ip && o.ip !== c.ip) out.push(`${WHY}the simulator keeps one IPv4 address per interface, so ${c.ip} replaced ${o.ip}`);
+        if (o.gw && !sameNet(o.gw, c.ip, c.prefix || 32)) { out.push(`${WHY}the default route via ${o.gw} went away with the old address — add one in the new subnet: ip route add default via …`); o.gw = undefined; if (h.wl) o.gw = ''; }
+        if (!c.prefix) out.push(`${WHY}no /prefix given, so Linux uses /32 (a network of one) — you almost certainly meant ${c.ip}/24`);
+        out.push(...this.setStatic(c.ip, c.prefix || 32));
+        return out.join('\n');
+      }
+      if (verb === 'del' || verb === 'delete') {
+        const c = this.parseCidr(argv[3]), o = this.cfgObj;
+        if (!c || c.ip !== o.ip) return 'RTNETLINK answers: Cannot assign requested address';
+        this.setStatic('', undefined, ''); return '';
+      }
+      if (verb === 'flush') { this.setStatic('', undefined, ''); return ''; }
+      return `Command "${verb}" is unknown, try "ip address help".`;
+    }
+    if (isRoute) {
+      const viaI = argv.indexOf('via'), via = viaI > 0 ? argv[viaI + 1] : null, dst = argv[3];
+      const o = this.cfgObj;
+      if (verb === 'add' || verb === 'replace' || verb === 'change') {
+        if (dst !== 'default' && dst !== '0.0.0.0/0') return `${WHY}only the default route is simulated: ip route add default via <gateway>`;
+        if (!via || !validIp(via)) return 'Error: inet address is expected rather than "' + (via || '') + '".';
+        if (!o.ip) return 'Error: Nexthop has invalid gateway.\n' + WHY + 'give this host an address first (ip addr add …)';
+        if (!sameNet(via, o.ip, +o.prefix || 24)) return `Error: Nexthop has invalid gateway.\n${WHY}${via} is not inside ${o.ip}/${o.prefix || 24}, so this host cannot reach it directly`;
+        if (verb === 'add' && o.gw && this.host.gw) return 'RTNETLINK answers: File exists\n' + WHY + `there is already a default route via ${this.host.gw} — use "ip route replace default via ${via}"`;
+        return this.setStatic(undefined, undefined, via).join('\n');
+      }
+      if (verb === 'del' || verb === 'delete' || verb === 'flush') { this.setStatic(undefined, undefined, ''); return ''; }
+      return `Command "${verb}" is unknown, try "ip route help".`;
+    }
+    return `Object "${obj}" is unknown, try "ip help".`;
+  }
+
+  // ifconfig eth0 192.168.1.50 netmask 255.255.255.0 · route add default gw X (Linux) / route add default X (BSD)
+  ifconfigSet(argv) {
+    if (argv.length < 3) return this.ipCmd(['ip', 'a']);
+    if (!this.root()) return 'SIOCSIFADDR: Operation not permitted';
+    if (argv[1] !== this.nic) return `${argv[1]}: ERROR while getting interface flags: No such device\n${WHY}this host's network card is ${this.nic}`;
+    if (argv[2] === 'up' || argv[2] === 'down') return '';
+    const c = this.parseCidr(argv[2] === 'inet' ? argv[3] : argv[2]); if (!c) return `${argv[2]}: Unknown host`;
+    const mi = argv.indexOf('netmask'); let pre = c.prefix || 24;
+    if (mi > 0) { const p = maskPrefix(argv[mi + 1]); if (p == null) return `${argv[mi + 1]}: bad netmask`; pre = p; }
+    return this.setStatic(c.ip, pre).join('\n');
+  }
+  routeSet(argv) {
+    if (argv[1] !== 'add' && argv[1] !== 'del' && argv[1] !== 'delete') { const h = this.host; return `Kernel IP routing table\nDestination     Gateway         Genmask\n${h.gw ? `0.0.0.0         ${pad(h.gw, 16)}0.0.0.0\n` : ''}${h.ip ? `${pad(netOf(h.ip, h.prefix), 16)}0.0.0.0         ${maskStr(h.prefix)}` : ''}`; }
+    if (!this.root()) return 'SIOCADDRT: Operation not permitted';
+    if (argv[1] !== 'add') { this.setStatic(undefined, undefined, ''); return ''; }
+    const gw = argv[argv.indexOf('gw') + 1] || argv[3];
+    return this.ipSet(['ip', 'route', 'replace', 'default', 'via', gw]);
+  }
+
+  // DNS by hand: echo "nameserver X" > /etc/resolv.conf · resolvectl dns IF X
+  setDns(ip) {
+    if (!validIp(ip)) return `${WHY}"${ip}" is not an IPv4 address`;
+    const o = this.cfgObj; o.dns = ip; this.changed(); return '';
+  }
+  resolvectl(argv) {
+    if (argv[1] !== 'dns') { const h = this.host; return `Global\n       Protocols: +LLMNR -mDNS\nLink 2 (${this.nic})\n    DNS Servers: ${resolverOf(this.net, h, this.H) || ''}`; }
+    if (!argv[3]) return `Link 2 (${this.nic}): ${resolverOf(this.net, this.host, this.H) || ''}`;
+    if (!this.root()) return 'Failed to set DNS configuration: Access denied';
+    return this.setDns(argv[3]);
+  }
+
+  // dhclient [-r] · dhcpcd · networkctl renew
+  dhclient(argv) {
+    if (!this.root()) return 'dhclient: Permission denied — try sudo';
+    if (argv.includes('-r') || argv.includes('-k') || argv.includes('--release')) { const was = this.host.ip; this.release(); return was ? `DHCPRELEASE of ${was} on ${this.nic}` : ''; }
+    const r = this.lease();
+    return r.ok ? `DHCPDISCOVER on ${this.nic} to 255.255.255.255 port 67\nDHCPOFFER of ${r.ip} from ${r.gw}\nDHCPREQUEST for ${r.ip}\nDHCPACK of ${r.ip} from ${r.gw}\nbound to ${r.ip} -- renewal in 43200 seconds.` : `DHCPDISCOVER on ${this.nic} to 255.255.255.255 port 67\nNo DHCPOFFERS received.\n${WHY}${r.why}`;
+  }
+
+  // NetworkManager: nmcli con mod "Wired connection 1" ipv4.addresses … ipv4.gateway … ipv4.dns … ipv4.method manual · nmcli con up …
+  nmcli(argv) {
+    const h = this.host, NIC = this.nic, con = h.wl ? NIC : 'Wired connection 1';
+    this.nm = this.nm || {};
+    const P = (this.nm[h.key] = this.nm[h.key] || {});
+    const [, obj = '', verb = '', name] = argv;
+    const known = (n) => !n || n === con || n === NIC || n === 'Wired connection 1';
+    if (!obj || /^d/.test(obj)) {
+      if (verb === 'show' || !obj) return `GENERAL.DEVICE:          ${NIC}\nGENERAL.CONNECTION:      ${h.ip ? con : '--'}\nIP4.ADDRESS[1]:          ${h.ip ? `${h.ip}/${h.prefix}` : ''}\nIP4.GATEWAY:             ${h.gw || '--'}\nIP4.DNS[1]:              ${resolverOf(this.net, h, this.H) || ''}`;
+      return `${pad('DEVICE', 10)}${pad('TYPE', 10)}${pad('STATE', 14)}CONNECTION\n${pad(NIC, 10)}${pad('ethernet', 10)}${pad(h.ip ? 'connected' : 'disconnected', 14)}${h.ip ? con : '--'}`;
+    }
+    if (!/^c/.test(obj)) return `Error: argument '${obj}' not understood. Try nmcli connection or nmcli device.`;
+    if (!verb || verb === 'show') return name ? `ipv4.method:   ${P.method || (this.cfgObj.addr === 'manual' ? 'manual' : 'auto')}\nipv4.addresses: ${P.ip ? `${P.ip}/${P.prefix}` : this.cfgObj.addr === 'manual' && h.ip ? `${h.ip}/${h.prefix}` : '--'}\nipv4.gateway:  ${P.gw ?? (h.gw || '--')}\nipv4.dns:      ${P.dns ?? (this.cfgObj.dns || '--')}` : `${pad('NAME', 22)}${pad('TYPE', 10)}DEVICE\n${pad(con, 22)}${pad('ethernet', 10)}${NIC}`;
+    if (verb === 'reload') return '';
+    if (!known(name)) return `Error: unknown connection '${name}'.\n${WHY}the connection here is called "${con}" (nmcli con show)`;
+    if (!this.root() && (verb === 'mod' || verb === 'modify' || verb === 'up')) return 'Error: Failed to modify connection: Insufficient privileges\n' + WHY + 'try sudo';
+    if (verb === 'mod' || verb === 'modify') {
+      for (let i = 4; i < argv.length - 1; i += 2) {
+        const k = argv[i].replace(/^\+/, ''), v = argv[i + 1];
+        if (k === 'ipv4.addresses' || k === 'ip4') { const c = this.parseCidr(v.split(',')[0].trim()); if (!c) return `Error: failed to modify ipv4.addresses: invalid IP address: ${v}.`; P.ip = c.ip; P.prefix = c.prefix || 32; }
+        else if (k === 'ipv4.gateway' || k === 'gw4') { if (v && !validIp(v)) return `Error: failed to modify ipv4.gateway: invalid IP address: ${v}`; P.gw = v; }
+        else if (k === 'ipv4.dns') { const x = v.split(/[ ,]+/)[0]; if (x && !validIp(x)) return `Error: failed to modify ipv4.dns: invalid IPv4 address '${v}'.`; P.dns = x; }
+        else if (k === 'ipv4.method') { if (!['manual', 'auto', 'disabled', 'link-local'].includes(v)) return `Error: failed to modify ipv4.method: '${v}' not among [auto, link-local, manual, shared, disabled].`; P.method = v; }
+        else if (k === 'connection.autoconnect' || k === 'ipv6.method') { /* fine */ }
+        else return `Error: invalid <setting>.<property> '${k}'.`;
+      }
+      return `${WHY}saved — run: nmcli con up "${con}" to apply it`;
+    }
+    if (verb === 'up') {
+      const method = P.method || (P.ip ? 'manual' : this.cfgObj.addr === 'manual' ? 'manual' : 'auto');
+      if (method === 'manual') {
+        const ip = P.ip ?? (this.cfgObj.addr === 'manual' ? this.cfgObj.ip : null);
+        if (!ip) return "Error: Connection activation failed: ipv4.addresses: this property cannot be empty for 'method=manual'";
+        const out = this.setStatic(ip, P.prefix ?? +this.cfgObj.prefix, P.gw !== undefined ? P.gw : this.cfgObj.gw);
+        if (P.dns !== undefined) this.cfgObj.dns = P.dns || undefined;
+        this.nm[h.key] = {}; this.changed();
+        return ['Connection successfully activated (D-Bus active path: /org/freedesktop/NetworkManager/ActiveConnection/2)', ...out].join('\n');
+      }
+      this.nm[h.key] = {}; const r = this.lease(); if (P.dns) { this.cfgObj.dns = P.dns; this.changed(); }
+      return r.ok ? 'Connection successfully activated (D-Bus active path: /org/freedesktop/NetworkManager/ActiveConnection/3)' : `Error: Connection activation failed: IP configuration could not be reserved (no available address, timeout, etc.).\n${WHY}${r.why}`;
+    }
+    if (verb === 'down') { this.release(); return `Connection '${con}' successfully deactivated.`; }
+    return `Error: argument '${verb}' not understood.`;
+  }
+
+  // netplan set ethernets.eth0.addresses=[192.168.1.50/24] … then netplan apply (Ubuntu Server)
+  netplan(argv) {
+    const h = this.host, NIC = this.nic;
+    this.np = this.np || {};
+    const P = (this.np[h.key] = this.np[h.key] || {});
+    const sub = argv[1];
+    if (sub === 'get' || !sub) { const o = this.cfgObj; return `network:\n  version: 2\n  ethernets:\n    ${NIC}:\n${o.addr === 'manual' ? `      dhcp4: false\n      addresses: [${h.ip ? `${h.ip}/${h.prefix}` : ''}]\n${h.gw ? `      routes:\n        - to: default\n          via: ${h.gw}\n` : ''}${o.dns ? `      nameservers:\n        addresses: [${o.dns}]\n` : ''}` : '      dhcp4: true\n'}`.trimEnd(); }
+    if (!this.root()) return 'Permission denied: netplan needs root — try sudo';
+    if (sub === 'set') {
+      for (const a of argv.slice(2)) {
+        const m = a.match(/^(?:network\.)?ethernets\.([\w.-]+?)\.([\w.]+)=(.*)$/);
+        if (!m) return `Error: invalid setting "${a}" — e.g. ethernets.${NIC}.addresses=[192.168.1.50/24]`;
+        if (m[1] !== NIC) return `${WHY}this host's network card is ${NIC}, not ${m[1]}`;
+        const key = m[2], val = m[3].replace(/^\[|\]$/g, '').replace(/["']/g, '').trim();
+        if (key === 'dhcp4') P.dhcp = /^(true|yes|on)$/.test(val);
+        else if (key === 'addresses') { const c = this.parseCidr(val.split(',')[0].trim()); if (!c || !c.prefix) return `Error: invalid address "${val}" — netplan wants it with a prefix, like 192.168.1.50/24`; P.ip = c.ip; P.prefix = c.prefix; }
+        else if (key === 'gateway4') { if (!validIp(val)) return `Error: invalid gateway "${val}"`; P.gw = val; }
+        else if (key === 'routes') { const v = val.match(/via:\s*([\d.]+)/); if (!v) return 'Error: routes needs e.g. routes=[{to: default, via: 192.168.1.1}]'; P.gw = v[1]; }
+        else if (key === 'nameservers.addresses') { const x = val.split(',')[0].trim(); if (!validIp(x)) return `Error: invalid nameserver "${val}"`; P.dns = x; }
+        else return `Error: unknown key "${key}"`;
+      }
+      return '';
+    }
+    if (sub === 'apply' || sub === 'try') {
+      if (P.dhcp === undefined && P.ip === undefined && P.gw === undefined && P.dns === undefined) return '';
+      this.np[h.key] = {};
+      if (P.dhcp && P.ip === undefined) { const r = this.lease(); return r.ok ? '' : `${WHY}${r.why}`; }
+      const out = this.setStatic(P.ip ?? this.cfgObj.ip, P.prefix ?? +this.cfgObj.prefix, P.gw !== undefined ? P.gw : this.cfgObj.gw);
+      if (P.dns !== undefined) { this.cfgObj.dns = P.dns; this.changed(); }
+      return out.join('\n');
+    }
+    return `netplan: unknown command "${sub}" — try netplan get · netplan set … · netplan apply`;
+  }
+
+  // router: DHCP DNS, firewall rules, port forwards, LAN address
+  routerCmd(cmd, argv) {
+    const d = this.host.dev;
+    if (cmd === 'dhcp') {
+      const [, sub, v] = argv;
+      if (sub === 'dns') { if (!v) return `DNS handed out by DHCP: ${d.dns || `${d.ip} (this router)`}`; if (v === 'clear' || v === 'default') { d.dns = undefined; this.changed(); return `${WHY}clients use the router itself for DNS again`; } if (!validIp(v)) return `${WHY}"${v}" is not an IPv4 address`; d.dns = v; this.changed(); return `${WHY}DHCP now tells clients to use ${v} for DNS (clients that set DNS by hand are not affected)`; }
+      const rows = this.H.filter((x) => x.ip && x.key !== this.host.key && x.gw === d.ip);
+      return `LAN ${d.ip}/${d.prefix || 24} · pool from .100 · DNS ${d.dns || d.ip}\n${(d.vlans || []).map((f) => `VLAN ${f.vlan} ${f.ip}/${f.prefix || 24}`).join('\n')}${d.vlans?.length ? '\n' : ''}${rows.map((x) => `${pad(x.ip, 16)}${pad((x.wl || x.dev).addr === 'manual' ? 'static' : 'lease', 8)}${x.host}`).join('\n') || '(no clients)'}`.replace(/\n+$/, '');
+    }
+    if (cmd === 'fw') {
+      const lines = String(d.fw || '').split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+      const [, sub] = argv;
+      if (!sub || sub === 'list' || sub === 'show') return lines.length ? lines.map((l, i) => `${pad(i + 1, 4)}${l}`).join('\n') : '(no rules — everything between networks is allowed)';
+      if (sub === 'add' || sub === 'insert') {
+        const rule = argv.slice(2).join(' ').trim(); const [a, s = 'any', t = 'any', p] = rule.split(/\s+/);
+        if (!['block', 'allow', 'deny', 'drop', 'accept'].includes(a)) return 'usage: fw add block|allow SRC DST [port]   e.g. fw add block 192.168.20.0/24 any';
+        const ok = (x) => x === 'any' || /^\d+\.\d+\.\d+\.\d+(\/\d{1,2})?$/.test(x); if (!ok(s) || !ok(t) || (p && p !== 'any' && !/^\d+$/.test(p))) return `${WHY}SRC and DST are any, an IP or a CIDR like 192.168.20.0/24; port is a number`;
+        const norm = `${/block|deny|drop/.test(a) ? 'block' : 'allow'} ${s} ${t}${p ? ` ${p}` : ''}`;
+        d.fw = (sub === 'insert' ? [norm, ...lines] : [...lines, norm]).join('\n'); this.changed(); return `${WHY}rules are checked top to bottom, first match wins`;
+      }
+      if (sub === 'del' || sub === 'delete') { const n = +argv[2]; if (!(n >= 1 && n <= lines.length)) return 'usage: fw del N   (numbers from fw list)'; lines.splice(n - 1, 1); d.fw = lines.join('\n'); this.changed(); return ''; }
+      if (sub === 'flush') { d.fw = ''; this.changed(); return ''; }
+      return 'usage: fw list · fw add block|allow SRC DST [port] · fw insert … · fw del N · fw flush';
+    }
+    if (cmd === 'portfwd' || cmd === 'forward') {
+      const lines = String(d.forwards || '').split('\n').filter((l) => l.trim());
+      const [, sub, port, to, toPort] = argv;
+      if (!sub || sub === 'list') return lines.length ? lines.map((l, i) => `${pad(i + 1, 4)}WAN :${l.split(/\s+/)[0]} → ${l.split(/\s+/)[1]}:${l.split(/\s+/)[2] || l.split(/\s+/)[0]}`).join('\n') : '(no port forwards)';
+      if (sub === 'add') { if (!/^\d+$/.test(port || '') || !validIp(to)) return 'usage: portfwd add WANPORT LANIP [LANPORT]'; lines.push(`${port} ${to}${toPort ? ` ${toPort}` : ''}`); d.forwards = lines.join('\n'); this.changed(); return ''; }
+      if (sub === 'del') { const n = +port; if (!(n >= 1 && n <= lines.length)) return 'usage: portfwd del N'; lines.splice(n - 1, 1); d.forwards = lines.join('\n'); this.changed(); return ''; }
+      return 'usage: portfwd list · portfwd add WANPORT LANIP [LANPORT] · portfwd del N';
+    }
+    return null;
+  }
+
+  // managed switch: which VLAN each port carries
+  switchCmd(argv) {
+    const d = this.host.dev, byId = new Map(this.net.devices.map((x) => [x.id, x]));
+    const ports = this.net.links.filter((l) => l.a === d.id || l.b === d.id).map((l) => { const o = byId.get(l.a === d.id ? l.b : l.a); return { port: l.a === d.id ? l.pa : l.pb, dev: o }; }).filter((p) => p.dev);
+    const [, sub, who, id] = argv;
+    if (!sub || sub === 'show' || sub === 'list') return `${pad('PORT', 8)}${pad('VLAN', 7)}DEVICE\n${ports.map((p) => `${pad(p.port ?? '?', 8)}${pad(spec(p.dev).l3 || spec(p.dev).managed ? 'trunk' : +p.dev.vlan || 1, 7)}${p.dev.name}`).join('\n')}`;
+    if (sub === 'access' || sub === 'set') {
+      const p = ports.find((x) => String(x.port) === String(who) || x.dev.name.toLowerCase() === String(who || '').toLowerCase());
+      if (!p) return `usage: vlan access <port|device name> <vlan id>\n${WHY}see vlan show for the ports`;
+      if (!(+id >= 1 && +id <= 4094)) return `${WHY}a VLAN id is 1–4094`;
+      p.dev.vlan = +id === 1 ? undefined : +id; this.changed();
+      const r = this.net.devices.find((x) => spec(x).l3 && (+id === 1 || (x.vlans || []).some((f) => +f.vlan === +id)));
+      return `${p.dev.name} (port ${p.port}) is now an access port on VLAN ${id}${r || +id === 1 ? '' : `\n${WHY}no router has a VLAN ${id} interface yet, so nothing on it can reach other networks`}`;
+    }
+    return 'usage: vlan show · vlan access <port|device> <id>';
+  }
+
+  // Windows: netsh interface ip set address|dns … · ipconfig /release|/renew · PowerShell cmdlets
+  netsh(argv) {
+    const a = argv.map((x) => x.replace(/"/g, '')), lc = a.map((x) => x.toLowerCase());
+    if (!/^int/.test(lc[1] || '') || !/^ip/.test(lc[2] || '')) return lc[1] ? 'The following command was not found: ' + a.slice(1).join(' ') + '.' : 'netsh interface ip set address "Ethernet" static IP MASK GATEWAY  ·  … dhcp\nnetsh interface ip set dns "Ethernet" static DNS  ·  … dhcp\nnetsh interface ip show config';
+    const verb = lc[3], what = lc[4];
+    if (verb === 'show') { const h = this.host; return `Configuration for interface "Ethernet"\n    DHCP enabled:                         ${this.cfgObj.addr === 'manual' ? 'No' : 'Yes'}\n    IP Address:                           ${h.ip || ''}\n    Subnet Prefix:                        ${h.ip ? `${netOf(h.ip, h.prefix)}/${h.prefix} (mask ${maskStr(h.prefix)})` : ''}\n    Default Gateway:                      ${h.gw || ''}\n    DNS servers configured through ${this.cfgObj.dns ? 'static' : 'DHCP'}:  ${resolverOf(this.net, h, this.H) || ''}`; }
+    if (verb !== 'set' && verb !== 'add') return 'The following command was not found: ' + a.slice(1).join(' ') + '.';
+    const kv = {}, pos = [];
+    for (const x of a.slice(5)) { const m = x.match(/^(\w+)=(.*)$/); if (m) kv[m[1].toLowerCase()] = m[2]; else pos.push(x); }
+    const name = kv.name || pos.shift();
+    if (name && name.toLowerCase() !== 'ethernet') return `The filename, directory name, or volume label syntax is incorrect.\n${WHY}the adapter here is called "Ethernet" (see ipconfig)`;
+    if (what === 'address') {
+      const src = (kv.source || pos.shift() || '').toLowerCase();
+      if (src === 'dhcp') { const r = this.lease(); return r.ok ? '' : `${WHY}${r.why}`; }
+      if (src !== 'static') return 'One or more essential parameters were not entered.\nVerify the required parameters, and reenter them.';
+      const ip = kv.address || kv.addr || pos.shift(), mask = kv.mask || pos.shift(), gw = kv.gateway || pos.shift();
+      if (!validIp(ip)) return `${WHY}"${ip || ''}" is not an IPv4 address`;
+      const pre = maskPrefix(mask || '255.255.255.0'); if (pre == null) return 'The parameter is incorrect.\n' + WHY + `"${mask}" is not a subnet mask (e.g. 255.255.255.0)`;
+      if (gw && gw !== 'none' && !validIp(gw)) return `${WHY}"${gw}" is not an IPv4 address`;
+      return this.setStatic(ip, pre, gw && gw !== 'none' ? gw : '').join('\n');
+    }
+    if (what === 'dns' || what === 'dnsservers' || what === 'dnsserver') {
+      const src = (kv.source || (verb === 'add' ? 'static' : pos.shift()) || '').toLowerCase();
+      if (src === 'dhcp') { this.cfgObj.dns = undefined; this.changed(); return ''; }
+      const ip = kv.address || kv.addr || pos.shift();
+      if (verb === 'add' && this.cfgObj.dns) return '';
+      return this.setDns(ip);
+    }
+    return 'The following command was not found: ' + a.slice(1).join(' ') + '.';
+  }
+  psCmd(cmd, argv) {
+    const opt = (n) => { const i = argv.findIndex((x) => x.toLowerCase() === '-' + n.toLowerCase()); return i > 0 ? argv[i + 1]?.replace(/"/g, '') : undefined; };
+    const h = this.host;
+    switch (cmd) {
+      case 'get-netipaddress': case 'get-netipconfiguration': return `InterfaceAlias       : Ethernet\nIPv4Address          : ${h.ip || ''}${cmd === 'get-netipaddress' ? `\nPrefixLength         : ${h.prefix}\nPrefixOrigin         : ${this.cfgObj.addr === 'manual' ? 'Manual' : 'Dhcp'}` : `\nIPv4DefaultGateway   : ${h.gw || ''}\nDNSServer            : ${resolverOf(this.net, h, this.H) || ''}`}`;
+      case 'new-netipaddress': {
+        const ip = opt('IPAddress'), pre = +(opt('PrefixLength') || 24), gw = opt('DefaultGateway');
+        if (!validIp(ip)) return `New-NetIPAddress : Cannot validate argument on parameter 'IPAddress'.${ip ? '' : ' The argument is null.'}`;
+        if (this.cfgObj.addr === 'manual' && h.ip === ip) return 'New-NetIPAddress : The object already exists.';
+        if (gw && h.gw && this.cfgObj.addr === 'manual' && h.gw !== gw) return `New-NetIPAddress : Instance DefaultGateway already exists\n${WHY}remove the old one first: Remove-NetRoute -InterfaceAlias Ethernet -DestinationPrefix 0.0.0.0/0`;
+        const out = this.setStatic(ip, pre, gw !== undefined ? gw : h.gw || '');
+        return [`IPAddress         : ${ip}\nInterfaceAlias    : Ethernet\nPrefixLength      : ${pre}\nPrefixOrigin      : Manual`, ...out].join('\n');
+      }
+      case 'remove-netipaddress': this.setStatic('', undefined, ''); return '';
+      case 'remove-netroute': this.setStatic(undefined, undefined, ''); return '';
+      case 'set-netipinterface': { if (/enabled/i.test(opt('Dhcp') || '')) { const r = this.lease(); return r.ok ? '' : `${WHY}${r.why}`; } this.cfgObj.addr = 'manual'; this.changed(); return ''; }
+      case 'set-dnsclientserveraddress': { if (argv.some((x) => /^-resetserveraddresses$/i.test(x))) { this.cfgObj.dns = undefined; this.changed(); return ''; } return this.setDns(String(opt('ServerAddresses') || '').split(',')[0].replace(/[()"']/g, '').trim()); }
+      default: return null;
+    }
+  }
+
   cat(f) {
     const h = this.host, os = OSES[h.osKey];
     if (f === '/etc/os-release') return `PRETTY_NAME="${os?.label || 'Linux'}"\nNAME="${(os?.label || 'Linux').split(' ')[0]}"\nID=${h.osKey}`;
-    if (f === '/etc/resolv.conf') { const r = resolverOf(this.net, h, this.H); return `# from DHCP\nnameserver ${r || ''}\nsearch lan`; }
+    if (f === '/etc/resolv.conf') { const r = resolverOf(this.net, h, this.H); return `${(h.wl || h.dev).dns ? '# set by hand' : '# from DHCP'}\nnameserver ${r || ''}\nsearch lan`; }
     if (f === '/etc/hostname') return h.host;
     if (f === '/etc/hosts') return `127.0.0.1\tlocalhost\n${h.ip ? `${h.ip}\t${h.host}.lan ${h.host}` : ''}`;
     if (f === '/proc/cpuinfo') return this.cpu('lscpu');
@@ -532,6 +878,9 @@ export class LabShell {
   }
 }
 
+// 255.255.255.0 → 24 (null if not a contiguous mask)
+function maskPrefix(m) { const n = ipToIntL(m); if (n == null) return null; const inv = (~n) >>> 0; return (inv & (inv + 1)) === 0 ? 32 - Math.log2(inv + 1) : null; }
+const ipToIntL = (s) => { const p = String(s || '').split('.'); if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || +x > 255)) return null; return ((+p[0] << 24) >>> 0) + (+p[1] << 16) + (+p[2] << 8) + +p[3]; };
 const maskStr = (p) => { const m = p <= 0 ? 0 : (0xffffffff << (32 - p)) >>> 0; return [m >>> 24, (m >> 16) & 255, (m >> 8) & 255, m & 255].join('.'); };
 function netOf(ip, p) { const a = ip.split('.').map(Number), m = maskStr(p).split('.').map(Number); return a.map((x, i) => x & m[i]).join('.'); }
 function bcastOf(ip, p) { const a = ip.split('.').map(Number), m = maskStr(p).split('.').map(Number); return a.map((x, i) => (x & m[i]) | (255 - m[i])).join('.'); }

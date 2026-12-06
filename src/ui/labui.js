@@ -209,7 +209,7 @@ export function installLab(E) {
       box.append(inp('vCPUs', w.cpu, (v) => { w.cpu = Math.max(1, Math.round(+v) || 1); }));
       box.append(inp('RAM', w.ram, (v) => { w.ram = Math.max(0.25, +v || 1); }, 'GB'));
       box.append(inp('Disk', w.disk, (v) => { w.disk = Math.max(2, +v || 8); }, 'GB'));
-      box.append(inp('IP address', w.ip, (v) => { w.ip = v || undefined; }, `/${w.prefix || d.prefix || 24}`));
+      box.append(inp('IP address', w.ip, (v) => { w.ip = v || undefined; if (v) w.addr = 'manual'; else delete w.addr; }, `/${w.prefix || d.prefix || 24}${w.addr === 'manual' ? ' · static' : ''}`));
       box.append(inp('VLAN tag', w.vlan ?? '', (v) => { w.vlan = v ? Math.max(1, Math.round(+v)) : undefined; }));
     } else {
       const a = APPS[w.app];
@@ -267,7 +267,7 @@ export function installLab(E) {
     }
     const T = this._term;
     T.box.hidden = false;
-    T.shell = new LabShell(this.net, key, { onChange: () => { this.commit(); this._simCache = null; this.render(); this.renderProps(); this.labTick(); }, onEvent: (e) => { if (e.type === 'browse') this.openBrowser(e.from, e.url); else this.labEvent(e); } });
+    T.shell = new LabShell(this.net, key, { onChange: () => { this.commit(); this._simCache = null; this.render(); this.renderProps(); this.labTick(); this.termHead(); }, onEvent: (e) => { if (e.type === 'browse') this.openBrowser(e.from, e.url); else this.labEvent(e); } });
     T.out.textContent = '';
     this.termHead();
     this.termPrint(T.shell.banner() + '\n');

@@ -44,7 +44,7 @@ export function hosts(net) {
         if (w.kind !== 'vm' && w.kind !== 'lxc') continue;
         const wos = OSES[w.os], sv = wos ? wos.services.map(([p, what]) => ({ port: p, proto: p === 53 ? 'udp' : 'tcp', what, ui: /web UI|Home Assistant/.test(what) ? w.os : undefined })) : [];
         for (const c of apps(d)) if (c.parent === w.id && c.running !== false) for (const [p, proto, what] of appPorts(c)) sv.push({ port: p, proto, what: `${APPS[c.app]?.label} ${what}`, app: c.app, wl: c });
-        out.push({ key: w.id, name: w.name, host: slug(w.name), ip: w.ip, prefix: +w.prefix || +d.prefix || 24, gw: w.gw || d.gw, vlan: +(w.vlan ?? d.vlan) || 1, dev: d, wl: w, osKey: w.os, up: up && w.running !== false, services: sv, dns: w.dns || d.dns, router: !!wos?.roles.includes('router') });
+        out.push({ key: w.id, name: w.name, host: slug(w.name), ip: w.ip, prefix: +w.prefix || +d.prefix || 24, gw: w.addr === 'manual' ? w.gw : w.gw || d.gw, vlan: +(w.vlan ?? d.vlan) || 1, dev: d, wl: w, osKey: w.os, up: up && w.running !== false, services: sv, dns: w.dns || d.dns, router: !!wos?.roles.includes('router') });
       }
     } else {
       const sv = (OTHER_SERVICES[d.type] || (t.l3 ? OTHER_SERVICES.router : [])).map(([port, proto, what]) => ({ port, proto, what, ui: /admin page/.test(what) ? 'router' : undefined }));
@@ -175,17 +175,17 @@ export function labAutoAddress(net) {
   const pick = (gwIp, pre, from) => { const u = used(), base = (ipToInt(gwIp) & maskOf(pre)) >>> 0; for (let i = from; i < 2 ** (32 - pre) - 1; i++) { const ip = intToIp(base + i); if (!u.has(ip)) return ip; } return null; };
   for (const d of net.devices) {
     const v = +d.vlan || 1, t = spec(d);
-    if (t.noIp || t.passive || t.l3 || v === 1) continue;
-    for (const r of routers) { const f = (r.vlans || []).find((x) => +x.vlan === v); if (f && !(d.ip && sameNet(d.ip, f.ip, +f.prefix || 24))) { d.ip = pick(f.ip, +f.prefix || 24, t.static ? 10 : 100); d.prefix = +f.prefix || 24; d.gw = f.ip; n++; } }
+    if (t.noIp || t.passive || t.l3 || v === 1 || d.addr === 'manual') continue;
+    for (const r of routers) { const f = (r.vlans || []).find((x) => +x.vlan === v); if (f && !(d.ip && sameNet(d.ip, f.ip, +f.prefix || 24))) { d.ip = pick(f.ip, +f.prefix || 24, t.static && d.addr !== 'dhcp' ? 10 : 100); d.prefix = +f.prefix || 24; d.gw = f.ip; n++; } }
   }
   for (const d of net.devices) {
     if (!d.ip || !d.gw) continue;
     for (const w of apps(d)) {
       if (w.kind !== 'vm' && w.kind !== 'lxc') continue;
-      if (OSES[w.os]?.roles.includes('router')) continue;
+      if (OSES[w.os]?.roles.includes('router') || w.addr === 'manual') continue;
       const g = w.gw || d.gw, pre = +w.prefix || +d.prefix || 24;
       if (w.ip && validIp(w.ip) && sameNet(w.ip, g, pre)) continue;
-      w.ip = pick(g, pre, 20); w.prefix = pre; if (!w.gw) w.gw = undefined; n++;
+      w.ip = pick(g, pre, w.addr === 'dhcp' ? 100 : 20); w.prefix = pre; if (!w.gw) w.gw = undefined; n++;
     }
   }
   return n;

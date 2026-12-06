@@ -273,9 +273,9 @@ export function autoAddress(net) {
     }
     for (const d of lan) {
       const t = spec(d);
-      if (t.noIp || t.passive) continue;
+      if (t.noIp || t.passive || d.addr === 'manual') continue; // typed in by hand: Auto IP leaves it alone
       const ok = d.ip && validIp(d.ip) && sameNet(d.ip, r.ip, pre) && net.devices.filter((x) => x.ip === d.ip).length === 1;
-      if (!ok) { if (d.ip) used.delete(d.ip); d.ip = next(t.managed || t.ap ? 2 : t.static ? 10 : 100); n++; }
+      if (!ok) { if (d.ip) used.delete(d.ip); d.ip = next(d.addr === 'dhcp' ? 100 : t.managed || t.ap ? 2 : t.static ? 10 : 100); n++; }
       d.prefix = pre; d.gw = r.ip;
     }
   }

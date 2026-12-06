@@ -89,7 +89,7 @@ export const MISSIONS = [
       { text: 'Give it an IP address on the LAN', check: (C) => { const d = C.dev('pve'); return validIp(d.ip) && sameNet(d.ip, C.dev('router').ip, 24) && !!d.gw; } },
       { text: 'Open the Proxmox web UI from the Desktop (https://<ip>:8006)', event: true, check: (C) => webOk(C, 'Desktop', (e) => e.ui === 'proxmox') },
     ],
-    hints: ['Drag from the mini PC\'s blue dot onto the switch.', 'Select the mini PC → Operating system → Proxmox VE 8. (Or open its terminal and type "install proxmox".)', 'Click Auto IP in the ribbon — servers get a fixed address from .10 up.', 'Select the Desktop → Open browser, then type https://192.168.1.10:8006 (use the mini PC\'s address).'],
+    hints: ['Drag from the mini PC\'s blue dot onto the switch.', 'Select the mini PC → Operating system → Proxmox VE 8. (Or open its terminal and type "install proxmox".)', 'Give it a fixed address. In pve\'s terminal: ip addr add 192.168.1.10/24 dev vmbr0, then ip route add default via 192.168.1.1 (or click Auto IP in the ribbon).', 'Select the Desktop → Open browser, then type https://192.168.1.10:8006 (use the mini PC\'s address).'],
     learn: 'Proxmox VE is a free hypervisor: one physical box runs many virtual machines and containers. You manage it from a browser on port 8006.',
   },
   {
@@ -102,7 +102,7 @@ export const MISSIONS = [
       { text: 'The VM has its own IP address', check: (C) => C.allWl.some(({ w }) => w.kind === 'vm' && validIp(w.ip)) },
       { text: 'SSH into the VM from the Desktop', event: true, check: (C) => C.ev((e) => e.type === 'ssh' && e.from === C.dev('Desktop').id && C.allWl.some(({ w }) => w.id === e.to && w.kind === 'vm')) },
     ],
-    hints: ['Select pve → VMs, containers & apps → Add: Virtual machine → Ubuntu Server → Add. Or in the pve web UI use Create VM, or in its terminal: qm create 100 --name web --memory 2048 --cores 2', 'Click the ○ next to the VM (or qm start 100).', 'Auto IP gives VMs addresses from .20 up; or set one in the VM\'s IP address field.', 'Open the Desktop terminal and type: ssh ubuntu@<vm-ip> (or ssh <vm-name>.lan)'],
+    hints: ['Select pve → VMs, containers & apps → Add: Virtual machine → Ubuntu Server → Add. Or in the pve web UI use Create VM, or in its terminal: qm create 100 --name web --memory 2048 --cores 2', 'Click the ○ next to the VM (or qm start 100).', 'Give the VM an address: qm terminal 100, then ip addr add 192.168.1.20/24 dev ens18 and ip route add default via 192.168.1.1. (Or: sudo dhclient for a DHCP lease, the VM\'s IP address field, or Auto IP.)', 'Open the Desktop terminal and type: ssh ubuntu@<vm-ip> (or ssh <vm-name>.lan)'],
     learn: 'A VM is a whole computer in software, with its own kernel and a fixed share of RAM. Proxmox bridges it onto your LAN (vmbr0) so it gets its own address.',
   },
   {
@@ -127,7 +127,7 @@ export const MISSIONS = [
       { text: 'From the Desktop, ads.google.com is blocked (0.0.0.0)', check: (C) => resolve(C.net, C.hostOf('Desktop'), 'ads.google.com', C.H).ip === '0.0.0.0' },
       { text: '…and normal sites still resolve', check: (C) => resolve(C.net, C.hostOf('Desktop'), 'github.com', C.H).ok },
     ],
-    hints: ['In the docker VM: docker run -d --name pihole -p 53:53/udp -p 80:80 pihole/pihole — or add it from the VM\'s row under pve.', 'Select the Router → Router services → DNS for DHCP = the docker VM\'s address. (Or open the router\'s admin page in a browser.)', 'Desktop terminal: nslookup ads.google.com', 'If the lookup times out, is the Pi-hole container running?'],
+    hints: ['In the docker VM: docker run -d --name pihole -p 53:53/udp -p 80:80 pihole/pihole — or add it from the VM\'s row under pve.', 'Tell DHCP to hand out Pi-hole as DNS. Router terminal: dhcp dns <docker VM ip>. (Or Router → Router services → DNS for DHCP, or the router\'s admin page.) A device with DNS set by hand needs it changed itself: echo "nameserver <ip>" | sudo tee /etc/resolv.conf', 'Desktop terminal: nslookup ads.google.com', 'If the lookup times out, is the Pi-hole container running?'],
     learn: 'DHCP tells every device which DNS server to use. Point it at Pi-hole and it answers 0.0.0.0 for known ad domains — but if Pi-hole goes down, nobody can resolve anything.',
   },
   {
@@ -177,7 +177,7 @@ export const MISSIONS = [
       { text: 'Jellyfin runs inside it', check: (C) => C.allWl.some(({ d, w }) => w.app === 'jellyfin' && w.running !== false && apps(d).find((p) => p.id === w.parent)?.kind === 'lxc') },
       { text: 'The TV can reach Jellyfin on port 8096', check: (C) => { const j = C.allWl.find(({ w }) => w.app === 'jellyfin'); if (!j) return false; const ip = apps(j.d).find((p) => p.id === j.w.parent)?.ip || j.d.ip; return reach(C.net, C.hostOf('TV'), ip, { port: 8096 }, C.H).ok; } },
     ],
-    hints: ['pve → Add: LXC container (Debian). Or in pve\'s terminal: pct create 101 local:vztmpl/debian-12 --hostname media --memory 2048', 'Add → Docker app → Jellyfin, Run on: in media (Docker gets installed for you).', 'Containers need an IP: Auto IP.'],
+    hints: ['pve → Add: LXC container (Debian). Or in pve\'s terminal: pct create 101 local:vztmpl/debian-12 --hostname media --memory 2048 --rootfs local-lvm:16', 'Add → Docker app → Jellyfin, Run on: in media (Docker gets installed for you).', 'Containers need an IP: pct enter 101, then ip addr add 192.168.1.21/24 dev eth0 and ip route add default via 192.168.1.1 (or pct set 101 --net0 name=eth0,ip=192.168.1.21/24, or Auto IP).'],
     learn: 'LXC containers share the host kernel: far lighter than a VM, great for Linux services. The N100\'s iGPU can transcode video for Jellyfin.',
   },
   {
@@ -190,7 +190,7 @@ export const MISSIONS = [
       { text: 'Cameras cannot reach the Internet', check: (C) => C.net.devices.filter((d) => d.type === 'camera').every((d) => { const h = C.host(d.id); return h?.ip && !reach(C.net, h, '1.1.1.1', {}, C.H).ok; }) },
       { text: 'The NAS (Frigate) can still pull their video (RTSP 554)', check: (C) => C.net.devices.filter((d) => d.type === 'camera').every((d) => d.ip && reach(C.net, C.hostOf('nas'), d.ip, { port: 554 }, C.H).ok) },
     ],
-    hints: ['Select each camera → VLAN = 20.', 'Router → Router services → VLAN interfaces: 20 192.168.20.1/24, then Auto IP.', 'Router → Firewall rules: block 192.168.20.0/24 any', 'Rules are first-match: the cameras only need to answer the NAS — the NAS starts the connection, so a block on the camera subnet as source does not stop it.'],
+    hints: ['Put the camera ports on VLAN 20. Switch terminal: vlan access "Cam door" 20 (and Cam yard). Or select each camera → VLAN = 20.', 'Router terminal: ip addr add 192.168.20.1/24 dev br-lan.20. Then give each camera an address in its own terminal: ip addr add 192.168.20.10/24 dev eth0 and ip route add default via 192.168.20.1 (or Auto IP).', 'Router terminal: fw add block 192.168.20.0/24 any (or Router → Firewall rules).', 'Rules are first-match: the cameras only need to answer the NAS — the NAS starts the connection, so a block on the camera subnet as source does not stop it.'],
     learn: 'VLANs split one switch into separate networks; the router (with its firewall) decides what may cross between them.',
   },
   {
@@ -203,7 +203,7 @@ export const MISSIONS = [
       { text: 'Port 443 is forwarded to the proxy', check: (C) => parseForwards(C.dev('router').forwards).some((f) => f.port === 443 && C.H.find((h) => h.ip === f.to)?.services.some((s) => ['npm', 'traefik'].includes(s.app) && s.port === f.toPort)) },
       { text: 'WireGuard runs, with UDP 51820 forwarded to it', check: (C) => parseForwards(C.dev('router').forwards).some((f) => f.port === 51820 && C.H.find((h) => h.ip === f.to)?.services.some((s) => s.app === 'wireguard')) },
     ],
-    hints: ['Router → Router services → Port forwards: delete the 8006 and 22 lines.', 'Add Nginx Proxy Manager in the docker VM (its default ports are 80, 443 and 81).', 'Forward "443 <docker VM ip>".', 'Add WireGuard (wg-easy) and forward "51820 <its ip>".'],
+    hints: ['Router terminal: portfwd list, then portfwd del N for the 8006 and 22 lines. (Or Router → Router services → Port forwards.)', 'Add Nginx Proxy Manager in the docker VM (its default ports are 80, 443 and 81).', 'Router terminal: portfwd add 443 <docker VM ip>.', 'Add WireGuard (wg-easy), then portfwd add 51820 <its ip>.'],
     learn: 'Only expose what must be public, through one hardened entry point. Admin interfaces stay behind a VPN.',
   },
   // ------------------------------------------------------------ break / fix
@@ -226,7 +226,7 @@ export const MISSIONS = [
     goals: [
       { text: 'The Desktop can open the web server on port 80', check: (C) => { const w = C.allWl.find(({ w }) => w.name === 'web'); return !!w && validIp(w.w.ip) && reach(C.net, C.hostOf('Desktop'), w.w.ip, { port: 80 }, C.H).ok; } },
     ],
-    hints: ['From the Desktop: ping the web VM. What does the explanation say?', 'Compare the VM\'s address with the LAN (192.168.1.0/24).', 'Fix the VM\'s IP address (or click Auto IP).'],
+    hints: ['From the Desktop: ping the web VM. What does the explanation say?', 'Compare the VM\'s address with the LAN (192.168.1.0/24).', 'Fix it in the VM\'s own terminal (pve → qm terminal 100): sudo ip addr flush dev ens18, sudo ip addr add 192.168.1.50/24 dev ens18, sudo ip route add default via 192.168.1.1. Or use nmcli / netplan, the IP address field, or Auto IP.'],
     learn: 'Two devices only talk directly when they are in the same subnet; otherwise traffic must go via a router that has an interface in both.',
   },
   {
@@ -259,7 +259,7 @@ export const MISSIONS = [
       { text: 'The camera stays on VLAN 30', check: (C) => +C.dev('Cam door').vlan === 30 },
       { text: 'The NAS can pull its video (RTSP 554)', check: (C) => { const c = C.dev('Cam door'); return validIp(c.ip) && reach(C.net, C.hostOf('nas'), c.ip, { port: 554 }, C.H).ok; } },
     ],
-    hints: ['From the NAS terminal: nc -zv <camera ip> 554 — read the explanation.', 'A VLAN needs a router interface with its own subnet.', 'Router → VLAN interfaces: 30 192.168.30.1/24, then Auto IP.'],
+    hints: ['From the NAS terminal: nc -zv <camera ip> 554 — read the explanation.', 'A VLAN needs a router interface with its own subnet.', 'Router terminal: ip addr add 192.168.30.1/24 dev br-lan.30. Then in the camera\'s terminal: ip addr add 192.168.30.10/24 dev eth0 and ip route add default via 192.168.30.1 (or Auto IP).'],
     learn: 'Moving a device to a VLAN moves it to a different network: it needs an address in that VLAN\'s subnet and a gateway there.',
   },
   {
@@ -325,7 +325,7 @@ const CHALLENGES = [
       { text: '★★ Rack under 25 W even when busy', check: (C) => rackW(C, 'busy') < 25 },
       { text: '★★★ Spend ≤ £290', check: (C) => spend(C) <= 290 },
     ],
-    hints: ['Two Pis + a small switch in a 10-inch rack. Pi OS can run Docker: add Pi-hole under VMs, containers & apps.', 'Plug both in, then select the router: DNS server → one Pi\'s address.', 'Smaller RAM (4 GB) and microSD cards keep the cost down.'],
+    hints: ['Two Pis + a small switch in a 10-inch rack. Pi OS can run Docker: add Pi-hole under VMs, containers & apps.', 'Plug both in, then point DNS at one Pi: router terminal dhcp dns <pi ip> (or select the router → DNS server). Want fixed addresses? In each Pi\'s terminal: sudo nmcli con mod "Wired connection 1" ipv4.method manual ipv4.addresses 192.168.1.11/24 ipv4.gateway 192.168.1.1, then sudo nmcli con up "Wired connection 1".', 'Smaller RAM (4 GB) and microSD cards keep the cost down.'],
     learn: 'Clients are given a primary and a secondary DNS server; with two blockers a reboot or SD-card failure no longer takes the whole house offline.',
   },
   {

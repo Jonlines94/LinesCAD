@@ -596,8 +596,9 @@ export class Electronics {
           P.append(el('p', { class: 'note', text: this.specLine(d) }));
           P.append(field('Name', d.name, (v) => { d.name = v; }));
           if (!t.noIp && !t.passive) {
-            P.append(field('IP address', d.ip, (v) => { d.ip = v.trim(); }, { ph: 'e.g. 192.168.1.20' }), field('Prefix', d.prefix ?? 24, (v) => { d.prefix = Math.max(8, Math.min(30, +v || 24)); }, { unit: `/${d.prefix || 24} = ${intToIp(maskOf(+d.prefix || 24))}` }));
-            if (!t.l3) P.append(field('Gateway', d.gw, (v) => { d.gw = v.trim(); }));
+            if (!t.l3) P.append(field('Addressing', d.addr === 'manual' ? 'manual' : 'auto', (v) => { if (v === 'manual') d.addr = 'manual'; else delete d.addr; }, { options: [['auto', 'Automatic (DHCP / Auto IP)'], ['manual', 'Static — typed by hand, Auto IP leaves it alone']] }));
+            P.append(field('IP address', d.ip, (v) => { d.ip = v.trim(); if (!t.l3 && d.ip) d.addr = 'manual'; }, { ph: 'e.g. 192.168.1.20' }), field('Prefix', d.prefix ?? 24, (v) => { d.prefix = Math.max(8, Math.min(30, +v || 24)); }, { unit: `/${d.prefix || 24} = ${intToIp(maskOf(+d.prefix || 24))}` }));
+            if (!t.l3) P.append(field('Gateway', d.gw, (v) => { d.gw = v.trim(); if (d.gw) d.addr = 'manual'; }), field('DNS server', d.dns, (v) => { d.dns = v.trim() || undefined; }, { ph: 'blank = from DHCP' }));
             P.append(field('VLAN', d.vlan ?? 1, (v) => { d.vlan = Math.max(1, Math.min(4094, Math.round(+v) || 1)); }, { unit: 'access VLAN' }));
           }
           if (t.wan) P.append(field('Plan speed', d.isp ?? t.isp, (v) => { d.isp = Math.max(1, +v || t.isp); }, { unit: 'Mb/s' }));
