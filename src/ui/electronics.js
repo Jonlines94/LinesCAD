@@ -101,7 +101,9 @@ export class Electronics {
           t('trace', 'Trace', 'trace', 'Trace the path between two devices (T)', 'measure')),
         group('Plan', btn('params', 'Auto IP', () => this.autoIp(), { title: 'Give every device behind a router an address, mask and gateway' }),
           btn('interference', 'Check', () => this.showIssues(), { title: 'Check ports, cabling limits, PoE budget, IP plan and Internet reachability' })),
-        group('Homelab', btn('terminal', 'Terminal', () => this.openTerminalFor(), { title: 'Open a terminal on the selected machine (or the first one): ping, ssh, docker, apt, qm, nslookup…' }),
+        group('Homelab', btn('home', 'Missions', () => this.openMissions(), { on: !!this._mis && !this._mis.box.hidden, title: 'Homelab Academy: guided lessons and break/fix scenarios with XP' }),
+          btn('terminal', 'Terminal', () => this.openTerminalFor(), { title: 'Open a terminal on the selected machine (or the first one): ping, ssh, docker, apt, qm, nslookup…' }),
+          btn('search', 'Browser', () => this.openBrowser(this.net.devices.find((x) => this.sel.has(x.id) && isComputer(x))?.id), { title: 'A web browser on a client machine: Proxmox, Pi-hole, TrueNAS, router admin… as served over your simulated network' }),
           btn('rack', 'Rack & power', () => this.rackView(), { title: 'Rack layout, power draw, UPS runtime, running cost and a priced shopping list' })),
       );
     } else {

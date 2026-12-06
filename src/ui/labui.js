@@ -6,10 +6,11 @@ import { spec } from './netmodel.js';
 import {
   CPUS, DISKS, CHASSIS, OSES, APPS, UPS_MODELS, RACKS, RAM_SIZES, isComputer, hardware, osOf, isOn, apps, children, wlLabel,
   osCheck, canHost, addWorkload, removeWorkload, resources, storage, power, upsLoad, labTotals, labBom, rackUnits, rackable, autoRack,
-  rackIssues, rackSize, fmtGB, fmtTB, fmtMins, appPorts, envOs,
+  rackIssues, rackSize, webIdx, fmtGB, fmtTB, fmtMins, appPorts, envOs,
 } from './homelab.js';
 import { labAutoAddress, hosts } from './labnet.js';
 import { LabShell } from './labcli.js';
+import { installAcademy } from './labacademy.js';
 
 const gbp = (n) => `£${Math.round(n).toLocaleString('en-GB')}`;
 const stop = (inp) => { inp.addEventListener('keydown', (e) => e.stopPropagation()); return inp; };
@@ -25,6 +26,7 @@ function bar(label, used, total, fmt) {
 
 export function installLab(E) {
   const P = E.prototype;
+  installAcademy(E);
 
   // ------------------------------------------------------------ properties
   P.labProps = function (Pn, d) {
@@ -104,7 +106,13 @@ export function installLab(E) {
       if (upses.length && !p.poe) Pn.append(row('Powered from', sel([['', 'Wall socket'], ...upses.map((u) => [u.id, u.name])], d.ups || '', (v) => { if (v) d.ups = v; else delete d.ups; done(); })));
     }
     const term = d.ip || isComputer(d);
-    if (term) Pn.append(el('div', { class: 'el-actions' }, btn('Open terminal', () => this.openTerminal(d.id), 'primary', 'A shell on this machine: ping, ssh, docker, apt, qm…')));
+    if (term) {
+      const acts = el('div', { class: 'el-actions' }, btn('Open terminal', () => this.openTerminal(d.id), 'primary', 'A shell on this machine: ping, ssh, docker, apt, qm…'));
+      const client = isComputer(d) && osOf(d) && !OSES[osOf(d)].roles.includes('router');
+      if (client) acts.append(btn('Open browser', () => this.openBrowser(d.id), '', 'A web browser on this machine — reach the web UIs of your lab'));
+      if (t.l3 && d.ip) acts.append(btn('Admin page', () => this.openBrowser(null, `http://${d.ip}`), '', 'The router\'s web admin, from a client'));
+      Pn.append(acts);
+    }
   };
 
   P.labWorkloads = function (Pn, d, done) {
@@ -121,6 +129,7 @@ export function installLab(E) {
       const it = el('div', { class: 'lab-wl-row' + (depth ? ' child' : '') + (this._labEdit === w.id ? ' on' : '') },
         btn(run ? '●' : '○', () => { w.running = !run; done(); }, 'lab-run' + (run ? ' up' : ''), run ? 'Running — click to stop' : 'Stopped — click to start'),
         el('div', { class: 'lab-wl-t' }, el('b', { text: `${w.vmid ? w.vmid + ' ' : ''}${w.name}` }), el('span', { class: 'lab-tag', text: wlLabel(w) }), el('div', { class: 'lab-wl-s', text: sub })),
+        this.wlWebBtn(d, w),
         (w.kind === 'vm' || w.kind === 'lxc') ? btn('>_', () => this.openTerminal(w.id), 'lab-x', 'Open a terminal in it') : null,
         btn('✕', () => { removeWorkload(d, w.id); done(); }, 'lab-x', 'Remove'));
       it.addEventListener('click', () => { this._labEdit = this._labEdit === w.id ? null : w.id; this.renderProps(); });
@@ -162,6 +171,17 @@ export function installLab(E) {
     Pn.append(box);
   };
 
+  // 🌐 on a workload row: open its web page from a client machine
+  P.wlWebBtn = function (d, w) {
+    const ip = w.kind === 'vm' || w.kind === 'lxc' ? w.ip : (w.parent ? apps(d).find((p) => p.id === w.parent)?.ip : d.ip);
+    let port = null;
+    if (w.app) { const a = APPS[w.app], k = webIdx(a); if (a?.ports[k] && /web|admin|HTTP|dashboard/.test(a.ports[k][2])) port = appPorts(w)[k][0]; }
+    else if (w.kind === 'vm' || w.kind === 'lxc') { const sv = OSES[w.os]?.services.find(([, what]) => /web UI|Home Assistant/.test(what)); if (sv) port = sv[0]; }
+    if (!port || !ip) return null;
+    const url = `${[443, 8006, 9443, 8443].includes(port) ? 'https' : 'http'}://${ip}${port === 80 || port === 443 ? '' : ':' + port}`;
+    return btn('🌐', () => this.openBrowser(null, url), 'lab-x', `Open ${url} in a browser`);
+  };
+
   P.labEditWl = function (d, w, done) {
     const box = el('div', { class: 'lab-edit' });
     const inp = (label, v, set, unit) => { const i = stop(el('input', { type: 'text', value: v ?? '' })); i.addEventListener('change', () => { set(i.value.trim()); done(); }); i.addEventListener('click', (e) => e.stopPropagation()); return el('div', { class: 'row' }, el('label', { text: label }), i, unit ? el('span', { class: 'unit', text: unit }) : null); };
@@ -175,7 +195,7 @@ export function installLab(E) {
       box.append(inp('VLAN tag', w.vlan ?? '', (v) => { w.vlan = v ? Math.max(1, Math.round(+v)) : undefined; }));
     } else {
       const a = APPS[w.app];
-      if (a?.ports.length) box.append(inp('Host port', w.port || a.ports[0][0], (v) => { w.port = +v && +v !== a.ports[0][0] ? +v : undefined; }, `→ ${a.ports[0][0]} (${a.ports[0][2]})`));
+      if (a?.ports.length) { const k = webIdx(a), dp = a.ports[k]; box.append(inp('Host port', w.port || dp[0], (v) => { w.port = +v && +v !== dp[0] ? +v : undefined; }, `→ ${dp[0]} (${dp[2]})`)); }
       box.append(inp('RAM', w.ram, (v) => { w.ram = Math.max(0.01, +v || a.ram); }, 'GB'));
       box.append(inp('Disk', w.disk, (v) => { w.disk = Math.max(0, +v || 0); }, 'GB'));
       box.append(el('p', { class: 'note', text: `${a?.note || ''}. Runs on ${OSES[envOs(d, w.parent)]?.label || ''}.` }));
@@ -229,7 +249,7 @@ export function installLab(E) {
     }
     const T = this._term;
     T.box.hidden = false;
-    T.shell = new LabShell(this.net, key, { onChange: () => { this.commit(); this._simCache = null; this.render(); this.renderProps(); } });
+    T.shell = new LabShell(this.net, key, { onChange: () => { this.commit(); this._simCache = null; this.render(); this.renderProps(); this.labTick(); }, onEvent: (e) => { if (e.type === 'browse') this.openBrowser(e.from, e.url); else this.labEvent(e); } });
     T.out.textContent = '';
     this.termHead();
     this.termPrint(T.shell.banner() + '\n');
@@ -357,45 +377,6 @@ export function installLab(E) {
     };
     draw();
     this.app.modal('Rack & power', wrap, [{ label: 'Shopping list CSV', value: 'csv' }, { label: 'Close', value: true, primary: true, cancel: true }]).then((v) => { if (v === 'csv') this.exportLabBom(); this.refresh(); });
-  };
-
-  // ------------------------------------------------------------ example lab
-  P.exampleHomelab = function () {
-    const n = this.net; n.devices = []; n.links = [];
-    let k = 0; const id = (p) => `${p}${Date.now().toString(36)}${(k++).toString(36)}`;
-    const D = (type, name, x, y, extra = {}) => { const d = { id: id('d'), type, name, x, y, ...extra }; if (spec(d).l3) { d.ip = spec(d).ip; d.prefix = 24; } n.devices.push(d); return d; };
-    const L = (a, b, extra = {}) => { const l = { id: id('l'), a: a.id, b: b.id, media: this.pickMedia(a, b), len: 1, ...extra }; this.assignPorts(l); n.links.push(l); return l; };
-    const inet = D('internet', 'Internet', 0, -380, { isp: 500 }), ont = D('modem', 'ONT', 0, -270), rt = D('router', 'Router', 0, -170);
-    const sw = D('poeswitch', 'Lab switch', 0, -40);
-    const pve = D('minipc', 'pve', -380, 110, { os: 'proxmox', hw: { cpu: 'i5_12500', ram: 32, disks: [{ type: 'nvme', gb: 1000 }, { type: 'ssd', gb: 1000 }] } });
-    const nas = D('nas', 'truenas', -160, 110, { os: 'truenas', pool: 'raidz1', hw: { cpu: 'n100', ram: 16, disks: [{ type: 'nvme', gb: 250 }, { type: 'hdd', gb: 8000 }, { type: 'hdd', gb: 8000 }, { type: 'hdd', gb: 8000 }, { type: 'hdd', gb: 8000 }] } });
-    const pi = D('pi', 'homeassistant', 60, 110, { os: 'haos', hw: { cpu: 'bcm2712', ram: 8, disks: [{ type: 'nvme', gb: 250 }] } });
-    const cam1 = D('camera', 'Cam drive', 230, 110), cam2 = D('camera', 'Cam garden', 360, 110);
-    const ap = D('ap', 'AP hall', 480, 20), pc = D('pc', 'Desktop', -560, -40), lap = D('laptop', 'Laptop', 480, 160), ups = D('ups', 'UPS', -380, -170, { model: 'ups1000' });
-    L(inet, ont, { len: 900, media: 'os2' }); L(ont, rt); L(rt, sw, { len: 2 });
-    for (const x of [pve, nas, pi]) L(sw, x, { len: 1 });
-    L(sw, cam1, { len: 25 }); L(sw, cam2, { len: 30 }); L(sw, ap, { len: 15 }); L(rt, pc, { len: 8 }); L(ap, lap, { media: 'wifi' });
-    for (const x of [pve, nas, rt, sw, ont]) x.ups = ups.id;
-    pve.nut = ups.id;
-    // Proxmox: a Docker VM for the network services, an LXC for media
-    const dvm = addWorkload(pve, { kind: 'vm', name: 'docker', os: 'debian', cpu: 4, ram: 8, disk: 64, vmid: 100 });
-    for (const a of ['pihole', 'vaultwarden', 'uptimekuma', 'homepage', 'npm']) { const w = addWorkload(pve, { kind: 'docker', app: a, parent: dvm.id }); if (a === 'npm') w.port = 8080; }
-    const media = addWorkload(pve, { kind: 'lxc', name: 'media', os: 'debian', cpu: 4, ram: 4, disk: 32, vmid: 101 });
-    addWorkload(pve, { kind: 'docker', app: 'jellyfin', parent: media.id });
-    addWorkload(pve, { kind: 'vm', name: 'win11', os: 'win11', cpu: 4, ram: 8, disk: 80, vmid: 102, running: false });
-    for (const a of ['immich', 'nextcloud', 'frigate']) addWorkload(nas, { kind: 'docker', app: a });
-    pi.apps = [{ id: id('w'), kind: 'native', app: 'homeassistant', name: 'homeassistant', cpu: 0.2, ram: 1, disk: 10, running: true }];
-    addWorkload(pi, { kind: 'addon', app: 'mosquitto' });
-    addWorkload(pi, { kind: 'addon', app: 'zigbee2mqtt' });
-    // cameras on their own VLAN, kept off the Internet
-    cam1.vlan = 20; cam2.vlan = 20;
-    rt.vlans = [{ vlan: 20, ip: '192.168.20.1', prefix: 24 }];
-    labAutoAddress(n);
-    rt.fw = `# cameras may only talk to the NVR (Frigate on the NAS)\nallow 192.168.20.0/24 ${nas.ip}/32\nblock 192.168.20.0/24 any`;
-    rt.dns = dvm.ip;
-    n.rack = { model: 'r12' };
-    autoRack(n);
-    this.sel.clear(); this.commit(); this.fit();
   };
 }
 

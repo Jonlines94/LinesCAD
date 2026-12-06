@@ -1,8 +1,8 @@
 {
-  "version": "0.13.4",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.13.4-portable.exe",
-  "sha256": "dc7a62c6fa3f0782f279d3dbe8d75c5abc2877333f64a3c3d472a9702a839783",
-  "size": 115418332,
+  "version": "0.14.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.14.0-portable.exe",
+  "sha256": "b0d545be78cc14a7219524e6dd50c247eb4ff893db6df99cb023c19eeff2af94",
+  "size": 115468162,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Big STL / 3MF files (up to 250,000 triangles) now import \u2014 slicer projects with many parts load in about a minute, and editing one part afterwards takes seconds. Curved areas of imported meshes are drawn smooth instead of covered in facet lines."
+  "notes": "Homelab simulator in Electronics \u2192 Network: plan servers, mini PCs, Pis, NAS and UPSes with real CPUs, RAM, disks and OSes (Proxmox, TrueNAS, Unraid, Ubuntu, pfSense, Home Assistant\u2026), run VMs, LXC and Docker apps, use a terminal and simulated web dashboards (Proxmox, Pi-hole, TrueNAS, router\u2026), see power, UPS runtime, rack layout and a shopping list. Homelab Academy: guided missions and break/fix labs with hints, XP and levels."
 }

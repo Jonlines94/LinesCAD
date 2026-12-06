@@ -14,8 +14,8 @@ const pad = (s, n) => String(s).padEnd(n);
 const rnd = (seed) => { let x = seed * 9301 + 49297; return () => { x = (x * 9301 + 49297) % 233280; return x / 233280; }; };
 
 export class LabShell {
-  constructor(net, key, { onChange } = {}) {
-    this.net = net; this.onChange = onChange || (() => {});
+  constructor(net, key, { onChange, onEvent } = {}) {
+    this.net = net; this.onChange = onChange || (() => {}); this.onEvent = onEvent || (() => {});
     this.stack = [{ key }];
     this.closed = false;
     this.history = [];
@@ -69,6 +69,7 @@ export class LabShell {
     } catch (e) { return `${cmd}: ${e.message}`; }
   }
   changed() { this.onChange(); }
+  ev(e) { try { this.onEvent({ from: this.host?.key, ...e }); } catch { /* listener errors never break the shell */ } }
   exit() {
     if (this.stack.length > 1) { const h = this.host; this.stack.pop(); return `logout\nConnection to ${h?.ip || h?.name} closed.`; }
     this.closed = true; return 'logout';
@@ -126,6 +127,7 @@ export class LabShell {
       lines.push(`\n--- ${target} ping statistics ---\n${n} packets transmitted, ${got} received, ${Math.round((n - got) / n * 100)}% packet loss, time ${(n - 1) * 1000 + 3}ms`);
       if (got) { const mn = Math.min(...times), mx = Math.max(...times), av = times.reduce((s, x) => s + x, 0) / got; lines.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${av.toFixed(3)}/${mx.toFixed(3)}/${((mx - mn) / 3).toFixed(3)} ms`); }
     }
+    this.ev({ type: 'ping', ip: L.ip, name: target, ok: R.ok, to: R.target?.key });
     if (!R.ok) lines.push(WHY + R.why);
     else if (R.hops.length > 1) lines.push(`${WHY}path: ${R.hops.join(' → ')}`);
     return lines.filter((x) => x !== '').join('\n');
@@ -152,6 +154,7 @@ export class LabShell {
     const name = argv.slice(1).find((x) => !x.startsWith('-') && !x.startsWith('+') && !x.startsWith('@'));
     if (!name) return 'usage: nslookup name';
     const r = resolve(this.net, this.host, name, this.H);
+    this.ev({ type: 'dns', name, ok: r.ok, ip: r.ip });
     const srv = r.server || resolverOf(this.net, this.host, this.H) || '—';
     const sname = this.H.find((h) => h.ip === srv);
     if (argv[0] === 'dig') {
@@ -174,6 +177,7 @@ export class LabShell {
     const R = reach(this.net, this.host, L.ip, { port }, this.H);
     if (!R.ok) return `curl: (${R.refused ? 7 : 28}) ${R.refused ? `Failed to connect to ${hostName} port ${port}: Connection refused` : `Failed to connect to ${hostName} port ${port} after 10001 ms: Timeout was reached`}\n${WHY}${R.why}`;
     const T = R.target;
+    this.ev({ type: 'http', to: T.key, port, ip: L.ip, ok: true });
     if (T.internet) return `HTTP/2 200\ncontent-type: text/html; charset=UTF-8\n\n<!doctype html><title>${WEB[hostName]?.[1] || hostName}</title>…\n${WHY}${R.hops.join(' → ')} (${R.ms.toFixed(1)} ms)`;
     const sv = T.services.find((s) => s.port === port);
     const ptls = scheme === 'http' && [443, 8006, 9443, 8443].includes(port);
@@ -198,8 +202,16 @@ export class LabShell {
     const R = reach(this.net, this.host, L.ip, { port: 22 }, this.H);
     if (!R.ok) return `ssh: connect to host ${target} port 22: ${R.refused ? 'Connection refused' : 'Connection timed out'}\n${WHY}${R.why}`;
     if (R.target.internet) return `${target}: Permission denied (publickey).`;
+    this.ev({ type: 'ssh', to: R.target.key, ok: true });
     this.stack.push({ key: R.target.key, user: u || null });
     return `Connected to ${R.target.name} (${L.ip}).\n` + this.banner();
+  }
+
+  browse(argv) {
+    const url = argv.slice(1).find((x) => !x.startsWith('-'));
+    if (!url) return `usage: ${argv[0]} http://host:port`;
+    this.ev({ type: 'browse', url });
+    return `Opening ${url} in the browser…`;
   }
 
   // ---------------------------------------------------------------- Windows
@@ -213,6 +225,7 @@ export class LabShell {
       case 'nslookup': return this.nslookup(argv);
       case 'curl': return this.curl(argv);
       case 'ssh': return this.ssh(argv);
+      case 'start': case 'explorer': case 'msedge': return this.browse(argv);
       case 'hostname': return h.host.toUpperCase();
       case 'whoami': return `${h.host}\\${this.user}`.toLowerCase();
       case 'systeminfo': { const r = h.wl ? null : resources(h.dev); return `Host Name:                 ${h.host.toUpperCase()}\nOS Name:                   ${OSES[h.osKey].label}\nOS Version:                ${OSES[h.osKey].kernel}\nProcessor(s):              ${r ? r.chip.label : `${h.wl.cpu} vCPU`}\nTotal Physical Memory:     ${(r ? r.ram : h.wl.ram) * 1024} MB`; }
@@ -243,6 +256,7 @@ export class LabShell {
       case 'curl': case 'wget': return this.curl(argv);
       case 'nc': case 'ncat': case 'telnet': return this.nc(cmd === 'telnet' ? ['nc', ...argv.slice(1)] : argv);
       case 'ssh': return this.ssh(argv);
+      case 'open': case 'firefox': case 'xdg-open': return this.browse(argv);
       case 'ip': case 'ifconfig': return this.ipCmd(argv, router);
       case 'hostname': return h.host;
       case 'whoami': return this.user;

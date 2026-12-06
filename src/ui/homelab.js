@@ -223,7 +223,9 @@ export function nextVmid(d) { const used = new Set(apps(d).map((w) => w.vmid).fi
 export function removeWorkload(d, id) { d.apps = apps(d).filter((w) => w.id !== id && w.parent !== id); }
 
 // published host port(s) of an app workload
-export const appPorts = (w) => { const a = APPS[w.app]; if (!a) return []; return a.ports.map(([p, proto, what], i) => [i === 0 && w.port ? +w.port : p, proto, what]); };
+// the port a "Host port" override moves: the app's first web port (Pi-hole's admin page, not its DNS)
+export const webIdx = (a) => { const i = (a?.ports || []).findIndex(([, pr, what]) => pr === 'tcp' && /web|admin|HTTP|dashboard/.test(what)); return i < 0 ? 0 : i; };
+export const appPorts = (w) => { const a = APPS[w.app]; if (!a) return []; const k = webIdx(a); return a.ports.map(([p, proto, what], i) => [i === k && w.port ? +w.port : p, proto, what]); };
 
 // ================================================================ storage
 const sum = (a) => a.reduce((s, x) => s + x, 0);
@@ -311,7 +313,8 @@ export function upsLoad(net, ups) {
   const w = sum(fed.map((d) => power(d).typ)), peak = sum(fed.map((d) => power(d).max));
   const m = UPS_MODELS[ups.model || 'ups1500'];
   // runtime: usable battery energy through the inverter, with a Peukert-style penalty at high load
-  const mins = w > 0 ? (m.wh * 0.85 / w) * 60 * Math.min(1.25, Math.pow((m.w * 0.5) / w, 0.15)) : Infinity;
+  // (small lead-acid packs deliver well under their nominal Wh at these discharge rates: ~35 % at full load)
+  const mins = w > 0 ? (m.wh * 0.35 / w) * 60 * Math.min(1.6, Math.pow(m.w / w, 0.2)) : Infinity;
   return { fed, w, peak, model: m, mins };
 }
 

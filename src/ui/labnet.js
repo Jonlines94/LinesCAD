@@ -34,7 +34,7 @@ export function hosts(net) {
     if (t.noIp || t.passive) continue;
     if (isComputer(d)) {
       const osKey = osOf(d), os = OSES[osKey], up = isOn(d) && !!os;
-      const services = os ? os.services.map(([p, what]) => ({ port: p, proto: p === 53 ? 'udp' : 'tcp', what })) : [];
+      const services = os ? os.services.map(([p, what]) => ({ port: p, proto: p === 53 ? 'udp' : 'tcp', what, ui: /web UI|Home Assistant/.test(what) ? osKey : undefined })) : [];
       const h = { key: d.id, name: d.name, host: slug(d.name), ip: d.ip, prefix: +d.prefix || 24, gw: d.gw, vlan: +d.vlan || 1, dev: d, wl: null, osKey, up, services, dns: d.dns };
       for (const w of apps(d)) if (!w.parent && w.kind !== 'vm' && w.kind !== 'lxc' && w.running !== false) for (const [p, proto, what] of appPorts(w)) services.push({ port: p, proto, what: `${APPS[w.app]?.label} ${what}`, app: w.app, wl: w });
       if (osKey === 'haos') services.push(...[]);
@@ -42,12 +42,12 @@ export function hosts(net) {
       out.push(h);
       for (const w of apps(d)) {
         if (w.kind !== 'vm' && w.kind !== 'lxc') continue;
-        const wos = OSES[w.os], sv = wos ? wos.services.map(([p, what]) => ({ port: p, proto: p === 53 ? 'udp' : 'tcp', what })) : [];
+        const wos = OSES[w.os], sv = wos ? wos.services.map(([p, what]) => ({ port: p, proto: p === 53 ? 'udp' : 'tcp', what, ui: /web UI|Home Assistant/.test(what) ? w.os : undefined })) : [];
         for (const c of apps(d)) if (c.parent === w.id && c.running !== false) for (const [p, proto, what] of appPorts(c)) sv.push({ port: p, proto, what: `${APPS[c.app]?.label} ${what}`, app: c.app, wl: c });
         out.push({ key: w.id, name: w.name, host: slug(w.name), ip: w.ip, prefix: +w.prefix || +d.prefix || 24, gw: w.gw || d.gw, vlan: +(w.vlan ?? d.vlan) || 1, dev: d, wl: w, osKey: w.os, up: up && w.running !== false, services: sv, dns: w.dns || d.dns, router: !!wos?.roles.includes('router') });
       }
     } else {
-      const sv = (OTHER_SERVICES[d.type] || (t.l3 ? OTHER_SERVICES.router : [])).map(([port, proto, what]) => ({ port, proto, what }));
+      const sv = (OTHER_SERVICES[d.type] || (t.l3 ? OTHER_SERVICES.router : [])).map(([port, proto, what]) => ({ port, proto, what, ui: /admin page/.test(what) ? 'router' : undefined }));
       const fam = t.l3 ? 'router' : 'appliance';
       out.push({ key: d.id, name: d.name, host: slug(d.name), ip: d.ip, prefix: +d.prefix || 24, gw: d.gw, vlan: +d.vlan || 1, dev: d, wl: null, osKey: fam, up: d.on !== false, services: sv, dns: d.dns, router: !!t.l3, l3: !!t.l3 });
     }
@@ -151,7 +151,7 @@ export function resolve(net, S, name, H = hosts(net)) {
   const r = reach(net, S, server, { port: 53, proto: 'udp' }, H);
   if (!r.ok) return { ok: false, why: `connection timed out; no servers could be reached (${server}: ${r.why})`, server };
   const D = r.target;
-  const blocker = D.services?.find((s) => APPS[s.app]?.dns === 'block');
+  const blocker = D.services?.find((s) => APPS[s.app]?.dns === 'block' && s.wl?.blocking !== false);
   const bare = name.replace(/\.(lan|local|home\.arpa|home)$/, '');
   if (blocker && ADS.some((a) => name === a || name.endsWith('.' + a))) return { ok: true, ip: '0.0.0.0', server, blocked: APPS[blocker.app].label };
   const lan = H.find((h) => h.host === bare && h.ip) || H.find((h) => h.name.toLowerCase() === bare && h.ip);
