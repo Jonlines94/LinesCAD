@@ -7,6 +7,8 @@
 // port to another port to patch a cable, pick parts from the library and click a free slot.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { lookMaterials, environment, railTexture, LabComposer } from './rack3dlook.js';
 import { el, isTrackpadPan } from './forms.js';
 import { spec, MEDIA, devPorts, rj45, sfpN, NET_TYPES } from './netmodel.js';
 import { devGeom, devArt } from './elecart.js';
@@ -18,7 +20,7 @@ const UH = 44.45; // one rack unit, mm
 const RAIL10 = 254, RAIL19 = 482.6;
 const DESK_H = 740;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const BODY = { uswitch: '#e6e8eb', router: '#eef0f2', ap: '#f4f5f6', modem: '#f1f2f4', pi: '#d8dadd', camera: '#f2f2f2', laptop: '#3b4047', printer: '#d9dcdf', patch10: '#2a2d31' };
+const BODY = { uswitch: '#e6e8eb', switch25: '#e6e8eb', router: '#eef0f2', ap: '#f4f5f6', ap7: '#f4f5f6', modem: '#f1f2f4', pi: '#d8dadd', pi4: '#d8dadd', camera: '#f2f2f2', laptop: '#3b4047', printer: '#d9dcdf', patch10: '#2a2d31', amdmini: '#7a828c', x86sbc: '#2a4a63' };
 const heatCol = (t) => { const x = Math.max(0, Math.min(1, (t - 25) / 65)); const c = new THREE.Color(); c.setHSL(0.62 - 0.62 * x, 0.9, 0.5); return c; };
 
 export class Rack3D {
@@ -56,21 +58,28 @@ export class Rack3D {
   init() {
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     R.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
-    R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
+    R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap;
+    R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.0;
     this.host.prepend(R.domElement);
     R.domElement.className = 'lab3d-c';
     const S = this.scene = new THREE.Scene();
-    S.background = new THREE.Color('#20252c');
-    this.cam = new THREE.PerspectiveCamera(38, 1, 10, 30000);
-    S.add(new THREE.HemisphereLight('#dfe8f5', '#3a332c', 1.1));
-    const key = this.key = new THREE.DirectionalLight('#ffffff', 1.6);
-    key.position.set(1400, 2600, 2200); key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    Object.assign(key.shadow.camera, { left: -2500, right: 2500, top: 2500, bottom: -2500, near: 100, far: 9000 });
-    key.shadow.bias = -0.0004;
+    S.background = new THREE.Color('#1a1e23');
+    S.fog = new THREE.Fog('#1a1e23', 7000, 16000);
+    this.M = lookMaterials();
+    S.environment = environment(R); S.environmentIntensity = 0.55;
+    this.cam = new THREE.PerspectiveCamera(36, 1, 10, 30000);
+    S.add(new THREE.HemisphereLight('#e6eefa', '#4a3b2c', 0.55));
+    // warm key light from the window side, cool fill, soft shadows
+    const key = this.key = new THREE.DirectionalLight('#fff1df', 2.1);
+    key.position.set(-1600, 2800, 2000); key.castShadow = true;
+    key.shadow.mapSize.set(4096, 4096);
+    Object.assign(key.shadow.camera, { left: -2200, right: 2200, top: 2200, bottom: -1200, near: 100, far: 9000 });
+    key.shadow.bias = -0.0002; key.shadow.normalBias = 1.2; key.shadow.radius = 4;
     S.add(key, key.target);
-    const fill = new THREE.DirectionalLight('#9fb6d8', 0.45); fill.position.set(-2000, 1200, 1500); S.add(fill);
+    const fill = new THREE.DirectionalLight('#a9c2e6', 0.5); fill.position.set(2200, 1400, 1800); S.add(fill);
+    const rim = new THREE.DirectionalLight('#ffffff', 0.35); rim.position.set(0, 1800, -2500); S.add(rim);
+    this.quality = (() => { try { return localStorage.getItem('linescad.rack3dQuality') || 'high'; } catch { return 'high'; } })();
+    this.setQuality(this.quality, true);
     this.world = new THREE.Group(); S.add(this.world);
     const C = this.controls = new OrbitControls(this.cam, R.domElement);
     C.enableDamping = true; C.dampingFactor = 0.12; C.maxPolarAngle = Math.PI * 0.53; C.minDistance = 250; C.maxDistance = 9000;
@@ -99,10 +108,21 @@ export class Rack3D {
     new ResizeObserver(() => this.resize()).observe(this.host);
     this.texCache = new Map();
   }
+  // 'high' = ambient occlusion + LED bloom + 4k shadows, 'fast' = plain render for slow graphics
+  setQuality(q, init) {
+    this.quality = q; try { localStorage.setItem('linescad.rack3dQuality', q); } catch { /* storage off */ }
+    this.composer?.dispose(); this.composer = null;
+    if (q === 'high') { try { this.composer = new LabComposer(this.renderer, this.scene, this.cam); } catch (e) { console.warn('3D effects off:', e); this.composer = null; } }
+    this.renderer.setPixelRatio(Math.min(q === 'high' ? 2 : 1.5, window.devicePixelRatio || 1));
+    const sm = q === 'high' ? 4096 : 2048;
+    if (this.key.shadow.mapSize.x !== sm) { this.key.shadow.mapSize.set(sm, sm); this.key.shadow.map?.dispose(); this.key.shadow.map = null; }
+    if (!init) this.resize();
+  }
   resize() {
     if (!this.renderer) return;
     const w = this.host.clientWidth || 800, h = this.host.clientHeight || 600;
     this.renderer.setSize(w, h, false); this.cam.aspect = w / h;
+    this.composer?.setSize(w, h, this.renderer.getPixelRatio());
     this._vw = w; this._occ = null; this.viewOffset();
   }
   // keep the scene centred in the part of the view the missions and telemetry panels leave free
@@ -167,57 +187,90 @@ export class Rack3D {
     this.applySel();
   }
   buildRoom(L) {
-    const mat = (c, r = 0.9, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000), mat('#3b3f45', 0.95));
-    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.world.add(floor);
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(20000, 6000), mat('#4b525b', 1));
-    wall.position.set(0, 3000, -Math.max(L.depth, 600) - 450); wall.receiveShadow = true; this.world.add(wall);
-    this.wallZ = wall.position.z;
-    // desk: top + legs
-    const desk = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.BoxGeometry(L.deskW, 30, L.deskD), mat('#8a6a4a', 0.7));
-    top.position.set(L.deskX0 + L.deskW / 2, DESK_H - 15, L.deskZ0 - L.deskD / 2); top.castShadow = top.receiveShadow = true; desk.add(top);
-    for (const [x, z] of [[L.deskX0 + 40, L.deskZ0 - 40], [L.deskX0 + L.deskW - 40, L.deskZ0 - 40], [L.deskX0 + 40, L.deskZ0 - L.deskD + 40], [L.deskX0 + L.deskW - 40, L.deskZ0 - L.deskD + 40]]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(40, DESK_H - 30, 40), mat('#2b2e33', 0.6, 0.4)); leg.position.set(x, (DESK_H - 30) / 2, z); leg.castShadow = true; desk.add(leg);
+    const M = this.M, W = this.world;
+    const add = (geo, mat, x, y, z, o = {}) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (o.rx) m.rotation.x = o.rx; if (o.ry) m.rotation.y = o.ry; m.castShadow = o.cast ?? true; m.receiveShadow = o.recv ?? true; W.add(m); return m; };
+    const floor = add(new THREE.PlaneGeometry(20000, 20000), M.floor, 0, 0, 0, { rx: -Math.PI / 2, cast: false });
+    M.floor.map.repeat.set(14, 14); M.floor.roughnessMap.repeat.set(14, 14); void floor;
+    this.wallZ = -Math.max(L.depth, 600) - 450;
+    add(new THREE.PlaneGeometry(20000, 6000), M.wall, 0, 3000, this.wallZ, { cast: false });
+    add(new THREE.BoxGeometry(20000, 90, 16), M.skirting, 0, 45, this.wallZ + 8, { cast: false });
+    // window: frame, cross bars and a bright sky behind
+    const wx = L.small ? L.deskX0 - 900 : -L.outer / 2 - 1500, wy = 1500;
+    add(new THREE.PlaneGeometry(1300, 1300), M.sky, wx, wy, this.wallZ + 2, { cast: false, recv: false });
+    for (const [w, h, x, y] of [[1400, 60, 0, 680], [1400, 60, 0, -680], [60, 1420, -680, 0], [60, 1420, 680, 0], [1300, 30, 0, 0], [30, 1300, 0, 0]]) add(new THREE.BoxGeometry(w, h, 50), M.frame, wx + x, wy + y, this.wallZ + 25);
+    add(new THREE.BoxGeometry(1500, 30, 160), M.frame, wx, wy - 700, this.wallZ + 80);
+    // desk: solid wood top on steel legs
+    const dx = L.deskX0 + L.deskW / 2, dz = L.deskZ0 - L.deskD / 2;
+    add(new RoundedBoxGeometry(L.deskW, 34, L.deskD, 3, 6), M.desk, dx, DESK_H - 17, dz);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) add(new THREE.CylinderGeometry(22, 22, DESK_H - 34, 20), M.deskLeg, dx + sx * (L.deskW / 2 - 60), (DESK_H - 34) / 2, dz + sz * (L.deskD / 2 - 60));
+      add(new THREE.BoxGeometry(40, 30, L.deskD - 120), M.deskLeg, dx + sx * (L.deskW / 2 - 60), DESK_H - 50, dz);
     }
-    this.world.add(desk);
-    // wall socket + power strip
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(320, 40, 55), mat('#e9ebee', 0.5));
+    add(new THREE.BoxGeometry(L.deskW - 120, 30, 30), M.deskLeg, dx, DESK_H - 50, dz - L.deskD / 2 + 60);
+    // rug in front of a floor rack
+    if (!L.small && L.r) add(new THREE.PlaneGeometry(2200, 1500), M.rug, 0, 1.5, 300, { rx: -Math.PI / 2, cast: false });
+    // a plant by the wall
+    const px = L.small ? L.deskX0 + L.deskW + 450 : L.outer / 2 + 650, pz = this.wallZ + 380;
+    add(new THREE.CylinderGeometry(150, 115, 320, 28), M.pot, px, 160, pz);
+    add(new THREE.CylinderGeometry(140, 140, 8, 28), M.rubber, px, 318, pz, { cast: false });
+    const R = (k) => ((Math.sin(k * 12.9898) * 43758.5453) % 1 + 1) % 1;
+    for (let k = 0; k < 16; k++) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), M.leaf);
+      const a = k * 2.4, tilt = 0.35 + R(k) * 0.7, len = 260 + R(k + 3) * 260;
+      leaf.scale.set(55, len, 8); leaf.position.set(px + Math.cos(a) * len * 0.45 * Math.sin(tilt), 330 + len * 0.85 * Math.cos(tilt), pz + Math.sin(a) * len * 0.45 * Math.sin(tilt));
+      leaf.rotation.set(Math.sin(a) * tilt, a, -Math.cos(a) * tilt); leaf.castShadow = true; W.add(leaf);
+    }
+    // power strip with a lit switch, wall socket
     this.stripPos = new THREE.Vector3(L.small ? L.deskX0 + 260 : -L.outer / 2 - 300, L.small ? DESK_H + 20 : 20, L.small ? L.deskZ0 - L.deskD + 80 : -150);
-    strip.position.copy(this.stripPos); strip.castShadow = true; this.world.add(strip);
-    const sock = new THREE.Mesh(new THREE.BoxGeometry(86, 86, 10), mat('#f4f4f4', 0.4));
-    sock.position.set(this.stripPos.x - 400, 300, this.wallZ + 5); this.world.add(sock);
+    add(new RoundedBoxGeometry(340, 40, 58, 2, 8), M.plastic, this.stripPos.x, this.stripPos.y, this.stripPos.z);
+    for (let k = 0; k < 5; k++) add(new THREE.BoxGeometry(34, 2, 30), M.rubber, this.stripPos.x - 110 + k * 50, this.stripPos.y + 20.5, this.stripPos.z, { cast: false });
+    this.stripSwitch = add(new THREE.BoxGeometry(26, 8, 20), new THREE.MeshStandardMaterial({ color: '#7a1712', emissive: '#000', emissiveIntensity: 3 }), this.stripPos.x + 145, this.stripPos.y + 22, this.stripPos.z, { cast: false });
+    const sock = add(new RoundedBoxGeometry(146, 86, 12, 2, 4), M.plastic, this.stripPos.x - 400, 300, this.wallZ + 6);
+    for (const k of [-1, 1]) add(new THREE.BoxGeometry(30, 34, 2), M.rubber, sock.position.x + k * 34, 300, this.wallZ + 13, { cast: false });
     this.sockPos = sock.position.clone();
-    this.world.add(this.tube([this.stripPos.clone().add(new THREE.Vector3(-160, 0, 0)), new THREE.Vector3(this.stripPos.x - 260, L.small ? 0 + 5 : 5, this.stripPos.z), new THREE.Vector3(this.sockPos.x, 5, this.wallZ + 30), this.sockPos.clone().add(new THREE.Vector3(0, 0, 10))], 4, '#1a1c1f'));
+    W.add(this.tube([this.stripPos.clone().add(new THREE.Vector3(-170, 0, 0)), new THREE.Vector3(this.stripPos.x - 260, 5, this.stripPos.z), new THREE.Vector3(this.sockPos.x, 5, this.wallZ + 30), this.sockPos.clone().add(new THREE.Vector3(-34, 0, 14))], 4, '#1a1c1f'));
   }
   buildRack(L) {
-    const g = new THREE.Group();
-    const metal = new THREE.MeshStandardMaterial({ color: '#202327', roughness: 0.45, metalness: 0.6 });
-    const H = L.H, D = L.depth, ow = L.outer;
-    const post = (x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(22, H, 22), metal); m.position.set(x, L.base + H / 2, z); m.castShadow = true; g.add(m); };
-    for (const x of [-ow / 2 + 11, ow / 2 - 11]) for (const z of [-11, -D + 11]) post(x, z);
-    for (const y of [L.base + 8, L.base + H - 8]) { const p = new THREE.Mesh(new THREE.BoxGeometry(ow, 16, D), metal); p.position.set(0, y, -D / 2); p.castShadow = p.receiveShadow = true; g.add(p); }
-    // front rails with holes and U numbers
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = Math.round(L.r.u * 3 * 22);
-    const c = cv.getContext('2d'); c.fillStyle = '#c9ced4'; c.fillRect(0, 0, 64, cv.height);
-    for (let u = 0; u < L.r.u; u++) for (let k = 0; k < 3; k++) { const y = cv.height - (u * 66 + k * 22 + 11); c.fillStyle = '#1a1c1f'; c.fillRect(34, y - 6, 12, 12); }
-    c.fillStyle = '#3a3f46'; c.font = 'bold 18px Segoe UI, Arial'; c.textAlign = 'center';
-    for (let u = 1; u <= L.r.u; u++) c.fillText(String(u), 15, cv.height - ((u - 1) * 66 + 26));
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const railMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.5 });
-    const railH = L.r.u * UH;
-    for (const s of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(18, railH, 3), [metal, metal, metal, metal, railMat, metal]);
-      rail.position.set(s * (L.railW / 2 - 9), L.base + L.plinth + railH / 2, 2); if (s > 0) rail.scale.x = -1; g.add(rail);
+    const g = new THREE.Group(), M = this.M;
+    const H = L.H, D = L.depth, ow = L.outer, P = L.ten ? 18 : 40; // post size
+    const add = (geo, mat, x, y, z, o = {}) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = o.cast ?? true; m.receiveShadow = true; if (o.noPick) m.userData.noPick = true; g.add(m); return m; };
+    // four corner posts, top and bottom frames (rounded powder-coated steel)
+    for (const x of [-ow / 2 + P / 2, ow / 2 - P / 2]) for (const z of [-P / 2, -D + P / 2]) add(new RoundedBoxGeometry(P, H, P, 2, 3), M.rackSteel, x, L.base + H / 2, z);
+    const plateH = L.ten ? 14 : 24;
+    for (const y of [L.base + plateH / 2, L.base + H - plateH / 2]) {
+      for (const z of [-P / 2, -D + P / 2]) add(new RoundedBoxGeometry(ow, plateH, P, 2, 3), M.rackSteel, 0, y, z);
+      for (const x of [-ow / 2 + P / 2, ow / 2 - P / 2]) add(new RoundedBoxGeometry(P, plateH, D, 2, 3), M.rackSteel, x, y, -D / 2);
     }
-    // panels
+    // top: perforated plate on mini racks, solid roof with a cable brush on cabinets
     const env = envOf(this.net);
-    if (env.panels !== 'open') {
-      const glass = new THREE.MeshStandardMaterial({ color: '#1c242c', transparent: true, opacity: 0.38, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
-      for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(D - 22, H - 30), glass); p.rotation.y = Math.PI / 2; p.position.set(s * (ow / 2 - 2), L.base + H / 2, -D / 2); p.userData.noPick = true; g.add(p); }
-      if (env.panels === 'closed') { const door = new THREE.Mesh(new THREE.PlaneGeometry(ow - 10, H - 20), glass.clone()); door.material.opacity = 0.18; door.position.set(0, L.base + H / 2, 34); door.userData.noPick = true; g.add(door); }
+    if (L.ten) add(new THREE.BoxGeometry(ow - 4, 3, D - 4), M.rackSteel, 0, L.base + H + 1.5, -D / 2);
+    else if (env.panels !== 'open' || !L.r.open) add(new THREE.BoxGeometry(ow, 4, D), M.rackSteel, 0, L.base + H + 2, -D / 2);
+    // feet: rubber pads (mini racks) or levelling feet + casters (floor racks)
+    for (const x of [-ow / 2 + P, ow / 2 - P]) for (const z of [-P, -D + P]) {
+      if (L.small) add(new THREE.CylinderGeometry(12, 14, 6, 16), M.rubber, x, L.base - 3, z);
+      else { add(new THREE.CylinderGeometry(6, 6, 40, 10), M.chrome, x, 20, z); add(new THREE.CylinderGeometry(22, 22, 8, 18), M.rubber, x, 4, z); }
     }
-    // free slot hit targets (for placing from the library / dropping)
+    // front (and rear) rails: zinc-plated, square holes, U numbers
+    this._rails ||= {};
+    const railMat = this._rails[L.r.u] ||= Object.assign(new THREE.MeshStandardMaterial({ map: railTexture(L.r.u), roughness: 0.35, metalness: 0.85, envMapIntensity: 1.2 }), { userData: { keep: true } });
+    const railH = L.r.u * UH, railW = L.ten ? 16 : 26;
+    for (const s of [-1, 1]) for (const z of [2, -Math.min(D - 40, L.ten ? D - 30 : 740)]) {
+      const rail = add(new THREE.BoxGeometry(railW, railH, 2.5), [M.rackSilver, M.rackSilver, M.rackSilver, M.rackSilver, railMat, M.rackSilver], s * (L.railW / 2 - railW / 2 + (L.ten ? 0 : 4)), L.base + L.plinth + railH / 2, z, { cast: false });
+      if (s > 0) rail.scale.x = -1;
+      const flange = add(new THREE.BoxGeometry(2.5, railH, 30), M.rackSilver, s * (L.railW / 2 - railW + 1 + (L.ten ? 0 : 4)), L.base + L.plinth + railH / 2, z - 15, { cast: false }); void flange;
+    }
+    // panels: perforated steel sides, a glass door with a frame on closed cabinets
+    if (env.panels !== 'open') {
+      for (const s of [-1, 1]) { const p = add(new THREE.PlaneGeometry(D - P, H - plateH * 2), M.perf, s * (ow / 2 + 1), L.base + H / 2, -D / 2, { cast: false, noPick: true }); p.rotation.y = Math.PI / 2; }
+      if (env.panels === 'closed') {
+        add(new THREE.PlaneGeometry(ow - 30, H - 30), M.glass, 0, L.base + H / 2, 96, { cast: false, noPick: true });
+        for (const [w, h, x, y] of [[ow, 22, 0, H / 2 - 11], [ow, 22, 0, -H / 2 + 11], [22, H, -ow / 2 + 11, 0], [22, H, ow / 2 - 11, 0]]) add(new THREE.BoxGeometry(w, h, 8), M.rackSteel, x, L.base + H / 2 + y, 96, { noPick: true });
+        add(new RoundedBoxGeometry(14, Math.min(160, H * 0.3), 22, 2, 4), M.chrome, ow / 2 - 30, L.base + H / 2, 110, { noPick: true });
+        // door hinges / side returns between the frame and the door
+        for (const sx of [-1, 1]) add(new THREE.BoxGeometry(6, H, 96), M.rackSteel, sx * (ow / 2 - 3), L.base + H / 2, 48, { noPick: true });
+        const back = add(new THREE.PlaneGeometry(ow - 2 * P, H - plateH * 2), M.perf, 0, L.base + H / 2, -D, { cast: false, noPick: true }); back.rotation.y = Math.PI;
+      }
+    }
     this.rackGroup = g; this.world.add(g);
   }
   // physical box of a device: [w, h, d]
@@ -236,9 +289,10 @@ export class Rack3D {
     const g = devGeom(d), rail = !!rackSize(d).u && d.type !== 'uswitch';
     const ex = rail ? 9 : 0, w = g.w + ex * 2, h = g.h;
     const ports = new Map(this.usedPorts(d).map((p) => [p, { mbps: 1000 }]));
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * 4}" height="${h * 4}" viewBox="${-g.w / 2 - ex} ${-h / 2} ${w} ${h}">${devArt(d, { ports })}</svg>`;
-    const cv = document.createElement('canvas'); cv.width = Math.min(2048, w * 4); cv.height = Math.min(1024, h * 4);
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const k = Math.min(10, 4096 / w, 2048 / h); // texels per drawing unit (sharp up close)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * k)}" height="${Math.round(h * k)}" viewBox="${-g.w / 2 - ex} ${-h / 2} ${w} ${h}">${devArt(d, { ports })}</svg>`;
+    const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     const img = new Image();
     img.onload = () => { const c = cv.getContext('2d'); c.drawImage(img, 0, 0, cv.width, cv.height); tex.needsUpdate = true; };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -258,27 +312,37 @@ export class Rack3D {
       const n = rackUnits(d), top = +d.rackU, y0 = this.slotY(top - n + 1);
       if (rackSize(d).u) { y = y0 + 0.75; zFront = 0; }
       else { // shelf
-        const sh = new THREE.Mesh(new THREE.BoxGeometry(L.inner + 30, 3, Math.min(L.depth - 40, L.ten ? 250 : 420)), new THREE.MeshStandardMaterial({ color: '#2a2e33', roughness: 0.5, metalness: 0.6 }));
-        sh.position.set(0, y0 + 1.5, -sh.geometry.parameters.depth / 2 - 2); sh.castShadow = sh.receiveShadow = true; grp.add(sh);
-        const lip = new THREE.Mesh(new THREE.BoxGeometry(L.railW, rackUnits(d) * UH - 2, 2.5), new THREE.MeshStandardMaterial({ color: '#2a2e33', roughness: 0.5, metalness: 0.6 }));
-        lip.position.set(0, y0 + (rackUnits(d) * UH) / 2, 1.5); lip.visible = false; grp.add(lip); // ears (hidden: keeps the front clear)
-        y = y0 + 3; zFront = -8;
+        // cantilever shelf: vented tray, ears on the front rails
+        const sd = Math.min(L.depth - 40, L.ten ? 250 : 420);
+        const sh = new THREE.Mesh(new THREE.BoxGeometry(L.inner + 30, 3, sd), this.M.shelf);
+        sh.position.set(0, y0 + 1.5, -sd / 2 - 2); sh.castShadow = sh.receiveShadow = true; grp.add(sh);
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(L.railW, 16, 2.5), this.M.shelf);
+        lip.position.set(0, y0 + 8, 1.5); lip.castShadow = true; grp.add(lip);
+        for (const sx of [-1, 1]) { const sc = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 3, 12), this.M.chrome); sc.rotation.x = Math.PI / 2; sc.position.set(sx * (L.railW / 2 - (L.ten ? 8 : 9)), y0 + 8, 3.5); grp.add(sc); }
+        y = y0 + 3; zFront = -12;
       }
     } else if (at.wall) { x = (this.sockPos?.x ?? -800) - 300; y = 220; zFront = this.wallZ + 30; }
     else { x = at.x; y = at.y; zFront = at.z; }
     const bodyCol = BODY[d.type] || (d.type === 'nas' || d.type === 'ups' ? '#1d2024' : '#2c3036');
-    const sideMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.55, metalness: d.type === 'pi' || BODY[d.type] ? 0.05 : 0.45 });
+    const light = !!BODY[d.type] && d.type !== 'laptop' && d.type !== 'patch10' && d.type !== 'x86sbc';
+    // light gear = glossy plastic, dark gear = powder-coated steel
+    const sideMat = light ? new THREE.MeshPhysicalMaterial({ color: bodyCol, roughness: 0.4, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.35 })
+      : new THREE.MeshPhysicalMaterial({ color: bodyCol, roughness: 0.5, metalness: 0.45, clearcoat: 0.15, clearcoatRoughness: 0.6 });
     const ft = d.type === 'internet' ? null : this.faceTexture(d);
-    const faceMat = new THREE.MeshStandardMaterial({ map: ft?.tex || null, color: ft ? '#ffffff' : bodyCol, roughness: 0.6, metalness: 0.2 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, dep), [sideMat, sideMat, sideMat, sideMat, faceMat, sideMat]);
+    const faceMat = new THREE.MeshStandardMaterial({ map: ft?.tex || null, color: ft ? '#ffffff' : bodyCol, roughness: 0.5, metalness: 0.15, alphaTest: 0.35, envMapIntensity: 0.7 });
+    const rackGear = inRack && !!rackSize(d).u;
+    const rad = d.type === 'internet' ? 0 : rackGear ? 1.2 : Math.max(0.5, Math.min(6, h / 6, w / 12));
+    const box = new THREE.Mesh(rad ? new RoundedBoxGeometry(w, h, dep, 2, rad) : new THREE.BoxGeometry(w, h, dep), d.type === 'internet' ? faceMat : sideMat);
     box.position.set(x, y + h / 2, zFront - dep / 2); box.castShadow = box.receiveShadow = true;
     box.userData = { dev: d.id };
     grp.add(box); this.pickables.push(box);
     o.box = box; o.mats = [sideMat, faceMat]; o.front = zFront; o.cx = x; o.y = y;
-    // rack ears beyond the body for rail gear
+    // front panel (the drawn face, with ears beyond the body for rail gear)
     let fw = w;
-    if (ft?.rail && inRack) { fw = L.railW; const ear = new THREE.Mesh(new THREE.PlaneGeometry(fw, h), faceMat); ear.position.set(x, y + h / 2, zFront + 0.6); ear.userData = { dev: d.id }; grp.add(ear); this.pickables.push(ear); }
-    else if (ft?.rail) fw = w * (ft.vw / ft.g.w);
+    if (ft?.rail && inRack) fw = L.railW; else if (ft?.rail) fw = w * (ft.vw / ft.g.w);
+    if (ft) { const face = new THREE.Mesh(new THREE.PlaneGeometry(fw, h), faceMat); face.position.set(x, y + h / 2, zFront + 0.4); face.userData = { dev: d.id }; face.receiveShadow = true; grp.add(face); this.pickables.push(face); }
+    // vented lid on rack gear
+    if (rackGear && dep > 100) { const lid = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.7, dep * 0.5), this.lidMat ||= Object.assign(new THREE.MeshStandardMaterial({ color: '#000', transparent: true, opacity: 0.55, alphaMap: this.M.lid, depthWrite: false }), { userData: { keep: true } })); lid.rotation.x = -Math.PI / 2; lid.position.set(x, y + h + 0.3, zFront - dep * 0.35); lid.userData.noPick = true; grp.add(lid); }
     // ports (hit targets + world positions)
     if (ft && ft.g.port) {
       for (let p = 1; p <= devPorts(d); p++) {
@@ -293,18 +357,18 @@ export class Rack3D {
     }
     // power LED
     if (d.type !== 'internet' && !(d.type === 'patch' || d.type === 'patch10')) {
-      const led = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 8), new THREE.MeshStandardMaterial({ color: '#222', emissive: '#000', emissiveIntensity: 2 }));
+      const led = new THREE.Mesh(new THREE.SphereGeometry(2.4, 14, 10), new THREE.MeshStandardMaterial({ color: '#222', emissive: '#000', emissiveIntensity: 7, roughness: 0.2 }));
       led.position.set(x + (ft?.rail ? fw / 2 - 22 : w / 2 - 10), y + h - Math.min(9, h * 0.25), zFront + 1.5); grp.add(led); o.led = led;
     }
     // link lights over used ports
     for (const p of this.usedPorts(d)) {
       if (!o.ports[p]) continue;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(3, 2, 1.2), new THREE.MeshStandardMaterial({ color: '#111', emissive: '#000', emissiveIntensity: 2.5 }));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(3, 2, 1.2), new THREE.MeshStandardMaterial({ color: '#111', emissive: '#000', emissiveIntensity: 6 }));
       m.position.copy(o.ports[p]).add(new THREE.Vector3(3.5, 6.5, 0.5)); grp.add(m); o.leds.push(m);
     }
     // fans: rear grilles (top for a Pi's active cooler)
-    const cool = COOLING[d.type] || (d.type === 'poeswitch' ? { fans: [[40], [40]] } : d.type === 'ups' ? { fans: [[60]] } : null);
-    if (cool) {
+    const cool = COOLING[d.type] || (spec(d).poe && rackSize(d).u ? { fans: [[40], [40]] } : d.type === 'ups' ? { fans: [[60]] } : spec(d).fan ? { fans: [[d.type === 'fan10' ? 80 : 120], [d.type === 'fan10' ? 80 : 120]], front: true } : null);
+    if (cool && cool.fans.length) {
       const n = Math.min(cool.fans.length, 3), mm = Math.min(cool.fans[0][0], h - 4, w / n - 6);
       for (let i = 0; i < n; i++) {
         const fg = new THREE.Group();
@@ -313,6 +377,7 @@ export class Rack3D {
         for (let b = 0; b < 5; b++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(mm * 0.42, mm * 0.14, 1), new THREE.MeshStandardMaterial({ color: '#202327' })); bl.position.x = mm * 0.25; const piv = new THREE.Group(); piv.rotation.z = b * Math.PI * 2 / 5; bl.rotation.x = 0.35; piv.add(bl); fg.add(piv); }
         const ring = new THREE.Mesh(new THREE.TorusGeometry(mm * 0.48, 1.4, 6, 24), new THREE.MeshStandardMaterial({ color: '#3a3f46', metalness: 0.5 })); fg.add(ring);
         if (d.type === 'pi') { fg.rotation.x = -Math.PI / 2; fg.position.set(x, y + h + 2, zFront - dep / 2); }
+        else if (cool.front) { fg.position.set(x + (i - (n - 1) / 2) * (w / n), y + h / 2, zFront + 2); }
         else { fg.rotation.y = Math.PI; fg.position.set(x + (i - (n - 1) / 2) * (w / n), y + h / 2, zFront - dep - 1.5); }
         grp.add(fg); o.fans.push(fg);
       }
@@ -324,7 +389,8 @@ export class Rack3D {
 
   tube(pts, r, col, seg = 48) {
     const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    const m = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, r, 7, false), new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 }));
+    const len = curve.getLength();
+    const m = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(seg, Math.min(240, Math.round(len / 6))), r, 12, false), new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.4 }));
     m.castShadow = true; return m;
   }
   // patch leads: out of the port, sag between the ends, along the desk/floor to off-rack devices
@@ -333,11 +399,12 @@ export class Rack3D {
       if (l.media === 'wifi') continue;
       const A = this.objs.get(l.a), B = this.objs.get(l.b); if (!A || !B) continue;
       const pa = A.ports[l.pa] || new THREE.Vector3(A.cx, A.y + A.h / 2, A.front), pb = B.ports[l.pb] || new THREE.Vector3(B.cx, B.y + B.h / 2, B.front);
-      const out = (p) => p.clone().add(new THREE.Vector3(0, -6, 32));
-      const pts = [pa, out(pa)];
+      const out = (p) => p.clone().add(new THREE.Vector3(0, -10, 62));
+      const tail = (p) => p.clone().add(new THREE.Vector3(0, 0, 32));
+      const pts = [tail(pa), out(pa)];
       const dist = pa.distanceTo(pb);
       if (A.inRack && B.inRack) {
-        const mid = pa.clone().lerp(pb, 0.5); mid.z += 55 + dist * 0.05; mid.y = Math.min(pa.y, pb.y) - 20 - dist * 0.12;
+        const mid = pa.clone().lerp(pb, 0.5); mid.z = Math.min(mid.z + 55 + dist * 0.05, 84); mid.y = Math.min(pa.y, pb.y) - 20 - dist * 0.12;
         const side = (Math.abs(pa.x - pb.x) < 60 ? 1 : 0) * (this.L.railW / 2 - 30) * (pa.x < 0 ? -1 : 1);
         if (side) mid.x = side;
         pts.push(mid);
@@ -347,12 +414,37 @@ export class Rack3D {
         if (A.inRack && !this.L.small) ra.y = 6; if (B.inRack && !this.L.small) rb.y = 6;
         pts.push(ra, rb);
       }
-      pts.push(out(pb), pb);
+      pts.push(out(pb), tail(pb));
       const col = MEDIA[l.media]?.colour || '#2f6fd0';
       const t = this.tube(pts, l.media === 'os2' || l.media === 'fibre' ? 1.6 : 2.6, col);
       t.userData = { link: l.id }; this.world.add(t); this.pickables.push(t); this.cables.push(t);
-      for (const p of [pa, pb]) { const boot = new THREE.Mesh(new THREE.BoxGeometry(11.5, 9, 22), new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, transparent: true, opacity: 0.92 })); boot.position.copy(p).add(new THREE.Vector3(0, 0, 10)); boot.userData = { link: l.id }; this.world.add(boot); this.pickables.push(boot); }
+      const fibre = MEDIA[l.media]?.kind === 'fibre';
+      for (const [p, end, no] of [[pa, A, l.pa], [pb, B, l.pb]]) {
+        const sfp = !!no && no > rj45(end.d);
+        const plug = this.plug(col, sfp || fibre);
+        plug.position.copy(p); plug.traverse((m) => { m.userData = { link: l.id }; if (m.isMesh) this.pickables.push(m); });
+        this.world.add(plug);
+      }
     }
+  }
+  // RJ45 plug (clear 8P8C body with gold contacts, coloured boot with strain relief) or an LC duplex
+  // fibre connector in an SFP module
+  plug(col, sfp) {
+    const g = new THREE.Group();
+    const bootMat = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.35, clearcoat: 0.5, transparent: true, opacity: 0.94 });
+    if (sfp) {
+      const mod = new THREE.Mesh(new THREE.BoxGeometry(13, 8.5, 16), this.M.chrome); mod.position.z = 6; g.add(mod);
+      const pull = new THREE.Mesh(new THREE.BoxGeometry(13, 3, 10), new THREE.MeshStandardMaterial({ color: '#2f7be0', roughness: 0.5 })); pull.position.set(0, -4, 16); g.add(pull);
+      for (const x of [-3, 3]) { const lc = new THREE.Mesh(new THREE.BoxGeometry(4.8, 4.8, 14), bootMat); lc.position.set(x, 0, 20); g.add(lc); }
+    } else {
+      const clear = new THREE.Mesh(new RoundedBoxGeometry(11.6, 8, 13, 2, 0.8), this.clearMat ||= Object.assign(new THREE.MeshPhysicalMaterial({ color: '#e8f1f7', roughness: 0.1, transmission: 0.6, thickness: 4, transparent: true, opacity: 0.55 }), { userData: { keep: true } }));
+      clear.position.z = 4; g.add(clear);
+      const pins = new THREE.Mesh(new THREE.BoxGeometry(8, 1, 6), this.M.copper); pins.position.set(0, 3.2, 1.5); g.add(pins);
+      const boot = new THREE.Mesh(new RoundedBoxGeometry(12.5, 9.5, 16, 2, 2.5), bootMat); boot.position.z = 17; g.add(boot);
+      const relief = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.6, 10, 14), bootMat); relief.rotation.x = Math.PI / 2; relief.position.z = 29; g.add(relief);
+    }
+    g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+    return g;
   }
   // power cords from the back of each device to its UPS or the power strip
   buildPower() {
@@ -375,7 +467,7 @@ export class Rack3D {
     const tx = L.r ? (L.small ? 90 : 250) : L.deskX0 + 1000;
     this.controls.target.set(tx, cy, -120);
     const span = L.r ? Math.max(L.H * 1.35, L.small ? 820 : 1200) : 1300;
-    this.cam.position.set(tx + span * 0.35, cy + span * 0.38, span * 1.75);
+    this.cam.position.set(tx + span * 0.42, cy + span * 0.42, span * 2.05);
     this.controls.update(); this._camSet = true;
   }
   focus(id) {
@@ -542,10 +634,11 @@ export class Rack3D {
 
   // ------------------------------------------------------------------ frame
   frame(t) {
-    const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
+    const dt = Math.min(0.5, (t - this.last) / 1000); // slow graphics: the lab keeps real time this.last = t;
     this.controls.update();
     const S = this.sim.step(this.net, dt, this.S || (this.S = steady(this.net)));
     this.lastS = S;
+    this.stripSwitch?.material.emissive.set(this.sim.on ? '#ff3a2a' : '#000');
     const blink = (hz) => Math.floor(t / 1000 * hz) % 2 === 0;
     for (const o of this.objs.values()) {
       const s = this.sim.st.get(o.d.id); if (!s) continue;
@@ -563,7 +656,7 @@ export class Rack3D {
       if (!this.E.sel.has(o.d.id)) { o.mats[0].emissive.set(tint || '#000'); o.mats[0].emissiveIntensity = tint ? 0.65 : 1; }
       o.mats[1].emissive.set(tint || '#000'); o.mats[1].emissiveIntensity = tint ? 0.35 : 1;
     }
-    this.renderer.render(this.scene, this.cam);
+    if (this.composer) { try { this.composer.render(); } catch (e) { console.warn('3D effects off:', e); this.composer = null; this.renderer.render(this.scene, this.cam); } } else this.renderer.render(this.scene, this.cam);
     if (!this._hudT || t - this._hudT > 250) { this._hudT = t; this.renderTele(S); this.viewOffset(); }
   }
 
@@ -586,6 +679,7 @@ export class Rack3D {
       b('Auto-cable', () => this.autoCable(), '', 'Patch every unconnected machine into a switch'),
       b(this.panMode ? '✋ Pan: on' : '✋ Pan', () => { this.panMode = !this.panMode; this.controls.mouseButtons.LEFT = this.panMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; this.renderHud(); }, this.panMode ? 'on' : '', 'Left-drag pans instead of orbiting (also: right-drag, Shift+drag, two-finger scroll or the arrow keys)'),
       b('Reset view', () => this.fitCamera(), '', 'Back to the starting view'),
+      b(this.quality === 'high' ? 'Graphics: high' : 'Graphics: fast', () => { this.setQuality(this.quality === 'high' ? 'fast' : 'high'); this.renderHud(); }, '', 'High = soft shadows, ambient occlusion and glowing LEDs; Fast = for slower graphics cards'),
       b('✕ 2D', () => E.toggle3d(false), '', 'Back to the 2D network diagram'));
     // settings (built once per HUD render so typing is not interrupted)
     const num = (label, val, on2, step, title) => { const i = el('input', { type: 'number', value: val, step, title }); i.addEventListener('change', () => on2(+i.value)); i.addEventListener('keydown', (e) => e.stopPropagation()); return el('label', { class: 'lab3d-set' }, el('span', { text: label }), i); };
