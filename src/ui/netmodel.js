@@ -336,7 +336,7 @@ export function netBom(net) {
   if (wifi) rows.push(['Wi-Fi clients', `${wifi}`]);
   const { load } = poePlan(net);
   for (const [id, w] of load) { const s = net.devices.find((d) => d.id === id); rows.push([`PoE load on ${s.name}`, `${w} W of ${s.poeBudget ?? spec(s).poe.budget} W`]); }
-  const sw = net.devices.filter((d) => spec(d).managed || d.type === 'uswitch');
+  const sw = net.devices.filter((d) => spec(d).managed || d.type === 'uswitch' || d.type === 'switch25');
   if (sw.length) { const tot = sw.reduce((a, d) => a + rj45(d), 0), used = sw.reduce((a, d) => a + portsUsed(net, d, 'rj45'), 0); rows.push(['Switch copper ports used', `${used} of ${tot}`]); }
   return rows;
 }

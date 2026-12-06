@@ -45,11 +45,22 @@ export const COOLING = {
   pc: { rth: 0.36, k: 1.1, fans: [[120, 25, 1.5], [120, 25, 1.5], [120, 25, 1.5]], tj: 100, tau: 45 },
   laptop: { rth: 1.4, k: 1.4, fans: [[50, 37, 1]], tj: 100, tau: 20 },
   pi: { rth: 4.8, k: 1.6, fans: [[30, 30, 0.4]], tj: 85, tau: 15 },
+  pi4: { rth: 6.5, k: 0, fans: [], tj: 85, tau: 20, passive: true },
+  sff: { rth: 0.6, k: 1.2, fans: [[92, 30, 1.2]], tj: 100, tau: 35 },
+  miniws: { rth: 0.7, k: 1.4, fans: [[60, 36, 1.5], [40, 36, 1]], tj: 100, tau: 25 },
+  x86sbc: { rth: 1.6, k: 1.3, fans: [[40, 26, 0.5]], tj: 105, tau: 25 },
+  fwbox: { rth: 2.2, k: 0, fans: [], tj: 105, tau: 60, passive: true },
+  amdmini: { rth: 0.75, k: 1.3, fans: [[60, 35, 1.3]], tj: 100, tau: 25 },
+  rack1u: { rth: 0.24, k: 1.0, fans: [[40, 46, 4], [40, 46, 4], [40, 46, 4], [40, 46, 4], [40, 46, 4], [40, 46, 4], [40, 46, 4]], tj: 90, tau: 50 },
+  storage4u: { rth: 0.35, k: 1.1, fans: [[120, 28, 2], [120, 28, 2], [120, 28, 2], [80, 30, 1.5], [80, 30, 1.5]], tj: 100, tau: 60 },
+  aitower: { rth: 0.3, k: 1.1, fans: [[140, 25, 1.5], [140, 25, 1.5], [120, 25, 1.5], [90, 33, 3], [90, 33, 3]], tj: 95, tau: 40 },
 };
 // appliances: [fans, board °C/W] — most small network gear is fanless
 const APPL_COOL = {
   switch: [[], 1.0], poeswitch: [[[40, 38, 2], [40, 38, 2]], 0.5], firewall: [[], 1.2], uswitch: [[], 3], switch10: [[], 3],
   router: [[], 2.5], modem: [[], 3], ups: [[[60, 30, 1]], 1], rackserver: [[], 1],
+  switch48: [[[40, 40, 2], [40, 40, 2], [40, 40, 2]], 0.4], aggsw: [[[40, 32, 1.5]], 0.8], switch25: [[], 3], poe10: [[[40, 32, 1.5]], 1.2],
+  pikvm: [[[30, 28, 0.3]], 4], fantray: [[[120, 30, 3], [120, 30, 3]], 0.5], fan10: [[[80, 27, 1.5], [80, 27, 1.5]], 0.5],
 };
 const CPU_TJ = { bcm2712: 85, r9_7950x: 95, xeon_2680v4x2: 86 };
 const HDD_DB = [24, 29]; // idle, seeking (dB(A) at 1 m per drive)
@@ -78,10 +89,10 @@ function machinePower(d, u, f, cap) {
   const disks = hw.disks || [];
   const want = cpu.idle + (cpu.max - cpu.idle) * u;
   const cpuW = cap != null ? Math.min(want, Math.max(cpu.idle, cap)) : want;
-  const ram = hw.ram * 0.08;
+  const ram = hw.ram * 0.08, gpu = ch.gpu ? ch.gpu.idle + (ch.gpu.max - ch.gpu.idle) * u * 0.8 : 0;
   const disk = sum(disks.map((x) => { const k = DISKS[x.type]; return k ? k.idle + (k.act - k.idle) * Math.min(1, u * 1.2) : 0; }));
   const fans = sum(cool.fans.map(([, , w]) => w * f ** 3));
-  return { cpuW, want, rest: ch.base + ram + disk + fans, wall: ch.base + cpuW + ram + disk + fans };
+  return { cpuW, want, rest: ch.base + ram + disk + fans + gpu, wall: ch.base + cpuW + ram + disk + fans + gpu };
 }
 
 // target temperature of a machine's CPU at fan fraction f
@@ -99,7 +110,9 @@ function airTemps(net, env, wallOf) {
   const inRack = rack ? net.devices.filter((d) => d.rackU) : [];
   const rackHeat = sum(inRack.map(wallOf));
   const panels = PANELS[env.panels] || PANELS.open;
-  const rackAir = roomAir + rackHeat * panels.r * (rack && rack.w === 10 ? 1.3 : 1);
+  // a running fan tray / fan panel pulls the warm air out of the rack (≈ 40 % less temperature rise)
+  const fans = inRack.some((d) => spec(d).fan && isOn(d));
+  const rackAir = roomAir + rackHeat * panels.r * (rack && rack.w === 10 ? 1.3 : 1) * (fans ? 0.6 : 1);
   return { roomAir, rackAir, rackHeat, all, panels, rack };
 }
 
@@ -139,7 +152,7 @@ function devSteady(d, env, air, prev) {
   const u = plan.kind === 'ok' ? loadOf(d, env) : 0.05;
   let T = prev?.temp ?? air + 20, f = 0.5, P, throttle = 0;
   for (let i = 0; i < 30; i++) {
-    f = fanFor(T, env);
+    f = fanFor(T, env, cool.passive);
     P = machinePower(d, u, f);
     let t = air + P.cpuW * rthAt(cool, f);
     if (t > tj) { // throttle: the most power the cooler can carry away at full fan
@@ -148,8 +161,8 @@ function devSteady(d, env, air, prev) {
     } else throttle = 0;
     T = T + (t - T) * 0.6;
   }
-  const hdd = (hw.disks || []).filter((x) => x.type === 'hdd').length;
-  const db = dbSum([...cool.fans.map(([, l]) => l + 50 * Math.log10(Math.max(f, 0.05))), ...Array(hdd).fill(u > 0.3 ? HDD_DB[1] : HDD_DB[0])]);
+  const hdds = (hw.disks || []).filter((x) => DISKS[x.type]?.hdd), hdd = hdds.length;
+  const db = dbSum([...cool.fans.map(([, l]) => l + 50 * Math.log10(Math.max(f, 0.05))), ...hdds.map((x) => (u > 0.3 ? HDD_DB[1] : HDD_DB[0]) - (DISKS[x.type].quiet ? 4 : x.type === 'sas' ? -3 : 0))]);
   return { d, kind: plan.kind, u, wall: P.wall, cpuW: P.cpuW, temp: T, fan: f, db, throttle, tj, air, state: plan.kind === 'ok' ? 'running' : plan.kind, why: plan.why, fans: cool.fans.length, hdd };
 }
 function finish(net, env, out, air) {

@@ -21,15 +21,30 @@ export const CPUS = {
   epyc_7302p: { label: 'AMD EPYC 7302P (used)', cores: 16, threads: 32, ghz: 3.3, arch: 'x86_64', vt: true, idle: 45, max: 155, price: 150, score: 33000, ecc: true },
   j4125: { label: 'Intel Celeron J4125', cores: 4, threads: 4, ghz: 2.7, arch: 'x86_64', vt: true, idle: 3, max: 10, price: 0, igpu: 'UHD 600 (Quick Sync)', score: 3000 },
   i5_1235u: { label: 'Intel Core i5-1235U', cores: 10, threads: 12, ghz: 4.4, arch: 'x86_64', vt: true, idle: 3, max: 55, price: 0, igpu: 'Iris Xe (Quick Sync)', score: 13500 },
+  i5_8500: { label: 'Intel Core i5-8500 (used)', cores: 6, threads: 6, ghz: 4.1, arch: 'x86_64', vt: true, idle: 6, max: 65, price: 0, igpu: 'UHD 630 (Quick Sync)', score: 9500 },
+  i7_8700: { label: 'Intel Core i7-8700 (used)', cores: 6, threads: 12, ghz: 4.6, arch: 'x86_64', vt: true, idle: 7, max: 90, price: 60, igpu: 'UHD 630 (Quick Sync)', score: 13000 },
+  i3_12100: { label: 'Intel Core i3-12100', cores: 4, threads: 8, ghz: 4.3, arch: 'x86_64', vt: true, idle: 6, max: 89, price: 90, igpu: 'UHD 730 (Quick Sync)', score: 14000 },
+  i5_12600h: { label: 'Intel Core i5-12600H', cores: 12, threads: 16, ghz: 4.5, arch: 'x86_64', vt: true, idle: 5, max: 95, price: 0, igpu: 'Iris Xe (Quick Sync)', score: 22000 },
+  i9_13900h: { label: 'Intel Core i9-13900H', cores: 14, threads: 20, ghz: 5.4, arch: 'x86_64', vt: true, idle: 6, max: 115, price: 150, igpu: 'Iris Xe (Quick Sync)', score: 29000 },
+  r7_8845hs: { label: 'AMD Ryzen 7 8845HS', cores: 8, threads: 16, ghz: 5.1, arch: 'x86_64', vt: true, idle: 6, max: 65, price: 0, igpu: 'Radeon 780M', score: 28000 },
+  r7_7700: { label: 'AMD Ryzen 7 7700', cores: 8, threads: 16, ghz: 5.3, arch: 'x86_64', vt: true, idle: 18, max: 88, price: 220, igpu: 'Radeon (basic)', score: 34000 },
+  n5105: { label: 'Intel Celeron N5105', cores: 4, threads: 4, ghz: 2.9, arch: 'x86_64', vt: true, idle: 3, max: 15, price: 0, igpu: 'UHD (Quick Sync)', score: 4000 },
+  xeon_2640v4x2: { label: '2 × Xeon E5-2640 v4 (used)', cores: 20, threads: 40, ghz: 3.4, arch: 'x86_64', vt: true, idle: 55, max: 190, price: 40, score: 21000, ecc: true },
+  xeon_4210: { label: 'Intel Xeon Silver 4210 (used)', cores: 10, threads: 20, ghz: 3.2, arch: 'x86_64', vt: true, idle: 30, max: 85, price: 70, score: 15000, ecc: true },
+  bcm2711: { label: 'Broadcom BCM2711 (Pi 4)', cores: 4, threads: 4, ghz: 1.8, arch: 'arm64', vt: true, idle: 2, max: 6.5, price: 0, score: 1100 },
   bcm2712: { label: 'Broadcom BCM2712 (Pi 5)', cores: 4, threads: 4, ghz: 2.4, arch: 'arm64', vt: true, idle: 2.5, max: 10, price: 0, score: 2800 },
 };
 export const DISKS = {
   nvme: { label: 'NVMe SSD', idle: 1, act: 4, gbp: 0.06, iface: 'M.2 NVMe' },
   ssd: { label: 'SATA SSD', idle: 0.5, act: 2.5, gbp: 0.06, iface: 'SATA' },
-  hdd: { label: 'HDD (CMR, 7200 rpm)', idle: 5, act: 8, gbp: 0.018, iface: 'SATA' },
+  hdd: { label: 'HDD (CMR, 7200 rpm)', idle: 5, act: 8, gbp: 0.018, iface: 'SATA', hdd: true },
+  hdd5: { label: 'NAS HDD (CMR, 5400 rpm, quieter)', idle: 3.5, act: 5.5, gbp: 0.02, iface: 'SATA', hdd: true, quiet: true },
+  sas: { label: 'SAS HDD (used, 7200 rpm)', idle: 7, act: 10, gbp: 0.008, iface: 'SATA', hdd: true },
   sd: { label: 'microSD card', idle: 0.1, act: 0.5, gbp: 0.12, iface: 'microSD' },
   usb: { label: 'USB flash drive', idle: 0.1, act: 0.5, gbp: 0.15, iface: 'USB' },
 };
+// which drive bay a disk type goes in (all 3.5" hard drives share the HDD bays)
+export const bayOf = (t) => (DISKS[t]?.hdd ? 'hdd' : t);
 export const RAM_GBP = 2.2; // DDR4/DDR5 £/GB
 export const RAM_SIZES = [2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256];
 
@@ -42,6 +57,15 @@ export const CHASSIS = {
   nas: { label: 'NAS enclosure', base: 6, price: 300, maxRam: 32, bays: { nvme: 2, hdd: 4 }, nics: 2, cpus: ['j4125', 'n100'], shelf: 2 },
   pc: { label: 'Desktop PC', base: 20, price: 300, maxRam: 128, bays: { nvme: 2, ssd: 2, hdd: 2 }, nics: 1, cpus: ['i5_12500', 'i7_13700', 'r5_5600g', 'r9_7950x'] },
   laptop: { label: 'Laptop', base: 4, price: 650, maxRam: 64, bays: { nvme: 1 }, nics: 1, cpus: ['i5_1235u'] },
+  sff: { label: 'SFF office PC (used)', base: 8, price: 110, maxRam: 64, bays: { nvme: 1, ssd: 1, hdd: 1 }, nics: 1, cpus: ['i5_8500', 'i7_8700', 'i3_12100', 'i5_12500'], shelf: 3 },
+  miniws: { label: 'Mini workstation (2×10G SFP+)', base: 6, price: 380, maxRam: 96, bays: { nvme: 3 }, nics: 4, cpus: ['i5_12600h', 'i9_13900h'], shelf: 2 },
+  x86sbc: { label: 'x86 board server (N100)', base: 2, price: 150, maxRam: 16, ramFixed: true, bays: { nvme: 1, ssd: 2 }, nics: 2, cpus: ['n100'], shelf: 1 },
+  fwbox: { label: 'Firewall mini PC (4×2.5G)', base: 3, price: 170, maxRam: 32, bays: { nvme: 1, ssd: 1 }, nics: 4, cpus: ['n5105', 'n100', 'n305'], shelf: 1 },
+  amdmini: { label: 'Mini PC (Ryzen, 2.5G)', base: 4, price: 330, maxRam: 96, bays: { nvme: 2 }, nics: 2, cpus: ['r7_8845hs'], shelf: 2 },
+  rack1u: { label: '1U rack server (used)', base: 45, price: 170, maxRam: 768, bays: { ssd: 8 }, nics: 4, cpus: ['xeon_2640v4x2', 'xeon_4210', 'epyc_7302p'], u: 1, depth: 700 },
+  storage4u: { label: '4U storage server (24 bays)', base: 35, price: 450, maxRam: 128, bays: { nvme: 2, ssd: 2, hdd: 24 }, nics: 2, cpus: ['i3_12100', 'xeon_e2388g', 'i5_12500', 'r5_5600g', 'epyc_7302p'], u: 4, depth: 650 },
+  aitower: { label: 'GPU AI workstation', base: 30, price: 850, maxRam: 192, bays: { nvme: 2, ssd: 2, hdd: 2 }, nics: 1, cpus: ['r7_7700', 'i7_13700', 'r9_7950x'], gpu: { label: 'RTX 4060 Ti 16 GB', idle: 12, max: 165, vram: 16 } },
+  pi4: { label: 'Raspberry Pi 4', base: 1.5, price: 55, maxRam: 8, ramFixed: true, bays: { sd: 1, usb: 2 }, nics: 1, cpus: ['bcm2711'], shelf: 1 },
   pi: { label: 'Raspberry Pi 5', base: 1, price: 50, maxRam: 16, ramFixed: true, bays: { sd: 1, nvme: 1, usb: 2 }, nics: 1, cpus: ['bcm2712'], shelf: 1 },
 };
 // fixed draw for everything else: [idle W, max W, price £, rack U, depth mm, shelf U]
@@ -49,6 +73,9 @@ const APPLIANCE = {
   internet: [0, 0, 0], modem: [6, 10, 0, 0, 0, 1], router: [8, 15, 150, 0, 0, 1], firewall: [18, 30, 450, 1, 300],
   switch: [18, 30, 280, 1, 250], poeswitch: [22, 40, 350, 1, 300], uswitch: [3, 6, 30, 0, 0, 1], ap: [0, 0, 130], patch: [0, 0, 45, 1, 100],
   switch10: [5, 9, 120, 1, 150], patch10: [0, 0, 30, 1, 60],
+  switch48: [40, 70, 620, 1, 350], aggsw: [14, 26, 260, 1, 220], switch25: [4, 8, 65, 0, 0, 1], poe10: [8, 14, 170, 1, 180],
+  ap7: [0, 0, 190], pikvm: [3, 5, 230, 0, 0, 1], pdu: [0, 0, 60, 1, 200], pdu10: [0, 0, 40, 1, 80],
+  blank: [0, 0, 8, 1, 20], blank10: [0, 0, 6, 1, 15], cablemgmt: [0, 0, 15, 1, 60], fantray: [5, 7, 45, 1, 120], fan10: [2, 3, 30, 1, 60],
   mobile: [0, 0, 0], printer: [6, 40, 150], camera: [0, 0, 70], voip: [0, 0, 70], tv: [60, 120, 450], iot: [1, 2, 20],
 };
 export const UPS_MODELS = {
@@ -57,6 +84,7 @@ export const UPS_MODELS = {
   ups1500: { label: 'Line-interactive 1500 VA', va: 1500, w: 900, wh: 216, price: 200, base: 9 },
   ups1500r: { label: 'Smart UPS 1500 VA, 2U rack (pure sine)', va: 1500, w: 1000, wh: 430, price: 650, base: 15, u: 2, depth: 480 },
   upsdc: { label: 'Mini DC UPS for mini racks (12 V / 19 V)', va: 0, w: 60, wh: 58, price: 45, base: 1.5, shelf: 1, dims: [120, 30, 120] },
+  ups1000r10: { label: 'Mini rack UPS 1U, 10-inch (pure sine)', va: 500, w: 300, wh: 90, price: 160, base: 4, u: 1, depth: 200, w10: true },
   ups3000r: { label: 'Smart UPS 3000 VA, 2U rack (pure sine)', va: 3000, w: 2700, wh: 860, price: 1400, base: 25, u: 2, depth: 660 },
 };
 // w = rack standard in inches (10" mini racks take 10" gear and shelves; 19" takes the usual rack gear)
@@ -64,10 +92,14 @@ export const RACKS = {
   t10_4: { label: '10-inch 4U mini rack (open frame)', u: 4, depth: 300, price: 70, w: 10, open: true },
   t10_8: { label: '10-inch 8U mini rack (open frame)', u: 8, depth: 300, price: 95, w: 10, open: true },
   t10_12: { label: '10-inch 12U mini rack (open frame)', u: 12, depth: 300, price: 130, w: 10, open: true },
+  t10_6: { label: '10-inch 6U mini rack (open frame)', u: 6, depth: 300, price: 80, w: 10, open: true },
+  t10_9c: { label: '10-inch 9U mini cabinet (glass door)', u: 9, depth: 300, price: 140, w: 10 },
+  o15: { label: '15U open-frame rack (600 mm deep)', u: 15, depth: 600, price: 160, open: true },
   r6: { label: '6U wall cabinet (450 mm deep)', u: 6, depth: 450, price: 90 },
   r9: { label: '9U wall cabinet (450 mm deep)', u: 9, depth: 450, price: 120 },
   r12: { label: '12U wall cabinet (600 mm deep)', u: 12, depth: 600, price: 180 },
   r22: { label: '22U floor rack (800 mm deep)', u: 22, depth: 800, price: 380 },
+  o27: { label: '27U open-frame rack (800 mm deep)', u: 27, depth: 800, price: 260, open: true },
   r42: { label: '42U floor rack (1000 mm deep)', u: 42, depth: 1000, price: 650 },
 };
 for (const r of Object.values(RACKS)) r.w ||= 19;
@@ -77,28 +109,58 @@ export const DIMS = {
   minipc: [180, 36, 180], pi: [95, 32, 70], nas: [220, 170, 230], server: [200, 400, 450], rackserver: [440, 87, 700],
   pc: [210, 450, 450], laptop: [330, 20, 230], ups: [150, 230, 350], switch: [440, 44, 250], poeswitch: [440, 44, 300],
   uswitch: [160, 28, 100], firewall: [440, 44, 300], patch: [440, 44, 100], router: [230, 45, 150], modem: [150, 40, 120],
-  switch10: [222, 44, 150], patch10: [222, 44, 60], ap: [160, 30, 160], camera: [80, 80, 140], voip: [200, 90, 180],
+  switch10: [222, 44, 150], patch10: [222, 44, 60],
+  sff: [290, 95, 300], miniws: [196, 48, 189], x86sbc: [140, 40, 110], fwbox: [126, 40, 126], amdmini: [130, 50, 130], rack1u: [440, 43, 700],
+  storage4u: [440, 176, 650], aitower: [230, 470, 450], pi4: [88, 30, 60], switch48: [440, 44, 350], aggsw: [440, 44, 220],
+  switch25: [200, 28, 100], poe10: [222, 44, 180], ap7: [200, 35, 200], pikvm: [110, 30, 80], pdu: [440, 44, 200], pdu10: [222, 44, 80],
+  blank: [440, 44, 20], blank10: [222, 44, 15], cablemgmt: [440, 44, 60], fantray: [440, 44, 120], fan10: [222, 44, 60], ap: [160, 30, 160], camera: [80, 80, 140], voip: [200, 90, 180],
   printer: [400, 250, 380], tv: [960, 560, 60], mobile: [75, 160, 8], iot: [60, 60, 30], internet: [0, 0, 0],
 };
 export const devDims = (d) => {
-  if (d.type === 'ups') { const m = UPS_MODELS[d.model || 'ups1500']; return m.dims || (m.u ? [440, 87, m.depth] : DIMS.ups); }
+  if (d.type === 'ups') { const m = UPS_MODELS[d.model || 'ups1500']; return m.dims || (m.u ? [m.w10 ? 222 : 440, m.u * 43.6, m.depth] : DIMS.ups); }
   return DIMS[d.type] || [150, 50, 150];
 };
 
 // new device types for the network library (merged into NET_TYPES so the whole network designer knows them)
 export const LAB_TYPES = {
-  switch10: { label: '10-inch 8-port 2.5G switch', cat: 'Homelab', color: '#2e7d6e', glyph: 'switch', ports: 8, speed: 2500, sfp: 1, sfpSpeed: 10000, managed: true },
-  patch10: { label: '10-inch patch panel (12)', cat: 'Homelab', color: '#6b7787', glyph: 'patch', ports: 12, speed: 10000, passive: true, noIp: true },
-  minipc: { label: 'Mini PC (homelab)', cat: 'Homelab', color: '#475569', glyph: 'minipc', ports: 2, speed: 2500, static: true },
-  rackserver: { label: 'Rack server (2U)', cat: 'Homelab', color: '#334155', glyph: 'server', ports: 4, speed: 1000, sfp: 2, sfpSpeed: 10000, static: true },
-  pi: { label: 'Raspberry Pi 5', cat: 'Homelab', color: '#b3264b', glyph: 'pi', ports: 1, speed: 1000, wlan: true, static: true },
-  ups: { label: 'UPS (battery backup)', cat: 'Homelab', color: '#6b5b2e', glyph: 'ups', ports: 0, noIp: true, passive: true },
+  switch10: { label: '10-inch 8-port 2.5G switch', cat: 'Homelab network', color: '#2e7d6e', glyph: 'switch', ports: 8, speed: 2500, sfp: 1, sfpSpeed: 10000, managed: true },
+  patch10: { label: '10-inch patch panel (12)', cat: 'Homelab network', color: '#6b7787', glyph: 'patch', ports: 12, speed: 10000, passive: true, noIp: true },
+  poe10: { label: '10-inch 8-port PoE+ switch', cat: 'Homelab network', color: '#1c7f55', glyph: 'switch', ports: 8, speed: 1000, sfp: 2, sfpSpeed: 10000, managed: true, poe: { budget: 120, perPort: 30, std: 'at' } },
+  switch48: { label: '48-port PoE+ switch (1U)', cat: 'Homelab network', color: '#1c7f55', glyph: 'switch', ports: 48, speed: 1000, sfp: 4, sfpSpeed: 10000, managed: true, poe: { budget: 370, perPort: 30, std: 'at' } },
+  aggsw: { label: '10G aggregation switch (4×10G + 8×SFP+)', cat: 'Homelab network', color: '#25615a', glyph: 'switch', ports: 4, speed: 10000, sfp: 8, sfpSpeed: 10000, managed: true },
+  switch25: { label: '2.5G desktop switch (8-port)', cat: 'Homelab network', color: '#5f8f7a', glyph: 'switch', ports: 8, speed: 2500, noIp: true },
+  ap7: { label: 'Wi-Fi 7 access point', cat: 'Homelab network', color: '#7f6df2', glyph: 'ap', ports: 1, speed: 2500, ap: 'Wi-Fi 7', wifiMbps: 1500, pd: { w: 22, std: 'at' }, maxClients: 60 },
+  pikvm: { label: 'KVM over IP (remote console)', cat: 'Homelab network', color: '#3c6e9e', glyph: 'kvm', ports: 1, speed: 1000, static: true },
+  minipc: { label: 'Mini PC (homelab)', cat: 'Homelab servers', color: '#475569', glyph: 'minipc', ports: 2, speed: 2500, static: true },
+  rackserver: { label: 'Rack server (2U)', cat: 'Homelab servers', color: '#334155', glyph: 'server', ports: 4, speed: 1000, sfp: 2, sfpSpeed: 10000, static: true },
+  pi: { label: 'Raspberry Pi 5', cat: 'Homelab servers', color: '#b3264b', glyph: 'pi', ports: 1, speed: 1000, wlan: true, static: true },
+  sff: { label: 'SFF office PC (used)', cat: 'Homelab servers', color: '#4b5563', glyph: 'pc', ports: 1, speed: 1000, static: true },
+  amdmini: { label: 'Mini PC (Ryzen, 2.5G)', cat: 'Homelab servers', color: '#475569', glyph: 'minipc', ports: 2, speed: 2500, static: true },
+  miniws: { label: 'Mini workstation (2×10G SFP+)', cat: 'Homelab servers', color: '#3f4b5b', glyph: 'minipc', ports: 2, speed: 2500, sfp: 2, sfpSpeed: 10000, static: true },
+  x86sbc: { label: 'x86 board server (N100)', cat: 'Homelab servers', color: '#5b6b7d', glyph: 'pi', ports: 2, speed: 2500, static: true },
+  fwbox: { label: 'Firewall mini PC (4×2.5G)', cat: 'Homelab servers', color: '#8b3a3a', glyph: 'firewall', ports: 4, speed: 2500, static: true },
+  pi4: { label: 'Raspberry Pi 4', cat: 'Homelab servers', color: '#b3264b', glyph: 'pi', ports: 1, speed: 1000, wlan: true, static: true },
+  rack1u: { label: 'Rack server (1U, used)', cat: 'Homelab servers', color: '#334155', glyph: 'server', ports: 4, speed: 1000, static: true },
+  storage4u: { label: 'Storage server (4U, 24 bays)', cat: 'Homelab servers', color: '#2f3a48', glyph: 'nas', ports: 2, speed: 10000, sfp: 2, sfpSpeed: 10000, static: true },
+  aitower: { label: 'GPU AI workstation (RTX 16 GB)', cat: 'Homelab servers', color: '#4a3f66', glyph: 'pc', ports: 1, speed: 2500, static: true },
+  pdu: { label: 'Rack PDU (1U, 8-way)', cat: 'Rack & power', color: '#6b5b2e', glyph: 'pdu', ports: 0, noIp: true, passive: true },
+  pdu10: { label: '10-inch PDU (6-way)', cat: 'Rack & power', color: '#6b5b2e', glyph: 'pdu', ports: 0, noIp: true, passive: true },
+  fantray: { label: 'Rack fan tray (1U, 2 × 120 mm)', cat: 'Rack & power', color: '#45505c', glyph: 'fan', ports: 0, noIp: true, fan: true },
+  fan10: { label: '10-inch fan panel (2 × 80 mm)', cat: 'Rack & power', color: '#45505c', glyph: 'fan', ports: 0, noIp: true, fan: true },
+  blank: { label: 'Vented blank panel (1U)', cat: 'Rack & power', color: '#555d66', glyph: 'blank', ports: 0, noIp: true, passive: true },
+  blank10: { label: '10-inch blank panel (1U)', cat: 'Rack & power', color: '#555d66', glyph: 'blank', ports: 0, noIp: true, passive: true },
+  cablemgmt: { label: 'Cable manager (1U brush)', cat: 'Rack & power', color: '#555d66', glyph: 'blank', ports: 0, noIp: true, passive: true },
+  ups: { label: 'UPS (battery backup)', cat: 'Rack & power', color: '#6b5b2e', glyph: 'ups', ports: 0, noIp: true, passive: true },
 };
 Object.assign(NET_TYPES, LAB_TYPES);
 Object.assign(G, {
   minipc: 'M3 9h18v7H3z M6 12.5h.01 M16 12.5h2',
   pi: 'M4 6h16v12H4z M8 10h4v4H8z M15 9h3 M15 12h3 M15 15h3',
   ups: 'M7 3h10v18H7z M10 7h4 M12 11l-2 4h4l-2 4',
+  pdu: 'M2 9h20v6H2z M6 12h.01 M10 12h.01 M14 12h.01 M18 12h.01',
+  fan: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M12 12l3-6 M12 12l-6 1 M12 12l3 5',
+  blank: 'M2 9h20v6H2z M5 12h14',
+  kvm: 'M3 5h18v11H3z M8 20h8 M12 16v4 M7 9l3 2-3 2',
 });
 
 export const isComputer = (d) => !!CHASSIS[d.type];
@@ -120,7 +182,7 @@ export const OSES = {
   win11: { label: 'Windows 11 Pro', fam: 'windows', arch: ['x86_64'], ram: 4, disk: 64, ramUse: 3, roles: ['vm', 'docker'], services: [[3389, 'Remote Desktop'], [445, 'File sharing']], user: 'User', host: 'DESKTOP', kernel: '10.0.26100', price: 220, tpm: true, note: 'Desktop OS with Hyper-V and Docker Desktop. Licence ~£220.' },
   winserver: { label: 'Windows Server 2025 Standard', fam: 'windows', arch: ['x86_64'], ram: 2, disk: 32, ramUse: 2, roles: ['vm', 'docker', 'ad'], services: [[3389, 'Remote Desktop'], [445, 'File sharing'], [53, 'DNS (AD)'], [389, 'LDAP (AD)']], user: 'Administrator', host: 'WIN-SRV', kernel: '10.0.26100', price: 1000, note: 'Active Directory, Hyper-V, file server. Licence ~£1,000 (16 cores).' },
 };
-export const DEFAULT_OS = { pc: 'win11', laptop: 'win11', pi: 'rpios' };
+export const DEFAULT_OS = { pc: 'win11', laptop: 'win11', pi: 'rpios', pi4: 'rpios', fwbox: 'opnsense', aitower: 'ubuntu' };
 
 // can this OS go on this machine? → { ok, errs[], warns[] }
 export function osCheck(d, osKey) {
@@ -176,6 +238,10 @@ export const APPS = {
   mariadb: { label: 'MariaDB', cat: 'Dev', image: 'mariadb', apt: 'mariadb-server', cpu: 0.1, ram: 0.5, disk: 5, ports: [[3306, 'tcp', 'SQL']], note: 'MySQL-compatible database' },
   postgres: { label: 'PostgreSQL', cat: 'Dev', image: 'postgres', apt: 'postgresql', cpu: 0.1, ram: 0.5, disk: 5, ports: [[5432, 'tcp', 'SQL']], note: 'Database' },
   nginx: { label: 'Nginx web server', cat: 'Dev', image: 'nginx', apt: 'nginx', cpu: 0.02, ram: 0.05, disk: 0.2, ports: [[80, 'tcp', 'HTTP']], note: 'Web server' },
+  ollama: { label: 'Ollama (local AI models)', cat: 'AI', image: 'ollama/ollama', cpu: 2, ram: 8, disk: 40, ports: [[11434, 'tcp', 'API']], note: 'Runs large language models locally — a GPU with enough VRAM makes it many times faster' },
+  openwebui: { label: 'Open WebUI', cat: 'AI', image: 'ghcr.io/open-webui/open-webui', cpu: 0.1, ram: 1, disk: 5, ports: [[3004, 'tcp', 'web']], note: 'Chat web page for Ollama models' },
+  audiobookshelf: { label: 'Audiobookshelf', cat: 'Media', image: 'ghcr.io/advplyr/audiobookshelf', cpu: 0.05, ram: 0.3, disk: 5, ports: [[13378, 'tcp', 'web']], note: 'Audiobook and podcast server' },
+  netbox: { label: 'NetBox', cat: 'Dev', image: 'netboxcommunity/netbox', cpu: 0.2, ram: 2, disk: 5, ports: [[8001, 'tcp', 'web']], note: 'Document your racks, IPs and cables' },
   minecraft: { label: 'Minecraft server', cat: 'Games', image: 'itzg/minecraft-server', cpu: 1.5, ram: 4, disk: 10, ports: [[25565, 'tcp', 'game']], note: 'Java edition server (single-thread heavy)' },
   unifi: { label: 'UniFi Network controller', cat: 'Network', image: 'linuxserver/unifi-network-application', cpu: 0.1, ram: 1, disk: 2, ports: [[8443, 'tcp', 'web'], [8080, 'tcp', 'inform']], note: 'Manages UniFi APs and switches' },
 };
@@ -191,6 +257,15 @@ export function defaultHw(type) {
     case 'pc': return { cpu: 'i5_12500', ram: 16, disks: [{ type: 'nvme', gb: 1000 }] };
     case 'laptop': return { cpu: 'i5_1235u', ram: 16, disks: [{ type: 'nvme', gb: 512 }] };
     case 'pi': return { cpu: 'bcm2712', ram: 8, disks: [{ type: 'sd', gb: 64 }] };
+    case 'pi4': return { cpu: 'bcm2711', ram: 4, disks: [{ type: 'sd', gb: 32 }] };
+    case 'sff': return { cpu: 'i5_8500', ram: 16, disks: [{ type: 'nvme', gb: 256 }] };
+    case 'miniws': return { cpu: 'i9_13900h', ram: 64, disks: [{ type: 'nvme', gb: 2000 }] };
+    case 'x86sbc': return { cpu: 'n100', ram: 16, disks: [{ type: 'nvme', gb: 256 }, { type: 'ssd', gb: 1000 }] };
+    case 'fwbox': return { cpu: 'n100', ram: 8, disks: [{ type: 'nvme', gb: 128 }] };
+    case 'amdmini': return { cpu: 'r7_8845hs', ram: 32, disks: [{ type: 'nvme', gb: 1000 }] };
+    case 'rack1u': return { cpu: 'xeon_2640v4x2', ram: 128, disks: [{ type: 'ssd', gb: 480 }, { type: 'ssd', gb: 480 }, { type: 'ssd', gb: 960 }, { type: 'ssd', gb: 960 }] };
+    case 'storage4u': return { cpu: 'i3_12100', ram: 32, disks: [{ type: 'nvme', gb: 500 }, ...Array.from({ length: 6 }, () => ({ type: 'hdd5', gb: 12000 }))] };
+    case 'aitower': return { cpu: 'r7_7700', ram: 64, disks: [{ type: 'nvme', gb: 2000 }] };
     default: return null;
   }
 }
@@ -317,9 +392,10 @@ export function power(d) {
   if (!isComputer(d)) { const a = APPLIANCE[d.type] || [5, 10]; return { idle: a[0], typ: (a[0] + a[1]) / 2 * 0.8 + a[0] * 0.2, max: a[1] }; }
   const r = resources(d), ch = CHASSIS[d.type], cpu = r.chip, disks = r.hw.disks || [];
   const ram = r.hw.ram * 0.08, dIdle = sum(disks.map((x) => DISKS[x.type]?.idle || 0)), dAct = sum(disks.map((x) => DISKS[x.type]?.act || 0));
-  const idle = ch.base + cpu.idle + ram + dIdle;
-  const max = ch.base + cpu.max + ram + dAct;
-  const typ = idle + (cpu.max - cpu.idle) * r.util * 0.7 + (dAct - dIdle) * 0.2;
+  const gpu = ch.gpu || { idle: 0, max: 0 };
+  const idle = ch.base + cpu.idle + ram + dIdle + gpu.idle;
+  const max = ch.base + cpu.max + ram + dAct + gpu.max;
+  const typ = idle + (cpu.max - cpu.idle + (gpu.max - gpu.idle) * 0.6) * r.util * 0.7 + (dAct - dIdle) * 0.2;
   return { idle, typ, max };
 }
 // devices fed by each UPS, including PoE devices behind a switch on that UPS
@@ -403,7 +479,7 @@ export function autoRack(net) {
   const taken = new Set();
   for (const d of net.devices.filter((x) => x.rackU)) for (let u = +d.rackU - rackUnits(d) + 1; u <= +d.rackU; u++) taken.add(u);
   // patch panel and switches at the top, servers in the middle, UPS at the bottom (heaviest)
-  const order = (d) => (d.type === 'patch' || d.type === 'patch10' ? 0 : spec(d).managed || d.type === 'uswitch' ? 1 : d.type === 'firewall' || d.type === 'router' || d.type === 'modem' ? 2 : d.type === 'ups' ? 9 : 5);
+  const order = (d) => (d.type === 'patch' || d.type === 'patch10' ? 0 : spec(d).managed || d.type === 'uswitch' || d.type === 'switch25' ? 1 : d.type === 'cablemgmt' ? 0.5 : d.type === 'pdu' || d.type === 'pdu10' ? 8.5 : spec(d).fan ? 1.5 : d.type === 'blank' || d.type === 'blank10' ? 10 : d.type === 'firewall' || d.type === 'router' || d.type === 'modem' ? 2 : d.type === 'ups' ? 9 : 5);
   const inner = r.w === 10 ? 222 : 450;
   const fitsRack = (d) => devDims(d)[0] <= inner + 1 && !(rackSize(d).depth > r.depth - 50);
   const todo = net.devices.filter((d) => !d.rackU && rackable(d) && !spec(d).wan && !d.kit && fitsRack(d)).sort((a, b) => order(a) - order(b));
@@ -433,8 +509,8 @@ export function labIssues(net) {
     const chk = osCheck(d, osKey);
     for (const e of chk.errs) out.push({ level: 'err', msg: `${d.name} (${OSES[osKey].label}): ${e}`, ids: [d.id] });
     if (hw.ram > ch.maxRam) out.push({ level: 'err', msg: `${d.name}: ${ch.label} takes at most ${ch.maxRam} GB RAM`, ids: [d.id] });
-    const bays = {}; for (const x of hw.disks || []) bays[x.type] = (bays[x.type] || 0) + 1;
-    for (const [k, n] of Object.entries(bays)) { const cap = (ch.bays[k] || 0) + (k === 'ssd' ? ch.bays.hdd || 0 : 0); if (n > cap) out.push({ level: 'err', msg: `${d.name}: ${n} × ${DISKS[k].label} but the ${ch.label} has ${cap ? `only ${cap}` : 'no'} ${DISKS[k].iface} slot${cap === 1 ? '' : 's'}`, ids: [d.id] }); }
+    const bays = {}; for (const x of hw.disks || []) bays[bayOf(x.type)] = (bays[bayOf(x.type)] || 0) + 1;
+    for (const [k, n] of Object.entries(bays)) { const cap = (ch.bays[k] || 0) + (k === 'ssd' ? ch.bays.hdd || 0 : 0); if (n > cap) out.push({ level: 'err', msg: `${d.name}: ${n} × ${k === 'hdd' ? 'hard drives' : DISKS[k].label} but the ${ch.label} has ${cap ? `only ${cap}` : 'no'} ${k === 'hdd' ? '3.5-inch' : DISKS[k].iface} slot${cap === 1 ? '' : 's'}`, ids: [d.id] }); }
     const r = resources(d);
     for (const i of r.issues) out.push({ ...i, msg: `${d.name} → ${i.msg}`, ids: [d.id] });
     if (r.alloc > r.ram) out.push({ level: 'err', msg: `${d.name}: ${fmtGB(r.alloc)} RAM needed (OS + VMs + apps) but it has ${r.ram} GB — add RAM or move workloads`, ids: [d.id] });

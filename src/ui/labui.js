@@ -6,7 +6,7 @@ import { spec } from './netmodel.js';
 import {
   CPUS, DISKS, CHASSIS, OSES, APPS, UPS_MODELS, RACKS, RAM_SIZES, isComputer, hardware, osOf, isOn, apps, children, wlLabel,
   osCheck, canHost, addWorkload, removeWorkload, resources, storage, power, upsLoad, labTotals, labBom, rackUnits, rackable, autoRack,
-  rackIssues, rackSize, webIdx, fmtGB, fmtTB, fmtMins, appPorts, envOs,
+  rackIssues, rackSize, webIdx, bayOf, fmtGB, fmtTB, fmtMins, appPorts, envOs,
 } from './homelab.js';
 import { labAutoAddress, hosts } from './labnet.js';
 import { LabShell } from './labcli.js';
@@ -55,16 +55,18 @@ export function installLab(E) {
       Pn.append(row('RAM', sel(RAM_SIZES.filter((g) => g <= ch.maxRam && (!ch.ramFixed || [2, 4, 8, 16].includes(g))).map((g) => [g, `${g} GB${ch.ramFixed ? '' : ` (~${gbp(g * 2.2)})`}`]), hw.ram, (v) => { hw.ram = +v; done(); })));
       const dl = el('div', { class: 'lab-disks' });
       (hw.disks || []).forEach((x, i) => {
-        const sizes = x.type === 'hdd' ? [1000, 2000, 4000, 6000, 8000, 12000, 16000, 20000, 24000] : x.type === 'sd' || x.type === 'usb' ? [16, 32, 64, 128, 256] : [128, 250, 480, 500, 1000, 2000, 4000];
+        const isH = !!DISKS[x.type]?.hdd;
+        const sizes = isH ? [1000, 2000, 4000, 6000, 8000, 12000, 16000, 20000, 24000] : x.type === 'sd' || x.type === 'usb' ? [16, 32, 64, 128, 256] : [128, 250, 480, 500, 1000, 2000, 4000];
         if (!sizes.includes(x.gb)) sizes.push(x.gb);
         dl.append(el('div', { class: 'lab-disk' },
-          sel(Object.keys(ch.bays).map((k) => [k, DISKS[k].label]), x.type, (v) => { x.type = v; x.gb = v === 'hdd' ? 4000 : v === 'sd' || v === 'usb' ? 32 : 1000; done(); }),
+          sel(Object.keys(DISKS).filter((k) => ch.bays[bayOf(k)]).map((k) => [k, DISKS[k].label]), x.type, (v) => { const was = !!DISKS[x.type]?.hdd; x.type = v; if (was && DISKS[v].hdd) { done(); return; } x.gb = DISKS[v].hdd ? 4000 : v === 'sd' || v === 'usb' ? 32 : 1000; done(); }),
           sel(sizes.sort((a, b) => a - b).map((g) => [g, fmtTB(g)]), x.gb, (v) => { x.gb = +v; done(); }),
           el('span', { class: 'lab-tag', text: i === 0 ? 'boot' : 'data' }),
           btn('✕', () => { hw.disks.splice(i, 1); done(); }, 'lab-x', 'Remove disk')));
       });
       dl.append(btn('+ Disk', () => { const k = ch.bays.hdd && (hw.disks || []).length ? 'hdd' : Object.keys(ch.bays)[0]; (hw.disks ||= []).push({ type: k, gb: k === 'hdd' ? 4000 : k === 'sd' || k === 'usb' ? 32 : 1000 }); done(); }, 'lab-add'));
       Pn.append(row('Disks', dl));
+      if (ch.gpu) Pn.append(row('GPU', el('span', { text: `${ch.gpu.label} (${ch.gpu.vram} GB VRAM, ${ch.gpu.idle}–${ch.gpu.max} W)` })));
       const st = storage(d);
       if (st.data.length) {
         const opts = [['single', 'Single / stripe (no redundancy)'], ['mirror', 'Mirror (RAID 1)'], ['raidz1', 'RAID-Z1 (1 parity)'], ['raidz2', 'RAID-Z2 (2 parity)']];

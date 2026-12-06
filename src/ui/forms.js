@@ -167,3 +167,12 @@ export function renderForm(container, obj, fields, onChange, ctx = {}) {
   refresh();
   return { refresh };
 }
+
+// trackpads send small / fractional, often sideways wheel deltas in pixels; mouse wheels send large
+// steps (±100 / ±120) or lines. Pinch-zoom on a trackpad arrives as ctrl + wheel.
+export function isTrackpadPan(e) {
+  if (e.ctrlKey || e.metaKey || e.deltaMode !== 0) return false;
+  if (e.deltaX !== 0) return true;
+  if (e.wheelDeltaY) return Math.abs(e.wheelDeltaY) % 120 !== 0; // Chromium: a mouse notch is exactly 120
+  return Math.abs(e.deltaY) < 50;
+}

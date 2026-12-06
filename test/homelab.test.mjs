@@ -59,7 +59,7 @@ const D = (net, id) => net.devices.find((d) => d.id === id);
   nas.pool = 'single'; ok(L.labIssues(net).some((i) => /no redundancy/.test(i.msg)), 'a striped NAS pool is flagged');
   nas.pool = 'raidz1';
   L.hardware(nas).disks.push({ type: 'hdd', gb: 8000 });
-  ok(L.labIssues(net).some((i) => /only 4 SATA/.test(i.msg)), '5 HDDs do not fit a 4-bay NAS');
+  ok(L.labIssues(net).some((i) => /only 4 3.5-inch/.test(i.msg)), '5 HDDs do not fit a 4-bay NAS');
   L.hardware(nas).disks.pop();
 
   // power + UPS
@@ -139,6 +139,42 @@ const D = (net, id) => net.devices.find((d) => d.id === id);
   const bare = new LabShell(net, 'pi'); D(net, 'pi').os = null;
   ok(/No bootable device/.test(bare.banner()), 'a machine without an OS boots to "no bootable device"');
   ok(/Installer stopped/.test(bare.exec('install proxmox')) && /Rebooting/.test(bare.exec('install rpios')) && D(net, 'pi').os === 'rpios', 'install refuses Proxmox on ARM, installs Raspberry Pi OS');
+}
+
+// every homelab part: sized, priced, powered, boots its default OS, sensible temperatures, fits where it should
+{
+  const T = await import('../src/ui/labthermal.js');
+  const net = { devices: [], links: [], rack: { model: 'r22' } };
+  let bad = [];
+  for (const type of Object.keys(L.LAB_TYPES)) {
+    const d = dev(type, type, type === 'ups' ? { model: 'ups1000' } : {}); net.devices.push(d);
+    const dims = L.devDims(d), p = L.power(d);
+    if (!(dims[0] > 0 && dims[1] > 0 && dims[2] > 0)) bad.push(`${type}: no size`);
+    if (![p.idle, p.typ, p.max].every(Number.isFinite) || p.max < p.idle) bad.push(`${type}: power ${JSON.stringify(p)}`);
+    if (L.isComputer(d)) {
+      const hw = L.hardware(d), os = L.osOf(d) || 'debian';
+      if (!L.CHASSIS[type].cpus.includes(hw.cpu)) bad.push(`${type}: default CPU not offered`);
+      if (!T.COOLING[type]) bad.push(`${type}: no cooling model`);
+      d.os = os; const chk = L.osCheck(d, os); if (!chk.ok) bad.push(`${type}: ${os} → ${chk.errs[0]}`);
+    }
+  }
+  const S = T.steady(net, { load: 'stress' });
+  for (const [id, x] of S.devs) if (!Number.isFinite(x.wall) || (x.temp != null && !(x.temp > 15 && x.temp < 110))) bad.push(`${id}: ${x.wall} W ${x.temp} °C`);
+  ok(!bad.length, `all ${Object.keys(L.LAB_TYPES).length} homelab parts are complete ${bad.join('; ')}`);
+  ok(L.rackUnits(D(net, 'storage4u')) === 4 && L.rackUnits(D(net, 'rack1u')) === 1 && L.rackable(D(net, 'fwbox')), 'rack sizes: 4U storage, 1U server, firewall box on a shelf');
+  const ai = L.power(D(net, 'aitower')), sff = L.power(D(net, 'sff'));
+  ok(ai.max > 250 && ai.max > sff.max * 2.5, `GPU adds to the AI workstation's power (${Math.round(ai.max)} W flat out)`);
+  // fan tray lowers the rack air temperature
+  const r = { devices: [dev('s', 'rack1u', { rackU: 10, os: 'proxmox' })], links: [], rack: { model: 'r12' }, env: { panels: 'closed' } };
+  const hot = T.steady(r, { load: 'busy' }).rackAir; r.devices.push(dev('f', 'fantray', { rackU: 12 }));
+  const cool = T.steady(r, { load: 'busy' }).rackAir;
+  ok(cool < hot - 1, `a fan tray cools the closed rack (${hot.toFixed(1)} → ${cool.toFixed(1)} °C)`);
+  // hard-drive variants share the 3.5-inch bays
+  const s4 = D(net, 'storage4u'); ok(!L.labIssues({ devices: [s4], links: [] }).some((i) => /slot/.test(i.msg)), 'NAS hard drives (5400 rpm) go in the 3.5-inch bays');
+  // a 10-inch rack takes the 10-inch UPS, not the 19-inch one
+  const t = { devices: [dev('u', 'ups', { model: 'ups1000r10', rackU: 1 })], links: [], rack: { model: 't10_8' } };
+  ok(!L.rackIssues(t).length, '10-inch rack UPS fits a 10-inch rack');
+  t.devices[0].model = 'ups1500r'; ok(L.rackIssues(t).some((i) => /does not fit a 10-inch/.test(i.msg)), '19-inch rack UPS does not');
 }
 
 if (fails) { console.log(`\n${fails} homelab test(s) failed`); process.exit(1); }

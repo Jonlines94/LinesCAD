@@ -4,7 +4,7 @@
 // + Newton–Raphson with datasheet part models). Both can be drawn as a clean diagram or as the real
 // hardware / components. They live in doc.electronics, so they are saved with the design and share
 // its undo history.
-import { el } from './forms.js';
+import { el, isTrackpadPan } from './forms.js';
 import { icon } from './icons.js';
 import {
   G, NET_TYPES, MEDIA, spec, rj45, sfpN, portName, portKind, portSpeed, portsUsed, devPorts, freePort, linkSpeed,
@@ -173,8 +173,8 @@ export class Electronics {
     else if (this.tool === 'connect') h = this.conn ? 'Click the device to connect to · Esc cancels' : 'Click the first device';
     else if (this.tool === 'trace') h = this.traceA ? 'Click the destination device' : 'Click the source device';
     else if (this.tool === 'wire') h = this.wire ? 'Click to add a bend · click a pin or double-click to finish · / flips the bend · Esc ends' : 'Click a pin (or anywhere) to start a wire';
-    else h = net ? 'Pick a device on the left and click to place it · drag a device\'s blue dot onto another to cable them · wheel zooms, right-drag pans'
-      : 'Pick a part on the left and click to place it · drag from a pin (red) to wire · double-click a part to change its value · wheel zooms, right-drag pans';
+    else h = net ? 'Pick a device on the left and click to place it · drag a device\'s blue dot onto another to cable them · drag empty space (or two-finger scroll) to pan · wheel / pinch zooms · Shift+drag selects'
+      : 'Pick a part on the left and click to place it · drag from a pin (red) to wire · double-click a part to change its value · drag empty space to pan · wheel zooms · Shift+drag selects';
     this.hint.textContent = h;
   }
 
@@ -894,6 +894,8 @@ export class Electronics {
     s.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = s.getBoundingClientRect(), v = this.view, mx = e.clientX - r.left, my = e.clientY - r.top;
+      // a trackpad's two-finger scroll pans (pinch arrives as ctrl+wheel and zooms); a mouse wheel zooms
+      if (isTrackpadPan(e)) { v.x -= e.deltaX; v.y -= e.deltaY; v.init = true; this.render(); return; }
       const k = Math.min(6, Math.max(0.15, v.k * Math.exp(-e.deltaY * 0.0015)));
       v.x = mx - (mx - v.x) * k / v.k; v.y = my - (my - v.y) * k / v.k; v.k = k; v.init = true;
       this.render();
@@ -971,7 +973,11 @@ export class Electronics {
       if (h.kind === 'dev' || h.kind === 'part' || h.kind === 'wire') this.startMove(w, e);
       this.refresh(); this.app.renderRibbon(); return;
     }
-    // empty: rubber band
+    // empty: drag pans the page (a click clears the selection); Shift / Ctrl + drag = selection box
+    if (!e.shiftKey && !e.ctrlKey) {
+      this.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, clear: true };
+      this.svg.setPointerCapture(e.pointerId); this.svg.style.cursor = 'grabbing'; return;
+    }
     if (!e.shiftKey) this.sel.clear();
     this.drag = { kind: 'band', a: [e.clientX - this.svg.getBoundingClientRect().left, e.clientY - this.svg.getBoundingClientRect().top], w0: w };
     this.band = { a: this.drag.a, b: this.drag.a };
@@ -1024,6 +1030,11 @@ export class Electronics {
     if (d?.kind === 'maybeToggle') { const p = this.circ.parts.find((x) => x.id === d.id); if (p) { p.on = !p.on; this.sel = new Set([p.id]); this.commit(); } return; }
     if (d?.kind === 'move') { if (d.moved) this.commit(); return; }
     if (d?.kind === 'band') { this.band = null; this.render(); this.renderProps(); this.app.renderRibbon(); return; }
+    if (d?.kind === 'pan') {
+      this.svg.style.cursor = '';
+      if (d.clear && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4 && this.sel.size) { this.sel.clear(); this.refresh(); this.app.renderRibbon(); }
+      return;
+    }
     if (this.conn?.drag) {
       const h = this.hit(e);
       const a = this.conn.a; this.conn = null;

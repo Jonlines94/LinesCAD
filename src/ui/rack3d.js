@@ -7,7 +7,7 @@
 // port to another port to patch a cable, pick parts from the library and click a free slot.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { el } from './forms.js';
+import { el, isTrackpadPan } from './forms.js';
 import { spec, MEDIA, devPorts, rj45, sfpN, NET_TYPES } from './netmodel.js';
 import { devGeom, devArt } from './elecart.js';
 import { RACKS, rackSize, rackUnits, rackable, rackIssues, autoRack, devDims, isComputer, hardware, UPS_MODELS, CPUS, OSES, osOf } from './homelab.js';
@@ -74,7 +74,21 @@ export class Rack3D {
     this.world = new THREE.Group(); S.add(this.world);
     const C = this.controls = new OrbitControls(this.cam, R.domElement);
     C.enableDamping = true; C.dampingFactor = 0.12; C.maxPolarAngle = Math.PI * 0.53; C.minDistance = 250; C.maxDistance = 9000;
-    C.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    C.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+    C.screenSpacePanning = true; C.keyPanSpeed = 24;
+    // trackpad two-finger scroll pans, pinch (ctrl + wheel) and a mouse wheel zoom
+    R.domElement.addEventListener('wheel', (e) => {
+      if (!isTrackpadPan(e)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      C._pan(-e.deltaX, -e.deltaY); C.update();
+    }, { capture: true, passive: false });
+    // arrow keys pan while the 3D view is open (not while typing in a field)
+    window.addEventListener('keydown', (e) => {
+      if (!this.isOpen || e.ctrlKey || e.altKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+      const k = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [1, 0], ArrowRight: [-1, 0] }[e.key]; if (!k) return;
+      if (document.activeElement?.closest?.('.lab-term, .lab-web')) return;
+      e.preventDefault(); e.stopPropagation(); C._pan(k[0] * 40, k[1] * 40); C.update();
+    }, true);
     this.ray = new THREE.Raycaster();
     // my pointer handlers run before OrbitControls' (registered on the canvas first via capture)
     R.domElement.addEventListener('pointerdown', (e) => this.down(e), { capture: true });
@@ -415,6 +429,7 @@ export class Rack3D {
       E.commit();
       return;
     }
+    if (this.panMode || e.shiftKey || e.ctrlKey) return; // OrbitControls pans
     const h = this.pick(e);
     if (!h) return; // orbit
     e.stopImmediatePropagation(); e.preventDefault();
@@ -518,7 +533,7 @@ export class Rack3D {
     this.tip.innerHTML = html; this.tip.hidden = false;
     this.tip.style.left = `${Math.min(r.width - 260, e.clientX - r.left + 16)}px`; this.tip.style.top = `${e.clientY - r.top + 14}px`;
   }
-  hint(t) { this.hintEl.textContent = t || (this.L?.r ? 'Drag to orbit · right-drag pans · wheel zooms · drag a device to another U · drag from a port to another port to patch · pick a part on the left and click a free U' : 'Choose a rack (top bar) to start building — or browse the desk'); }
+  hint(t) { this.hintEl.textContent = t || (this.L?.r ? 'Drag to orbit · right-drag, Shift+drag, two-finger scroll or arrow keys pan · wheel / pinch zooms · drag a device to another U · drag from a port to another port to patch · pick a part on the left and click a free U' : 'Choose a rack (top bar) to start building — or browse the desk'); }
   applySel() {
     for (const o of this.objs.values()) { const s = this.E.sel.has(o.d.id); o.mats[0].emissive?.set(s ? '#1d4fa0' : '#000000'); o.mats[0].emissiveIntensity = s ? 0.55 : 1; }
     for (const c of this.cables || []) { const s = this.E.sel.has(c.userData.link); c.material.emissive.set(s ? '#ffd33a' : '#000'); c.material.emissiveIntensity = s ? 0.6 : 1; }
@@ -569,6 +584,7 @@ export class Rack3D {
       b(this.heat ? 'Heat view: on' : 'Heat view', () => { this.heat = !this.heat; this.renderHud(); }, this.heat ? 'on' : '', 'Colour every device by its temperature'),
       b('Auto-place', () => { const n = autoRack(net); E.app.toast(n ? `Installed ${n} device${n > 1 ? 's' : ''}` : 'Nothing else fits in the rack', n ? 'info' : 'warn'); if (n) E.commit(); }, '', 'Put every rackable device in the rack'),
       b('Auto-cable', () => this.autoCable(), '', 'Patch every unconnected machine into a switch'),
+      b(this.panMode ? '✋ Pan: on' : '✋ Pan', () => { this.panMode = !this.panMode; this.controls.mouseButtons.LEFT = this.panMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; this.renderHud(); }, this.panMode ? 'on' : '', 'Left-drag pans instead of orbiting (also: right-drag, Shift+drag, two-finger scroll or the arrow keys)'),
       b('Reset view', () => this.fitCamera(), '', 'Back to the starting view'),
       b('✕ 2D', () => E.toggle3d(false), '', 'Back to the 2D network diagram'));
     // settings (built once per HUD render so typing is not interrupted)
@@ -582,7 +598,7 @@ export class Rack3D {
   }
   autoCable() {
     const net = this.net, E = this.E;
-    const sw = net.devices.filter((d) => spec(d).managed || d.type === 'uswitch').sort((a, b) => (b.rackU ? 1 : 0) - (a.rackU ? 1 : 0));
+    const sw = net.devices.filter((d) => spec(d).managed || d.type === 'uswitch' || d.type === 'switch25').sort((a, b) => (b.rackU ? 1 : 0) - (a.rackU ? 1 : 0));
     if (!sw.length) { E.app.toast('Add a switch first', 'warn'); return; }
     let n = 0;
     for (const d of net.devices) {

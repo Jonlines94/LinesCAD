@@ -12,7 +12,12 @@ const MONO = 'font-family="Consolas, Menlo, monospace"';
 
 // ================================================================ network hardware
 const PIT = 14, ROWP = 13, SFPW = 20;
-const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'server', 'rackserver', 'switch10', 'patch10']);
+const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'server', 'rackserver', 'switch10', 'patch10', 'poe10', 'switch48', 'aggsw', 'switch25']);
+// custom-drawn rack plates (1U accessories, 1U / 4U servers)
+const PLATE = new Set(['rack1u', 'storage4u', 'pdu', 'pdu10', 'blank', 'blank10', 'cablemgmt', 'fantray', 'fan10']);
+const LIGHT = new Set(['uswitch', 'switch25']);
+// look-alikes drawn with another type's art
+const ALIAS = { pi4: 'pi', ap7: 'ap' };
 const isPatch = (d) => d.type === 'patch' || d.type === 'patch10';
 const SRV = new Set(['server', 'rackserver']);
 
@@ -24,7 +29,7 @@ function panel(d) {
   const sCols = s ? Math.ceil(s / rows) : 0;
   const left = SRV.has(d.type) ? 96 : 44;
   const w = left + portsW + (s ? 12 + sCols * (SFPW + 3) : 0) + 14;
-  const h = SRV.has(d.type) ? 62 : rows === 2 ? 46 : t.ports <= 8 && d.type === 'uswitch' ? 34 : 38;
+  const h = SRV.has(d.type) ? 62 : rows === 2 ? 46 : t.ports <= 8 && LIGHT.has(d.type) ? 34 : 38;
   const x0 = -w / 2 + left, y0 = rows === 2 ? -ROWP / 2 : 0;
   const pos = (p) => {
     if (p <= n) { const i = p - 1, c = rows === 2 ? Math.floor(i / 2) : i, r = rows === 2 ? i % 2 : 0; return [x0 + c * PIT + Math.floor(c / 6) * 6 + PIT / 2, y0 + r * ROWP + (SRV.has(d.type) ? 10 : 2), r === 0 && rows === 2 ? -1 : 1, 'rj45']; }
@@ -38,7 +43,18 @@ function panel(d) {
 export function devGeom(d) {
   const t = spec(d);
   if (RACK.has(d.type)) { const p = panel(d); return { w: p.w, h: p.h, port: p.pos }; }
-  switch (d.type) {
+  switch (ALIAS[d.type] || d.type) {
+    case 'rack1u': return { w: 290, h: 34, port: (n) => [62 + (n - 1) * PIT, 4, 1, 'rj45'] };
+    case 'storage4u': return { w: 290, h: 150, port: (n) => (n <= 2 ? [104 + (n - 1) * PIT, 50, 1, 'rj45'] : [111, 20 - (n - 3) * 14, 1, 'sfp']) };
+    case 'pdu': case 'blank': case 'cablemgmt': case 'fantray': return { w: 290, h: 34 };
+    case 'pdu10': case 'blank10': case 'fan10': return { w: 150, h: 34 };
+    case 'sff': return { w: 110, h: 36, port: () => [40, 7, 1, 'rj45'] };
+    case 'aitower': return { w: 62, h: 116, port: () => [18, 44, 1, 'rj45'] };
+    case 'miniws': return { w: 84, h: 30, port: (n) => (n <= 2 ? [-28 + (n - 1) * PIT, 5, 1, 'rj45'] : [10 + (n - 3) * (SFPW + 3), 5, 1, 'sfp']) };
+    case 'amdmini': return { w: 70, h: 34, port: (n) => [-16 + (n - 1) * PIT, 6, 1, 'rj45'] };
+    case 'fwbox': return { w: 76, h: 30, port: (n) => [-24 + (n - 1) * PIT, 5, 1, 'rj45'] };
+    case 'x86sbc': return { w: 70, h: 40, port: (n) => [-14 + (n - 1) * PIT, 10, 1, 'rj45'] };
+    case 'pikvm': return { w: 56, h: 30, port: () => [14, 6, 1, 'rj45'] };
     case 'internet': return { w: 130, h: 74, port: (n) => [-24 + ((n - 1) % 6) * 10, 30, 1, 'sfp'] };
     case 'modem': return { w: 104, h: 40, port: (n) => (n === 1 ? [30, 6, 1, 'rj45'] : [-30, 6, 1, 'pon']) };
     case 'router': return { w: 156, h: 40, top: 30, port: (n) => [-44 + (n - 1) * (n === t.wanPort ? 1 : 1) * PIT + (n === t.wanPort ? 8 : 0), 4, 1, 'rj45'] };
@@ -82,20 +98,21 @@ export function devArt(d, { ports = new Map(), hi = null } = {}) {
   const outline = hi ? `stroke="${hi}" stroke-width="2.4"` : '';
   const jacks = () => { let m = ''; for (let p = 1; p <= rj45(d) + sfpN(d); p++) { const [x, y, dir, kind] = g.port(p); m += kind === 'rj45' ? jack(x, y, dir, ports.get(p), ports.get(p)?.poe) : cage(x, y, ports.get(p), kind === 'pon'); } return m; };
   const metal = (id, a, b) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
-  switch (d.type) {
-    case 'switch': case 'poeswitch': case 'uswitch': case 'firewall': case 'patch': case 'server': case 'rackserver': case 'switch10': case 'patch10': {
-      const dark = d.type !== 'uswitch' && !isPatch(d);
-      const face = d.type === 'firewall' ? ['#7b1f22', '#4f1214'] : d.type === 'uswitch' ? ['#f1f3f5', '#cfd5db'] : isPatch(d) ? ['#3a3f46', '#24282d'] : ['#3b4148', '#1f2327'];
+  if (PLATE.has(d.type)) return plateArt(d, g, outline, jacks);
+  switch (RACK.has(d.type) ? 'switch' : ALIAS[d.type] || d.type) {
+    case 'switch': {
+      const dark = !LIGHT.has(d.type) && !isPatch(d);
+      const face = d.type === 'firewall' ? ['#7b1f22', '#4f1214'] : LIGHT.has(d.type) ? ['#f1f3f5', '#cfd5db'] : isPatch(d) ? ['#3a3f46', '#24282d'] : ['#3b4148', '#1f2327'];
       const gid = `gm${d.type}`;
-      const ears = RACK.has(d.type) && d.type !== 'uswitch' ? `<rect x="${-w / 2 - 9}" y="${-h / 2}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><rect x="${w / 2 - 1}" y="${-h / 2}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><ellipse cx="${-w / 2 - 4}" cy="${-h / 2 + 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${-w / 2 - 4}" cy="${h / 2 - 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${w / 2 + 4}" cy="${-h / 2 + 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${w / 2 + 4}" cy="${h / 2 - 8}" rx="2" ry="3" fill="#4a5058"/>` : '';
+      const ears = RACK.has(d.type) && !LIGHT.has(d.type) ? `<rect x="${-w / 2 - 9}" y="${-h / 2}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><rect x="${w / 2 - 1}" y="${-h / 2}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><ellipse cx="${-w / 2 - 4}" cy="${-h / 2 + 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${-w / 2 - 4}" cy="${h / 2 - 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${w / 2 + 4}" cy="${-h / 2 + 8}" rx="2" ry="3" fill="#4a5058"/><ellipse cx="${w / 2 + 4}" cy="${h / 2 - 8}" rx="2" ry="3" fill="#4a5058"/>` : '';
       const fg = dark ? '#e9edf1' : '#2b3138';
       let deco = '';
       if (SRV.has(d.type)) for (let i = 0; i < 4; i++) deco += `<rect x="${-w / 2 + 8 + (i % 2) * 40}" y="${-h / 2 + 8 + Math.floor(i / 2) * 24}" width="36" height="20" rx="2" fill="#2a2f35" stroke="#5b636c" stroke-width="0.7"/><rect x="${-w / 2 + 12 + (i % 2) * 40}" y="${-h / 2 + 15 + Math.floor(i / 2) * 24}" width="20" height="2" fill="#5b636c"/><circle cx="${-w / 2 + 38 + (i % 2) * 40}" cy="${-h / 2 + 18 + Math.floor(i / 2) * 24}" r="1.5" fill="#39e66b"/>`;
       if (t.poe) deco += `<text x="${-w / 2 + 6}" y="${h / 2 - 6}" font-size="6.5" font-weight="700" fill="#ff9a3a" ${F}>PoE+</text>`;
       return `<defs>${metal(gid, face[0], face[1])}</defs>${ears}
-        <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${d.type === 'uswitch' ? 5 : 2}" fill="url(#${gid})" ${outline || 'stroke="#15181b" stroke-width="0.8"'}/>
+        <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${LIGHT.has(d.type) ? 5 : 2}" fill="url(#${gid})" ${outline || 'stroke="#15181b" stroke-width="0.8"'}/>
         <rect x="${-w / 2 + 1}" y="${-h / 2 + 1}" width="${w - 2}" height="2" fill="#ffffff" opacity="0.12"/>
-        ${!SRV.has(d.type) ? `<text x="${-w / 2 + 6}" y="${-h / 2 + 11}" font-size="7" font-weight="700" fill="${fg}" opacity="0.9" ${F}>${esc(isPatch(d) ? 'CAT6A' : d.type === 'firewall' ? 'FIREWALL' : `${rj45(d)}-PORT`)}</text>` : ''}
+        ${!SRV.has(d.type) ? `<text x="${-w / 2 + 6}" y="${-h / 2 + 11}" font-size="7" font-weight="700" fill="${fg}" opacity="0.9" ${F}>${esc(isPatch(d) ? 'CAT6A' : d.type === 'firewall' ? 'FIREWALL' : d.type === 'aggsw' ? '10G AGGREGATION' : d.type === 'switch25' ? '2.5G' : `${rj45(d)}-PORT`)}</text>` : ''}
         ${!isPatch(d) ? pwrLed(-w / 2 + (SRV.has(d.type) ? w - 10 : 8), SRV.has(d.type) ? -h / 2 + 8 : h / 2 - (t.poe ? 16 : 8)) : ''}
         ${deco}${jacks()}`;
     }
@@ -165,8 +182,65 @@ export function devArt(d, { ports = new Map(), hi = null } = {}) {
         <circle cx="0" cy="${-h / 2 + 40}" r="6" fill="#2a2e33" stroke="#4a5058"/><path d="M0 ${-h / 2 + 36}v4" stroke="#39e66b" stroke-width="1.6"/>
         ${[0, 1, 2, 3, 4].map((i) => `<rect x="${-w / 2 + 8}" y="${h / 2 - 30 + i * 5}" width="${w - 16}" height="2" fill="#2c3035"/>`).join('')}
         <text x="0" y="${h / 2 - 4}" font-size="6" text-anchor="middle" fill="#9aa2ab" ${F}>UPS</text>`;
+    case 'sff':
+      return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="3" fill="#2b2f34" ${outline || 'stroke="#111316"'}/><rect x="${-w / 2 + 4}" y="${-h / 2 + 4}" width="34" height="5" rx="1" fill="#15171a"/>
+        ${Array.from({ length: 9 }, (_, i) => `<rect x="${-8 + i * 5}" y="${-h / 2 + 5}" width="3" height="${h - 10}" rx="1" fill="#1d2024"/>`).join('')}
+        <circle cx="${-w / 2 + 10}" cy="${h / 2 - 9}" r="4" fill="#3a3f46" stroke="#5b636c"/>${d.on === false ? '' : pwrLed(-w / 2 + 10, h / 2 - 9)}<rect x="${w / 2 - 26}" y="-14" width="7" height="4" fill="#15171a"/><rect x="${w / 2 - 17}" y="-14" width="7" height="4" fill="#15171a"/>${jacks()}`;
+    case 'aitower':
+      return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="4" fill="#1b1d21" ${outline || 'stroke="#08090a"'}/>
+        <rect x="${-w / 2 + 5}" y="${-h / 2 + 6}" width="${w - 10}" height="${h - 30}" rx="3" fill="#24272c"/>
+        ${[0, 1, 2].map((i) => `<circle cx="0" cy="${-h / 2 + 22 + i * 26}" r="11" fill="#121417" stroke="#6d4cff" stroke-width="1.6" opacity="0.95"/><circle cx="0" cy="${-h / 2 + 22 + i * 26}" r="3" fill="#2a2e33"/>`).join('')}
+        <rect x="${-w / 2 + 8}" y="${h / 2 - 20}" width="${w - 16}" height="3" rx="1.5" fill="#6d4cff" opacity="0.8"/>${d.on === false ? '' : pwrLed(-w / 2 + 10, h / 2 - 9)}${jacks()}`;
+    case 'miniws': case 'amdmini': case 'fwbox': case 'pikvm': {
+      const body = d.type === 'fwbox' ? '#3a3f46' : d.type === 'pikvm' ? '#2b4a66' : d.type === 'amdmini' ? '#6d7580' : '#24282d';
+      const fins = d.type === 'fwbox' ? Array.from({ length: 12 }, (_, i) => `<rect x="${-w / 2 + 3 + i * (w - 6) / 12}" y="${-h / 2}" width="${(w - 6) / 24}" height="4" fill="#23272c"/>`).join('') : '';
+      return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${d.type === 'amdmini' ? 7 : 4}" fill="${body}" ${outline || 'stroke="#111316"'}/>${fins}
+        <rect x="${-w / 2 + 3}" y="${-h / 2 + 2}" width="${w - 6}" height="2" rx="1" fill="#fff" opacity="0.14"/>
+        ${d.type === 'pikvm' ? `<rect x="${-w / 2 + 6}" y="-8" width="12" height="7" rx="1" fill="#15171a"/><text x="${-w / 2 + 6}" y="${h / 2 - 4}" font-size="5" fill="#cfe3f5" ${F}>KVM</text>` : ''}
+        ${d.on === false ? '' : pwrLed(w / 2 - 6, -h / 2 + 7)}${jacks()}`;
+    }
+    case 'x86sbc':
+      return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="4" fill="#1d5f8a" ${outline || 'stroke="#0f3550"'}/>
+        <rect x="${-w / 2 + 4}" y="${-h / 2 + 4}" width="22" height="18" rx="1" fill="#8d96a0"/><rect x="${-w / 2 + 6}" y="${-h / 2 + 6}" width="18" height="14" fill="#5b636c"/>
+        <rect x="6" y="${-h / 2 + 5}" width="24" height="5" fill="#1b1d20"/>${d.on === false ? '' : pwrLed(w / 2 - 6, -h / 2 + 6)}${jacks()}`;
     default: return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="6" fill="#ddd"/>`;
   }
+}
+
+// 1U / 4U rack plates: accessories and servers drawn to fit their ears
+function plateArt(d, g, outline, jacks) {
+  const w = g.w, h = g.h, x0 = -w / 2, y0 = -h / 2;
+  const ears = `<rect x="${x0 - 9}" y="${y0}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/><rect x="${w / 2 - 1}" y="${y0}" width="10" height="${h}" rx="1.5" fill="#9aa2ab"/>` +
+    [[x0 - 4, y0 + 8], [x0 - 4, h / 2 - 8], [w / 2 + 4, y0 + 8], [w / 2 + 4, h / 2 - 8]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="2" ry="3" fill="#4a5058"/>`).join('');
+  const body = (a, b) => `<defs><linearGradient id="pl${d.type}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>${ears}<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="url(#pl${d.type})" ${outline || 'stroke="#15181b" stroke-width="0.8"'}/><rect x="${x0 + 1}" y="${y0 + 1}" width="${w - 2}" height="2" fill="#fff" opacity="0.1"/>`;
+  const label = (t, x = x0 + 6, c = '#e9edf1') => `<text x="${x}" y="${y0 + 11}" font-size="7" font-weight="700" fill="${c}" opacity="0.85" ${F}>${t}</text>`;
+  switch (d.type) {
+    case 'rack1u': {
+      let bays = ''; for (let i = 0; i < 8; i++) bays += `<rect x="${x0 + 8 + i * 22}" y="${y0 + 4}" width="19" height="${h - 8}" rx="1.5" fill="#2a2f35" stroke="#5b636c" stroke-width="0.6"/><rect x="${x0 + 11 + i * 22}" y="${y0 + 8}" width="3" height="${h - 16}" fill="#5b636c"/><circle cx="${x0 + 22 + i * 22}" cy="${h / 2 - 7}" r="1.2" fill="#39e66b"/>`;
+      return body('#3b4148', '#1f2327') + bays + pwrLed(w / 2 - 8, y0 + 8) + jacks();
+    }
+    case 'storage4u': {
+      let bays = ''; for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) { const x = x0 + 8 + c * 33, y = y0 + 8 + r * 34; bays += `<rect x="${x}" y="${y}" width="30" height="30" rx="2" fill="#2a2f35" stroke="#5b636c" stroke-width="0.7"/><rect x="${x + 3}" y="${y + 22}" width="20" height="4" rx="1" fill="#5b636c"/><circle cx="${x + 26}" cy="${y + 5}" r="1.3" fill="${(r * 6 + c) < 6 ? '#39e66b' : '#3a3f46'}"/>`; }
+      return body('#353b42', '#1c2024') + bays + label('STORAGE', x0 + 212) + pwrLed(w / 2 - 10, y0 + 8) + jacks();
+    }
+    case 'pdu': case 'pdu10': {
+      const n = d.type === 'pdu' ? 8 : 6; let o = '';
+      for (let i = 0; i < n; i++) { const x = x0 + 40 + i * ((w - 50) / n); o += `<rect x="${x}" y="${y0 + 6}" width="18" height="22" rx="2" fill="#111" stroke="#333" stroke-width="0.6"/><rect x="${x + 7.5}" y="${y0 + 9}" width="3" height="5" fill="#555"/><rect x="${x + 3}" y="${y0 + 18}" width="4" height="3" fill="#555"/><rect x="${x + 11}" y="${y0 + 18}" width="4" height="3" fill="#555"/>`; }
+      return body('#2a2d31', '#16181b') + `<rect x="${x0 + 8}" y="${y0 + 8}" width="20" height="18" rx="2" fill="#b3261e"/><rect x="${x0 + 12}" y="${y0 + 11}" width="12" height="12" rx="1" fill="#e04238"/>` + o;
+    }
+    case 'blank': case 'blank10': {
+      let v = ''; for (let i = 0; i < Math.floor((w - 20) / 9); i++) for (let r = 0; r < 3; r++) v += `<circle cx="${x0 + 12 + i * 9 + (r % 2) * 4.5}" cy="${y0 + 9 + r * 8}" r="2.4" fill="#16181b"/>`;
+      return body('#3a3f46', '#24282d') + v;
+    }
+    case 'cablemgmt':
+      return body('#2a2d31', '#16181b') + `<rect x="${x0 + 10}" y="${y0 + 12}" width="${w - 20}" height="10" rx="3" fill="#0d0e10"/>` + Array.from({ length: 70 }, (_, i) => `<path d="M${x0 + 12 + i * ((w - 24) / 70)} ${y0 + 12}v4M${x0 + 12 + i * ((w - 24) / 70)} ${y0 + 22}v-4" stroke="#3a3f46" stroke-width="1"/>`).join('');
+    case 'fantray': case 'fan10': {
+      const n = 2, r = h / 2 - 3; let f = '';
+      for (let i = 0; i < n; i++) { const cx = x0 + w * (i + 1) / (n + 1); f += `<circle cx="${cx}" cy="0" r="${r}" fill="#121417" stroke="#5b636c"/>${[0, 1, 2, 3].map((k) => `<circle cx="${cx}" cy="0" r="${r * (0.3 + k * 0.22)}" fill="none" stroke="#4a5058" stroke-width="0.8"/>`).join('')}<path d="M${cx - r} 0H${cx + r}M${cx} ${-r}V${r}" stroke="#4a5058" stroke-width="0.8"/>`; }
+      return body('#2f3439', '#1b1e22') + f + pwrLed(w / 2 - 8, y0 + 8, d.on !== false);
+    }
+  }
+  return body('#3a3f46', '#24282d');
 }
 
 // a patch lead between two port positions: drops out of each port, sags in the middle
