@@ -1,8 +1,8 @@
 {
-  "version": "0.14.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.14.0-portable.exe",
-  "sha256": "b0d545be78cc14a7219524e6dd50c247eb4ff893db6df99cb023c19eeff2af94",
-  "size": 115468162,
+  "version": "0.15.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.15.0-portable.exe",
+  "sha256": "650e2001869ec951aed9b9e3b85ffed4ebb9d974dfe8f7d5c981fc768e8026c4",
+  "size": 115490922,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Homelab simulator in Electronics \u2192 Network: plan servers, mini PCs, Pis, NAS and UPSes with real CPUs, RAM, disks and OSes (Proxmox, TrueNAS, Unraid, Ubuntu, pfSense, Home Assistant\u2026), run VMs, LXC and Docker apps, use a terminal and simulated web dashboards (Proxmox, Pi-hole, TrueNAS, router\u2026), see power, UPS runtime, rack layout and a shopping list. Homelab Academy: guided missions and break/fix labs with hints, XP and levels."
+  "notes": "3D rack game: build your homelab in a 3D rack (10-inch or 19-inch), drag parts into U slots, patch cables port to port, power on and watch boot, wall power, temperatures, fan speeds and noise react to load, room and rack panels. Six budget challenges with 1-3 stars."
 }
