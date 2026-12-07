@@ -766,3 +766,80 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .lab-goals.stretch li .chk { color: #e3a21a; }
 .lab-mis-item .xp.stars { color: #e3a21a; font-size: 12px; letter-spacing: 1px; }
 .el-canvas:has(.lab3d:not([hidden])) .lab-mis { top: calc(var(--hud-h, 32px) + 20px); max-height: calc(100% - var(--hud-h, 32px) - 32px); }
+
+/* ---------------------------------------------------------------- house plan */
+.house { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--bg); font-size: 12.5px; }
+.house[hidden] { display: none; }
+.house-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--bg2); flex-wrap: wrap; }
+.house-bar button, .house-bar select { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg2); color: var(--fg); cursor: pointer; font: inherit; }
+.house-bar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.house-bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.house-title { margin-right: 6px; }
+.house-floors { display: flex; gap: 0; margin: 0 6px; }
+.house-floors button { border-radius: 0; margin-left: -1px; }
+.house-floors button:first-child { border-radius: 6px 0 0 6px; }
+.house-floors button:last-child { border-radius: 0 6px 6px 0; }
+.house-floors button.add { color: var(--fg2); }
+.house-sp { flex: 1; }
+.house-main { flex: 1; display: flex; min-height: 0; }
+.house-tray, .house-side { width: 210px; flex: none; overflow: auto; padding: 8px 10px; background: var(--bg2); }
+.house-tray { border-right: 1px solid var(--line); }
+.house-side { width: 250px; border-left: 1px solid var(--line); }
+.house-tray h4, .house-side h4 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg3); }
+.house-tray .note, .house-side .note { margin: 2px 0 6px; color: var(--fg2); line-height: 1.4; }
+.house-tray .note.ok { color: var(--ok); }
+.house-item { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 5px 6px; margin: 2px 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg2); color: var(--fg); cursor: grab; font: inherit; touch-action: none; }
+.house-item:hover { border-color: var(--accent); }
+.house-item svg { flex: none; }
+.house-item span { display: flex; flex-direction: column; min-width: 0; }
+.house-item small { color: var(--fg3); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.house-tpl { display: block; width: 100%; margin: 3px 0; padding: 6px; border: 1px dashed var(--line2); border-radius: 7px; background: none; color: var(--fg); cursor: pointer; font: inherit; }
+.house-ghost { position: fixed; z-index: 1000; pointer-events: none; background: var(--accent); color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+.house-side .row { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+.house-side .row label { width: 70px; color: var(--fg2); flex: none; }
+.house-side .row input, .house-side .row select { flex: 1; min-width: 0; height: 26px; border: 1px solid var(--line2); border-radius: 5px; background: var(--bg2); color: var(--fg); padding: 0 6px; font: inherit; }
+.house-side .row .u { color: var(--fg3); }
+.house-li { display: flex; gap: 6px; align-items: center; padding: 3px 0; }
+.house-li .dot { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.house-li b { margin-left: auto; }
+.house-li small { color: var(--warn); }
+.house-warn { margin: 4px 0; padding: 6px 8px; background: #ffd34d26; border-radius: 6px; line-height: 1.4; }
+.house-help { padding-left: 16px; margin: 4px 0; color: var(--fg2); line-height: 1.4; }
+.house-help li { margin: 3px 0; }
+.house-stage { flex: 1; position: relative; min-width: 0; }
+.house-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: default; touch-action: none; user-select: none; }
+.house-svg.drawing { cursor: crosshair; }
+.house-svg.panning { cursor: grabbing; }
+.house-svg .g0 { stroke: var(--line2); stroke-width: 1; fill: none; opacity: .7; }
+.house-svg .g1 { stroke: var(--line); stroke-width: .6; fill: none; opacity: .6; }
+.house-svg .below { fill: none; stroke: var(--fg3); stroke-width: 1; stroke-dasharray: 4 4; opacity: .5; pointer-events: none; }
+.house-svg .room { stroke: #3a3f47; stroke-width: 4; cursor: move; }
+.house-svg .room.out { stroke-dasharray: 8 5; stroke-width: 2; }
+.house-svg .room.on { stroke: var(--accent); }
+.house-svg .heat rect { opacity: .28; pointer-events: none; }
+.house-svg .rname { font-size: 12.5px; font-weight: 600; fill: #1c2430; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #ffffffb0; stroke-width: 3px; }
+.house-svg .rsize { font-size: 10.5px; fill: #485362; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #ffffffb0; stroke-width: 3px; }
+.house-svg .cab { fill: none; stroke-width: 2.2; opacity: .85; pointer-events: none; }
+.house-svg .cab.wifi { stroke: #7f6df2; stroke-dasharray: 2 5; stroke-linecap: round; }
+.house-svg .cab.bad { stroke: var(--err); }
+.house-svg .cab.stairs { stroke-dasharray: 9 4; }
+.house-svg .cabt { font-size: 10px; fill: var(--fg2); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.house-svg .dev { cursor: grab; }
+.house-svg .dev text { font-size: 10.5px; text-anchor: middle; fill: var(--fg); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.house-svg .dev.on rect { stroke: var(--accent); stroke-width: 3; }
+.house-svg .dev .apring { fill: #7f6df233; stroke: #7f6df2; stroke-width: 1; }
+.house-svg .dev.rack rect { fill: #3b4350; stroke: #1c2026; stroke-width: 1.5; }
+.house-svg .dev.rack.on rect { stroke: var(--accent); stroke-width: 3; }
+.house-svg .handles rect { fill: #fff; stroke: var(--accent); stroke-width: 1.5; }
+.house-svg .h-n, .house-svg .h-s { cursor: ns-resize; } .house-svg .h-e, .house-svg .h-w { cursor: ew-resize; }
+.house-svg .h-nw, .house-svg .h-se { cursor: nwse-resize; } .house-svg .h-ne, .house-svg .h-sw { cursor: nesw-resize; }
+.house-svg .ghost { fill: #2f8cff22; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
+.house-svg .dim path { stroke: var(--accent); stroke-width: 1; fill: none; }
+.house-svg .dim text { font-size: 11px; fill: var(--accent); font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.house-svg .dim text.v { text-anchor: start; dominant-baseline: middle; }
+.house-svg .empty { font-size: 14px; fill: var(--fg3); text-anchor: middle; }
+.house-svg .scale { stroke: var(--fg2); stroke-width: 1.5; fill: none; }
+.house-svg .scalet { font-size: 10.5px; fill: var(--fg2); text-anchor: middle; }
+.house-tip { position: absolute; z-index: 3; pointer-events: none; background: #1c2430e6; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
+.el-canvas:has(.house:not([hidden])) .lab-mis { top: 56px; }
+#elec.house-on > .el-lib, #elec.house-on > .el-props { display: none; }

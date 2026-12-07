@@ -17,6 +17,7 @@ import {
 import { installLab } from './labui.js';
 import { labIssues, isComputer, osOf, apps as labApps, OSES, isOn } from './homelab.js';
 import { labAutoAddress, labNetIssues } from './labnet.js';
+import { houseIssues } from './housemodel.js';
 import { devGeom, devArt, cablePath, cableArt, plugArt, partArt, scopeScreen, netColour } from './elecart.js';
 
 // ================================================================ shared helpers
@@ -102,6 +103,7 @@ export class Electronics {
         group('Plan', btn('params', 'Auto IP', () => this.autoIp(), { title: 'Give every device behind a router an address, mask and gateway' }),
           btn('interference', 'Check', () => this.showIssues(), { title: 'Check ports, cabling limits, PoE budget, IP plan and Internet reachability' })),
         group('Homelab', btn('rack', '3D rack', () => this.toggle3d(), { on: this.is3d, title: 'Build it for real: a 3D rack you fill with parts, patch with cables and power on — watch power, temperatures, fans and noise' }),
+          btn('floorplan', 'House plan', () => this.toggleHouse(), { on: this.isHouse, title: 'Draw your house: rooms and floors, then drag your equipment into each room — see cable runs and Wi-Fi coverage' }),
           btn('home', 'Missions', () => this.openMissions(), { on: !!this._mis && !this._mis.box.hidden, title: 'Homelab Academy: guided lessons and break/fix scenarios with XP' }),
           btn('terminal', 'Terminal', () => this.openTerminalFor(), { title: 'Open a terminal on the selected machine (or the first one): ping, ssh, docker, apt, qm, nslookup…' }),
           btn('search', 'Browser', () => this.openBrowser(this.net.devices.find((x) => this.sel.has(x.id) && isComputer(x))?.id), { title: 'A web browser on a client machine: Proxmox, Pi-hole, TrueNAS, router admin… as served over your simulated network' }),
@@ -689,7 +691,7 @@ export class Electronics {
     if (net) this.netSummary(P); else this.circSummary(P);
   }
 
-  allIssues() { const n = this.net; return [...netIssues(n), ...labIssues(n), ...labNetIssues(n)]; }
+  allIssues() { const n = this.net; return [...netIssues(n), ...labIssues(n), ...labNetIssues(n), ...houseIssues(n)]; }
   issueList(P, issues) {
     P.append(el('h4', { text: issues.length ? `Checks (${issues.filter((i) => i.level !== 'info').length} issues)` : 'Checks' }));
     if (!issues.length) { P.append(el('p', { class: 'note ok', text: '✓ No problems found' })); return; }
