@@ -7,6 +7,7 @@ import { el, isTrackpadPan } from './forms.js';
 import { icon } from './icons.js';
 import { PTYPES, CATALOG, catalogTree, countTree, makePart, sizeOf, termsOf, termPos, WIRE_MM2, WIRE_IZ, WIRE_COLS, M as MOD, coilOf, PV_MODULES } from './powerparts.js';
 import { PowerSim, powerIssues, plcCompile, operatePart, instrument } from './powersim.js';
+import { installPowerMissions } from './powermisui.js';
 import { ART_DEFS, partSvg, termsSvg, wireSvg, wireRoute, autoColour, isControlTerm, live, fmtAmp, wireHex } from './powerart.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -781,7 +782,6 @@ export class PowerUI {
     this._sim = null; this.sel.clear(); this.commit(); this.fit();
   }
   open3d() { this.app.toast('3D cabinet view: coming in the next step', 'info'); }
-  openMissions() { this.app.toast('Panel Academy missions: coming in the next step', 'info'); }
 }
 const sunNow = (S) => { try { const e = S.env; if (e.sun !== 'auto') return +e.sun; const h = e.time ?? 12; return Math.max(0, Math.sin((h - 6) / 12 * Math.PI)) * 1000; } catch { return 0; } };
 
@@ -839,3 +839,4 @@ export function installPower(E) {
     this.pw.ribbon(r, btn, group);
   });
 }
+installPowerMissions(PowerUI);
