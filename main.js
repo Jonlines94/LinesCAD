@@ -1,5 +1,6 @@
 // LinesCAD — Electron main process.
-import { app, BrowserWindow, protocol, ipcMain, dialog, Menu, shell, net } from 'electron';
+import { app, BrowserWindow, protocol, ipcMain, dialog, Menu, shell, net, safeStorage } from 'electron';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -221,6 +222,42 @@ function askOpenLink(raw) {
   if (r === 0) shell.openExternal(u.href);
 }
 ipcMain.on('lcad:open-link', (_e, url) => askOpenLink(url));
+
+// ---- AI design assistant (optional). The user's Anthropic API key is encrypted with the OS
+// (safeStorage: DPAPI on Windows) into userData/ai-key.bin and never sent to the renderer.
+// Requests go from this process to the Claude API only when the user presses Ask.
+const AI_KEY_FILE = () => userFile('ai-key.bin');
+const fromApp = (e) => String(e.senderFrame?.url || '').startsWith('app://lcad/');
+let aiMod = null;
+const ai = () => (aiMod ||= createRequire(import.meta.url)(path.join(APP_DIR, 'ai-main.cjs')));
+async function readKey() {
+  try { const b = await fs.readFile(AI_KEY_FILE()); return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(b) : null; } catch { return null; }
+}
+ipcMain.handle('lcad:ai-status', async (e) => {
+  if (!fromApp(e)) return null;
+  const key = await readKey();
+  return { hasKey: !!key, canStore: safeStorage.isEncryptionAvailable(), hint: key ? `…${key.slice(-4)}` : null, model: 'claude-opus-5-5' };
+});
+ipcMain.handle('lcad:ai-set-key', async (e, key) => {
+  if (!fromApp(e)) return { ok: false, error: 'Not allowed' };
+  const k = String(key || '').trim();
+  if (!/^sk-ant-[A-Za-z0-9_-]{20,250}$/.test(k)) return { ok: false, error: 'That does not look like an Anthropic API key (it starts with sk-ant-).' };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'This computer cannot encrypt the key, so it is not stored.' };
+  await fs.mkdir(app.getPath('userData'), { recursive: true });
+  await fs.writeFile(AI_KEY_FILE(), safeStorage.encryptString(k), { mode: 0o600 });
+  return { ok: true };
+});
+ipcMain.handle('lcad:ai-clear-key', async (e) => { if (!fromApp(e)) return false; await fs.rm(AI_KEY_FILE(), { force: true }); return true; });
+ipcMain.handle('lcad:ai-ask', async (e, req) => {
+  if (!fromApp(e)) return { ok: false, error: 'Not allowed' };
+  const prompt = String(req?.prompt || '').slice(0, 4000).trim();
+  const summary = String(req?.summary || '').slice(0, 200000);
+  const history = Array.isArray(req?.history) ? req.history.slice(-8).map((h) => ({ role: h?.role === 'assistant' ? 'assistant' : 'user', text: String(h?.text || '').slice(0, 4000) })) : [];
+  if (!prompt) return { ok: false, error: 'Type what you want to change.' };
+  const apiKey = await readKey();
+  if (!apiKey) return { ok: false, error: 'No API key set. Add one in Settings → AI assistant.' };
+  try { return await ai().askDesign({ apiKey, prompt, summary, history }); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
 ipcMain.on('lcad:open-external', (_e, url) => { if (/^https:\/\/(github\.com|raw\.githubusercontent\.com)\//.test(String(url))) shell.openExternal(String(url)); });
 ipcMain.handle('lcad:initial-file', () => { const p = pendingOpenPath; pendingOpenPath = null; return p; });
 

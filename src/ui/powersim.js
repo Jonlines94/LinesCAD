@@ -510,7 +510,7 @@ M.mppt = {
 M.battery = {
   model(C) {
     const p = C.p, s = C.s, vn = +p.v || 51.2, lfp = p.chem !== 'AGM lead-acid';
-    s.soc ??= +p.soc ?? 80;
+    s.soc ??= +(p.soc ?? 80);
     const x = clamp(s.soc / 100, 0, 1);
     const voc = vn * (lfp ? 0.94 + 0.1 * x + (x > 0.97 ? 0.05 * (x - 0.97) / 0.03 : 0) - (x < 0.05 ? 0.1 * (0.05 - x) / 0.05 : 0) : 0.96 + 0.1 * x);
     const r = (vn / 12) * (lfp ? 0.0035 : 0.01) * 100 / Math.max(+p.ah || 100, 1);

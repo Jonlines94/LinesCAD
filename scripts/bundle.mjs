@@ -26,6 +26,8 @@ const builds = [
   // The OpenCascade loader uses import.meta.url and a Node-only dynamic import, so the
   // worker is an ES module worker and node:* stays external (never reached in a browser).
   { ...common, entryPoints: [r('src/worker.js')], outfile: r('app/worker.js'), format: 'esm', external: ['node:*'] },
+  // AI assistant, main process only (Electron's Node): the Anthropic SDK bundled in, no node_modules shipped
+  { ...common, platform: 'node', target: 'node20', format: 'cjs', entryPoints: [r('src/main/ai.js')], outfile: r('app/ai-main.cjs'), sourcemap: false },
 ];
 
 fs.mkdirSync(r('app/licenses'), { recursive: true });
