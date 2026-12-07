@@ -8,6 +8,7 @@ import { icon } from './icons.js';
 import { PTYPES, CATALOG, catalogTree, countTree, makePart, sizeOf, termsOf, termPos, WIRE_MM2, WIRE_IZ, WIRE_COLS, M as MOD, coilOf, PV_MODULES } from './powerparts.js';
 import { PowerSim, powerIssues, plcCompile, operatePart, instrument } from './powersim.js';
 import { installPowerMissions } from './powermisui.js';
+import { installCabinet3D } from './cab3d.js';
 import { ART_DEFS, partSvg, termsSvg, wireSvg, wireRoute, autoColour, isControlTerm, live, fmtAmp, wireHex } from './powerart.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -81,7 +82,7 @@ export class PowerUI {
     this.ensureLoop();
   }
   deactivate() { this.root.hidden = true; this.E.root.classList.remove('pw-on'); this.mis?.close?.(); this.c3d?.close?.(); }
-  refresh() { if (!this.active || this._noRender) return; this.sim; this.sim.step(0.001); this.render(); this.renderProps(); }
+  refresh() { this.c3d?.refresh?.(); if (!this.active || this._noRender) return; this.sim; this.sim.step(0.001); this.render(); this.renderProps(); }
 
   onSimEvent(e) {
     const p = this.byId(e.part); if (!p) return;
@@ -781,7 +782,6 @@ export class PowerUI {
     const doc = examplePanel(); d.parts = doc.parts; d.wires = doc.wires; d.env = doc.env;
     this._sim = null; this.sel.clear(); this.commit(); this.fit();
   }
-  open3d() { this.app.toast('3D cabinet view: coming in the next step', 'info'); }
 }
 const sunNow = (S) => { try { const e = S.env; if (e.sun !== 'auto') return +e.sun; const h = e.time ?? 12; return Math.max(0, Math.sin((h - 6) / 12 * Math.PI)) * 1000; } catch { return 0; } };
 
@@ -840,3 +840,4 @@ export function installPower(E) {
   });
 }
 installPowerMissions(PowerUI);
+installCabinet3D(PowerUI);
