@@ -1,8 +1,8 @@
 {
-  "version": "0.20.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.20.0-portable.exe",
-  "sha256": "c83d3ab6e06af6a965a2e1dc342b083f27697a0b6a5c6fa0de0f90c1c54be8ba",
-  "size": 115575993,
+  "version": "0.21.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.0-portable.exe",
+  "sha256": "c76aeca495152f7784adc79d6e504386ab8ebc38f0d4167eb8ad090004cfa1b0",
+  "size": 115790540,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Homelab: 23 new installer jobs from apprentice to professional (first call-out to a full new-build); installer tools on any PC \u2014 Net Scan (IP scanner), PacketScope (packet capture) and Device Finder (find, activate and re-address cameras); new cameras arrive on their factory address with no password; camera and NVR web pages; nmap, arp-scan, arp -a and tcpdump in the terminal; IP boxes no longer lose the cursor while typing."
+  "notes": "Platform update: new Home and 8-section navigation with Create & Learn / Professional modes; electrical switchboards and control panels up to 1000 V with generators and solar, live simulation, a 3D cabinet and 19 Panel Academy missions; 23 calculators; a Product Library with supplier import and compare; project details, whole-project parts list, backups and file upgrade; 11 guided 3D design lessons; optional AI design assistant (your own Anthropic API key, changes previewed before applying)."
 }
