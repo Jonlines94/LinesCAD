@@ -12,6 +12,7 @@ import { labAutoAddress, hosts } from './labnet.js';
 import { LabShell } from './labcli.js';
 import { installAcademy } from './labacademy.js';
 import { installDesk } from './labdesk.js';
+import { installTools } from './labtools.js';
 import { HousePlan } from './labhouse.js';
 import { Rack3D } from './rack3d.js';
 
@@ -31,6 +32,7 @@ export function installLab(E) {
   const P = E.prototype;
   installAcademy(E);
   installDesk(E);
+  installTools(E);
 
   // ------------------------------------------------------------ 3D rack (game view)
   P.toggle3d = function (on = !this.is3d) {
@@ -145,7 +147,7 @@ export function installLab(E) {
     if (term) {
       const acts = el('div', { class: 'el-actions' }, btn('Open terminal', () => this.openTerminal(d.id), 'primary', 'A shell on this machine: ping, ssh, docker, apt, qm…'));
       const client = isComputer(d) && osOf(d) && !OSES[osOf(d)].roles.includes('router');
-      if (client) acts.append(btn('Open browser', () => this.openBrowser(d.id), '', 'A web browser on this machine — reach the web UIs of your lab'));
+      if (client) acts.append(btn('Open browser', () => this.openBrowser(d.id), '', 'A web browser on this machine — reach the web UIs of your lab'), btn('Installer tools', () => this.openTool(d.id, 'find'), '', 'Net Scan, PacketScope and Device Finder on this machine — find devices and set up cameras'));
       if (t.l3 && d.ip) acts.append(btn('Admin page', () => this.openBrowser(null, `http://${d.ip}`), '', 'The router\'s web admin, from a client'));
       Pn.append(acts);
     }

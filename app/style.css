@@ -686,6 +686,15 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .wf { display: grid; grid-template-columns: 130px 1fr auto; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; color: #475569; }
 .wf.col { grid-template-columns: 1fr; gap: 3px; }
 .wf input, .wf select, .wf textarea, .wbar select { border: 1px solid #c3ccd6; border-radius: 5px; padding: 4px 6px; font: 12px system-ui, sans-serif; color: #1d2530; background: #fff; }
+.whead.cam { background: #2b2f36; border-bottom: 3px solid #c8102e; }
+.wnote { font-size: 11.5px; color: #64748b; margin: 6px 0; } .wnote.bad { color: #b42318; } .wnote.good { color: #157347; }
+.wtabs { border-bottom: 1px solid #d6dde5; padding-bottom: 6px; margin-bottom: 8px; }
+.wcam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.wcam-view { position: relative; aspect-ratio: 16 / 9; background: linear-gradient(160deg, #3c4a3a, #1d2520 60%, #2a3330); border-radius: 4px; color: #e8f0e8; font: 11px Consolas, monospace; overflow: hidden; }
+.wcam-view::after { content: ''; position: absolute; inset: 55% 0 0; background: repeating-linear-gradient(90deg, #26302a 0 18px, #313c35 18px 36px); opacity: 0.8; }
+.wcam-view span { position: absolute; left: 6px; top: 5px; z-index: 1; } .wcam-view b { position: absolute; right: 6px; bottom: 5px; z-index: 1; color: #ff6b6b; font-weight: 600; }
+.wcam-view.off { background: #111; } .wcam-view.off::after { display: none; } .wcam-view.off b { left: 0; right: 0; top: 45%; text-align: center; color: #aaa; }
+.wcam-view.big { max-width: 560px; margin-bottom: 8px; }
 .wf textarea { font-family: Consolas, Menlo, monospace; resize: vertical; }
 .wrow { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #eef1f4; }
 .wrow span:not(.wdot):not(.wstate) { flex: 1; }
@@ -913,3 +922,43 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .house3d-seg button, .house3d-btn { background: none; border: 0; border-left: 1px solid #dde3ea; padding: 5px 9px; cursor: pointer; font: inherit; color: #1d2530; }
 .house3d-seg button.on { background: #2f6fd0; color: #fff; }
 .house3d-btn { background: rgba(255,255,255,.92); border: 1px solid #c3ccd6; border-radius: 7px; font-size: 12px; }
+
+/* installer tools: Net Scan, PacketScope, Device Finder */
+.lab-tool { position: absolute; left: 380px; top: 40px; width: min(860px, calc(100% - 400px)); height: min(520px, calc(100% - 60px)); min-width: 420px; min-height: 240px; display: flex; flex-direction: column; background: #f6f8fa; color: #1d2530; border: 1px solid #b9c2cc; border-radius: 9px; box-shadow: 0 14px 44px rgba(0,0,0,.35); z-index: 6; overflow: hidden; resize: both; font: 12px system-ui, "Segoe UI", sans-serif; }
+.lab-tool[hidden] { display: none; }
+.lab-tool-h { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #263241; color: #dfe6ee; cursor: move; user-select: none; }
+.lab-tool-tab { background: transparent; border: 1px solid transparent; color: #c5cfdb; border-radius: 5px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+.lab-tool-tab.on { background: #f6f8fa; color: #1d2530; }
+.lab-tool-tab:hover:not(.on) { border-color: #4a5a6e; }
+.lab-tool-who { flex: 1; text-align: right; font-size: 11px; color: #9fb0c3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lab-tool-h .lab-x { color: #9fb0c3; }
+.lab-tool-b { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px; overflow: auto; }
+.lab-tool-col { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+.lab-tool-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lab-tool-bar input { flex: 1; min-width: 140px; }
+.lab-tool input[type=text], .lab-tool input[type=password] { border: 1px solid #c3ccd6; border-radius: 5px; padding: 4px 6px; font: 12px system-ui, sans-serif; background: #fff; color: #1d2530; }
+.lab-tool button { border: 1px solid #b9c3ce; background: #fff; color: #1d2530; border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.lab-tool button.primary { background: #2563eb; border-color: #1d4fc4; color: #fff; }
+.lab-tool button.danger { background: #c0392b; border-color: #9c2b20; color: #fff; }
+.lab-tool button.mini { padding: 1px 7px; font-size: 11px; }
+.lab-tool .lab-tool-h button.lab-x { background: transparent; border: 0; }
+.lab-tool-note { margin: 2px 0; color: #5b6878; font-size: 11.5px; } .lab-tool-note.bad { color: #b42318; } .lab-tool-note.good { color: #157347; }
+.lab-tool-t { width: 100%; border-collapse: collapse; font-size: 11.5px; background: #fff; }
+.lab-tool-t th { position: sticky; top: 0; background: #e6ebf0; text-align: left; font-weight: 600; padding: 3px 6px; border-bottom: 1px solid #c9d1da; white-space: nowrap; }
+.lab-tool-t td { padding: 2px 6px; border-bottom: 1px solid #eef1f4; white-space: nowrap; }
+.lab-tool-t tr:hover td { background: #eef4ff; cursor: default; }
+.lab-tool-t tr.sel td { background: #cfe0ff; } .lab-tool-t tr.bad td { color: #b42318; } .lab-tool-t tr.warn td:first-child { color: #b45309; font-weight: 600; }
+.lab-tool .mono { font-family: Consolas, Menlo, monospace; }
+.lab-tool-t.pk td { font-family: Consolas, Menlo, monospace; font-size: 11px; }
+.lab-tool-t.pk td:last-child { white-space: normal; }
+.lab-tool-t.pk tr.p-arp td { background: #faf0d7; } .lab-tool-t.pk tr.p-wsdiscovery td { background: #e4f3e4; } .lab-tool-t.pk tr.p-dhcp td { background: #e3ecfa; }
+.lab-tool-t.pk tr.p-mdns td, .lab-tool-t.pk tr.p-ssdp td { background: #f1e8f8; } .lab-tool-t.pk tr.p-lldp td { background: #eceff2; } .lab-tool-t.pk tr.sel td { background: #9ec2ff; }
+.lab-tool-scroll { flex: 1; min-height: 80px; overflow: auto; border: 1px solid #c9d1da; background: #fff; }
+.lab-tool-detail { flex: 0 0 auto; max-height: 30%; overflow: auto; border: 1px solid #c9d1da; background: #fff; padding: 5px 8px; font-size: 11.5px; }
+.lab-tool-detail p { margin: 3px 0 0; color: #374151; }
+.lab-tool-form { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid #d6dde5; padding-top: 6px; }
+.lab-tool-form label { display: grid; grid-template-columns: 120px minmax(0, 260px) auto; align-items: center; gap: 6px; }
+.lab-tool-form label span { color: #475569; }
+.lab-tool-b > .lab-tool-col > .lab-tool-t, .lab-tool-b > .lab-tool-col > table { flex: 0 0 auto; }
+.lab-desk-icons { flex-wrap: wrap; align-content: flex-start; }
+.desk-on .lab-tool { min-width: 0; min-height: 0; border-radius: 4px; resize: none; }

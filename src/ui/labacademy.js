@@ -8,6 +8,7 @@ import {
 } from './homelab.js';
 import { hosts, reach, resolverOf, ADS, labAutoAddress, parseForwards } from './labnet.js';
 import { browse, webPorts, urlFor, parseUrl } from './labweb.js';
+import { needsActivation, activate, checkPassword, setCamNet, macOf as camMac, isCam, passwordProblem } from './labscan.js';
 import { MISSIONS, missionById, evalMission, startMission, loadProgress, saveProgress, progressInfo, fullLab, starXp } from './labmissions.js';
 
 const stop = (inp) => { inp.addEventListener('keydown', (e) => e.stopPropagation()); return inp; };
@@ -441,6 +442,49 @@ const PAGES = {
       card('', el('p', { text: `${a.label} is running in ${w?.kind === 'docker' ? 'a Docker container' : w?.kind === 'addon' ? 'a Home Assistant add-on' : 'a service'} on ${T.wl ? `${T.name} (${T.wl.kind === 'vm' ? 'VM' : 'LXC'} on ${T.dev.name})` : T.name}.` }),
         kv([['Address', `${T.ip}:${r.u.port}`], ['Image', a.image || '—'], ['Memory', fmtGB(+(w?.ram ?? a.ram ?? 0))], ['Disk', `${w?.disk ?? a.disk ?? 0} GB`]]),
         el('div', { class: 'wlogin' }, el('input', { type: 'text', placeholder: 'Username', disabled: true }), el('input', { type: 'password', placeholder: 'Password', disabled: true }), el('button', { class: 'wbtn primary', text: 'Sign in', disabled: true }))));
+  },
+  // an IP camera's / NVR's own web page: activation on first visit, sign in, live view, network settings
+  camera(r, W) {
+    const T = r.target, d = T.dev, isNvr = d.type === 'nvr';
+    const root = el('div', { class: 'wcam' }, appHead(`${isNvr ? 'Vistacam NVR' : 'Vistacam'} — ${d.name}`, `${spec(d).label} · ${T.ip}`, 'cam'));
+    const pw = () => stop(el('input', { type: 'password', placeholder: 'Password' }));
+    if (needsActivation(d)) {
+      const a = pw(), b = stop(el('input', { type: 'password', placeholder: 'Confirm password' })), hint = el('p', { class: 'wnote', text: 'At least 8 characters, letters and numbers. Write it down — the customer will need it, and a forgotten camera password means a factory reset.' });
+      const go = () => this.webDo(() => { if (a.value !== b.value) throw new Error('The passwords do not match'); activate(d, a.value); (W.camAuth ||= new Set()).add(d.id); });
+      b.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      a.addEventListener('input', () => { const p = passwordProblem(a.value); hint.textContent = a.value ? (p ? `Weak — ${p}` : 'Strong password ✓') : hint.textContent; hint.className = 'wnote ' + (a.value ? (p ? 'bad' : 'good') : ''); });
+      root.append(card('Activation', el('p', { text: 'This device is not activated. Create the admin password to activate it.' }), el('label', { class: 'wf' }, el('span', { text: 'User name' }), el('input', { type: 'text', value: 'admin', disabled: true })), el('label', { class: 'wf' }, el('span', { text: 'Password' }), a), el('label', { class: 'wf' }, el('span', { text: 'Confirm' }), b), hint, el('div', { class: 'wbar' }, btn('Activate', go, 'wbtn primary'))));
+      return root;
+    }
+    if (!(W.camAuth ||= new Set()).has(d.id)) {
+      const a = pw(), go = () => { if (!checkPassword(d, a.value)) { this.app.toast('Wrong user name or password', 'error'); return; } W.camAuth.add(d.id); this.webRender(); };
+      a.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      root.append(card('Sign in', el('div', { class: 'wlogin' }, el('input', { type: 'text', value: 'admin', disabled: true }), a, btn('Login', go, 'wbtn primary'))));
+      return root;
+    }
+    const tab = W.camTab || 'live', tabs = el('div', { class: 'wbar wtabs' });
+    for (const [k, l] of [['live', 'Live view'], ['net', 'Network'], ['info', 'Device info']]) tabs.append(btn(l, () => { W.camTab = k; this.webRender(); }, 'wbtn' + (tab === k ? ' primary' : '')));
+    root.append(tabs);
+    if (tab === 'live') {
+      if (isNvr) {
+        const H = hosts(this.net), cams = H.filter((h) => isCam(h.dev) && h.dev.type !== 'nvr' && h.ip);
+        const grid = el('div', { class: 'wcam-grid' });
+        cams.slice(0, 8).forEach((h, i) => { const ok = reach(this.net, T, h.ip, { port: 554 }, H).ok && !needsActivation(h.dev); grid.append(el('div', { class: 'wcam-view' + (ok ? '' : ' off') }, el('span', { text: `D${i + 1} ${h.name}` }), el('b', { text: ok ? '' : needsActivation(h.dev) ? 'Not activated' : 'No video — not reachable' }))); });
+        root.append(card(`Channels (${Math.min(8, cams.length)} of 8)`, cams.length ? grid : el('p', { text: 'No cameras with an address on the network yet.' })));
+      } else root.append(card('', el('div', { class: 'wcam-view big' }, el('span', { text: `${d.name}  ${new Date().toISOString().slice(0, 10)}` }), el('b', { text: '● LIVE (simulated)' })), kv([['Stream', `rtsp://${T.ip}:554/Streaming/Channels/101`], ['Resolution', d.type === 'doorbell' ? '2560 × 1920' : '2688 × 1520 @ 25 fps']])));
+    } else if (tab === 'info') {
+      root.append(card('Device information', kv([['Model', spec(d).label], ['Device name', d.name], ['MAC address', camMac(T)], ['Firmware', `V5.${d.id.length % 8}.${d.type.length} (simulated)`], ['Ports', 'HTTP 80 · RTSP 554 · SDK 8000']])));
+    } else {
+      const f = { dhcp: d.addr === 'dhcp', ip: d.ip || '', prefix: d.prefix || 24, gw: d.gw || '', dns: d.dns || '' };
+      const inp = (k, ph) => { const x = stop(el('input', { type: 'text', value: f[k], placeholder: ph })); x.addEventListener('input', () => { f[k] = x.value; }); return x; };
+      const dh = stop(el('input', { type: 'checkbox', checked: f.dhcp || null })); dh.addEventListener('change', () => { f.dhcp = dh.checked; });
+      root.append(card('TCP/IP', el('label', { class: 'wf' }, el('span', { text: 'DHCP' }), dh),
+        el('label', { class: 'wf' }, el('span', { text: 'IPv4 address' }), inp('ip', '192.168.1.64')), el('label', { class: 'wf' }, el('span', { text: 'Prefix (/24 = 255.255.255.0)' }), inp('prefix', '24')),
+        el('label', { class: 'wf' }, el('span', { text: 'Default gateway' }), inp('gw', '192.168.1.1')), el('label', { class: 'wf' }, el('span', { text: 'DNS server' }), inp('dns', '')),
+        el('p', { class: 'wnote', text: 'Pick a free address in the customer\'s subnet with their router as the gateway. After saving, the camera moves to the new address — this page stops answering, so open the new address.' }),
+        el('div', { class: 'wbar' }, btn('Save', () => this.webDo(() => { const was = d.ip; setCamNet(d, f); if (f.dhcp) labAutoAddress(this.net); if (!f.dhcp && d.ip !== was) { this.app.toast(`Camera now at ${d.ip} — open http://${d.ip}`); } }), 'wbtn primary'))));
+    }
+    return root;
   },
   generic(r) { return el('div', { class: 'wapp' }, appHead(r.title, `${r.target.name} · port ${r.u.port}`, 'ap'), card('', el('p', { text: `${r.svc?.what || 'A web page'} served by ${r.target.name}.` }))); },
 };

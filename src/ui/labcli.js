@@ -8,6 +8,7 @@ import {
   envOs, envPkgs, appByImage, appPorts, osCheck, fmtGB, fmtTB, nextVmid, children,
 } from './homelab.js';
 import { hosts, hostByKey, reach, resolve, resolverOf, fam, WEB, labAutoAddress } from './labnet.js';
+import { scan, segment, capture, matchFilter, parseCidr, subnetOf, macOf as macOfH, vendorOf } from './labscan.js';
 
 const WHY = '\u21b3 ';
 const pad = (s, n) => String(s).padEnd(n);
@@ -222,6 +223,7 @@ export class LabShell {
     const h = this.host; cmd = cmd.toLowerCase();
     switch (cmd) {
       case 'help': return ['ipconfig [/all|/release|/renew]  ping  tracert  nslookup  curl  ssh  hostname  whoami  systeminfo  shutdown /s  cls  exit',
+        'finding devices:  arp -a  ·  nmap -sn 192.168.1.0/24 (ping sweep)  ·  nmap 192.168.1.64 (open ports)',
         'static IP:  netsh interface ip set address "Ethernet" static 192.168.1.60 255.255.255.0 192.168.1.1',
         '            netsh interface ip set dns "Ethernet" static 192.168.1.1     (… dhcp to go back to DHCP)',
         'PowerShell: New-NetIPAddress -InterfaceAlias Ethernet -IPAddress 192.168.1.60 -PrefixLength 24 -DefaultGateway 192.168.1.1',
@@ -240,6 +242,9 @@ export class LabShell {
       case 'whoami': return `${h.host}\\${this.user}`.toLowerCase();
       case 'systeminfo': { const r = h.wl ? null : resources(h.dev); return `Host Name:                 ${h.host.toUpperCase()}\nOS Name:                   ${OSES[h.osKey].label}\nOS Version:                ${OSES[h.osKey].kernel}\nProcessor(s):              ${r ? r.chip.label : `${h.wl.cpu} vCPU`}\nTotal Physical Memory:     ${(r ? r.ram : h.wl.ram) * 1024} MB`; }
       case 'shutdown': if (h.wl) h.wl.running = false; else h.dev.on = false; this.changed(); this.closed = true; return 'Shutting down…';
+      case 'arp': return this.arpTable(true);
+      case 'nmap': return this.nmap(argv);
+      case 'tcpdump': case 'arp-scan': case 'wireshark': return `'${cmd}' is not recognized as an internal or external command,\noperable program or batch file.\n${WHY}on Windows use the desktop apps: Net Scan, PacketScope (packet capture) and Device Finder (cameras)`;
       default: { const r = this.psCmd(cmd, argv); if (r != null) return r; }
         return `'${cmd}' is not recognized as an internal or external command,\noperable program or batch file.`;
     }
@@ -260,6 +265,7 @@ export class LabShell {
           spec(d).l3 ? 'forwards: portfwd list · portfwd add 443 192.168.1.20 · portfwd del N' : '',
           spec(d).managed ? 'VLANs:    vlan show · vlan access <port|device> 20' : ''].filter(Boolean).join('\n')
         : ['network:  ip a · ip route · ping · traceroute · nslookup / dig / host · curl · nc -zv · ssh',
+          'finding:  arp -a · ip neigh · nmap -sn 192.168.1.0/24 · nmap 192.168.1.64 · sudo arp-scan --localnet · sudo arp-scan 192.168.1.0/24 · sudo tcpdump [-c 20] [arp|dhcp|onvif]',
           `static:   sudo ip addr add 192.168.1.50/24 dev ${this.nic} · sudo ip route add default via 192.168.1.1 · echo "nameserver 192.168.1.1" | sudo tee /etc/resolv.conf`,
           `          sudo nmcli con mod "${h.wl ? this.nic : 'Wired connection 1'}" ipv4.method manual ipv4.addresses 192.168.1.50/24 ipv4.gateway 192.168.1.1 ipv4.dns 192.168.1.1 · sudo nmcli con up "${h.wl ? this.nic : 'Wired connection 1'}"`,
           `          sudo netplan set ethernets.${this.nic}.addresses=[192.168.1.50/24] · sudo netplan apply   (also ifconfig ${this.nic} IP netmask MASK · route add default gw IP)`,
@@ -278,7 +284,11 @@ export class LabShell {
       case 'nc': case 'ncat': case 'telnet': return this.nc(cmd === 'telnet' ? ['nc', ...argv.slice(1)] : argv);
       case 'ssh': return this.ssh(argv);
       case 'open': case 'firefox': case 'xdg-open': return this.browse(argv);
-      case 'ip': return argv.length >= 3 && (['add', 'del', 'delete', 'flush', 'replace', 'change'].includes(argv[2]) || /^l/.test(argv[1])) ? this.ipSet(argv, router) : this.ipCmd(argv, router);
+      case 'nmap': return router ? `${cmd}: command not found` : this.nmap(argv);
+      case 'arp-scan': return router ? `${cmd}: command not found` : this.arpScan(argv);
+      case 'tcpdump': return router ? `${cmd}: command not found` : this.tcpdump(argv);
+      case 'ip': if (/^n/.test(argv[1] || '') && !router) return this.arpTable(false, true);
+        return argv.length >= 3 && (['add', 'del', 'delete', 'flush', 'replace', 'change'].includes(argv[2]) || /^l/.test(argv[1])) ? this.ipSet(argv, router) : this.ipCmd(argv, router);
       case 'ifconfig': return argv.length >= 3 ? this.ifconfigSet(argv) : this.ipCmd(argv, router);
       case 'route': return this.routeSet(argv);
       case 'resolvectl': return this.resolvectl(argv);
@@ -293,7 +303,7 @@ export class LabShell {
       case 'pwd': return this.user === 'root' ? '/root' : `/home/${this.user}`;
       case 'ls': return router ? '' : (envPkgs(d, parent).includes('docker') ? 'docker-compose.yml' : '');
       case 'leases': case 'arp': {
-        if (!router) return `${cmd}: command not found`;
+        if (!router) return cmd === 'arp' ? this.arpTable(false) : `${cmd}: command not found`;
         const rows = this.H.filter((x) => x.ip && x.key !== h.key && x.gw === h.ip);
         return rows.length ? rows.map((x) => `${pad(x.ip, 16)}${pad(macOf(x.key), 19)}${x.host}`).join('\n') : '(no clients)';
       }
@@ -335,6 +345,61 @@ export class LabShell {
   // What the terminal changes: the VM/container itself, or the device. addr = 'manual' (typed in;
   // Auto IP leaves it alone) or 'dhcp' (asks the router for a lease).
   get cfgObj() { const h = this.host; return h.wl || h.dev; }
+  // ---------------------------------------------------------------- finding devices (installer tools)
+  arpTable(win, neigh) {
+    const S = this.host, H = this.H;
+    if (!S.ip) return win ? 'No ARP Entries Found.' : '';
+    const rows = segment(this.net, S, H).filter((x) => x.ip && sameNet(x.ip, S.ip, S.prefix));
+    if (win) return rows.length ? `\nInterface: ${S.ip} --- 0x7\n  Internet Address      Physical Address      Type\n${rows.map((x) => `  ${pad(x.ip, 22)}${pad(macOfH(x).replace(/:/g, '-'), 22)}dynamic`).join('\n')}\n  ${pad(S.ip.replace(/\.\d+$/, '.255'), 22)}${pad('ff-ff-ff-ff-ff-ff', 22)}static` : 'No ARP Entries Found.';
+    if (!rows.length) return '';
+    return rows.map((x) => neigh ? `${x.ip} dev ${this.nic} lladdr ${macOfH(x)} REACHABLE` : `${x.host} (${x.ip}) at ${macOfH(x)} [ether] on ${this.nic}`).join('\n') + `\n${WHY}the ARP table only lists devices on your own subnet that this machine has talked to`;
+  }
+  nmap(argv) {
+    const S = this.host, sn = argv.includes('-sn') || argv.includes('-sP'), tgt = argv.slice(1).filter((a) => !a.startsWith('-')).pop();
+    if (!tgt) return 'Nmap 7.94 ( simulated )\nUsage: nmap [Scan Type(s)] [Options] {target specification}\n  nmap -sn 192.168.1.0/24   ping sweep — which addresses answer\n  nmap 192.168.1.64         which ports are open';
+    const cidr = tgt.includes('/') ? tgt : `${tgt}/32`, C = parseCidr(cidr);
+    if (!C) return `Failed to resolve "${tgt}".\nWARNING: No targets were specified, so 0 hosts scanned.`;
+    const r = scan(this.net, S, cidr, this.H);
+    if (!r.ok) return `nmap: ${r.why}`;
+    const name = { 22: 'ssh', 53: 'domain', 80: 'http', 443: 'https', 554: 'rtsp', 8000: 'http-alt', 631: 'ipp', 9100: 'jetdirect', 445: 'microsoft-ds', 3389: 'ms-wbt-server', 8006: 'wpl-analytics', 8080: 'http-proxy', 8123: 'polipo', 5000: 'upnp', 9443: 'tungsten-https', 1883: 'mqtt', 8008: 'http' };
+    const out = [`Starting Nmap 7.94 ( simulated ) — ${r.count} address${r.count > 1 ? 'es' : ''}`];
+    for (const x of r.rows) {
+      out.push(`Nmap scan report for ${x.name ? `${x.name} (${x.ip})` : x.ip}`, `Host is up (${(Math.max(0.0002, x.ms / 1000)).toFixed(4)}s latency).`);
+      if (!sn) { const ps = x.ports; if (ps.length) { out.push('PORT     STATE SERVICE'); for (const p of ps) out.push(`${pad(p + '/tcp', 9)}open  ${name[p] || 'unknown'}`); } else out.push('All 1000 scanned ports are filtered'); }
+      if (x.mac && !x.self) out.push(`MAC Address: ${x.mac.toUpperCase()} (${x.vendor})`);
+      if (x.conflict) out.push(`${WHY}more than one device answered on ${x.ip} — an IP address conflict`);
+    }
+    out.push(`Nmap done: ${r.count} IP address${r.count > 1 ? 'es' : ''} (${r.rows.length} host${r.rows.length === 1 ? '' : 's'} up) scanned in ${(0.4 + r.count * 0.009 + (sn ? 0 : r.rows.length * 1.2)).toFixed(2)} seconds`);
+    if (!r.rows.length && S.ip && !C.has(S.ip)) out.push(`${WHY}${r.cidr} is not this machine's subnet (${subnetOf(S)}), so pings need a router to get there. A new camera sits on its factory address with no gateway — find it at layer 2 with arp-scan ${r.cidr} or the Device Finder.`);
+    return out.join('\n');
+  }
+  arpScan(argv) {
+    const S = this.host;
+    if (!this.root()) return 'You need to be root to run arp-scan (try sudo arp-scan …)';
+    const tgt = argv.slice(1).filter((a) => !a.startsWith('-')).pop(), local = !tgt || argv.includes('--localnet') || argv.includes('-l');
+    const cidr = local ? subnetOf(S) : tgt, C = parseCidr(cidr.includes('/') ? cidr : cidr + '/32');
+    if (!C) return `arp-scan: ${tgt}: invalid target`;
+    const rows = segment(this.net, S, this.H).filter((x) => x.ip && C.has(x.ip));
+    const dup = new Map(); for (const x of rows) dup.set(x.ip, (dup.get(x.ip) || 0) + 1);
+    return [`Interface: ${this.nic}, type: EN10MB, MAC: ${macOfH(S)}, IPv4: ${S.ip || '(none)'}`, `Starting arp-scan 1.10.0 (simulated) with ${2 ** (32 - C.pre)} hosts`,
+      ...rows.map((x) => `${pad(x.ip, 16)}${pad(macOfH(x), 19)}${vendorOf(x.dev, x.wl)}${dup.get(x.ip) > 1 ? ' (DUP: 2)' : ''}`), '',
+      `Ending arp-scan: ${2 ** (32 - C.pre)} hosts scanned. ${rows.length} responded`,
+      ...(local ? [] : [`${WHY}ARP works at layer 2, so devices on the same cable / switch answer even when their address is in another subnet`])].join('\n');
+  }
+  tcpdump(argv) {
+    const S = this.host;
+    if (!this.root()) return 'tcpdump: enp1s0: You don\'t have permission to capture on that device (try sudo)';
+    const ci = argv.indexOf('-c'), n = ci > 0 ? Math.max(1, +argv[ci + 1] || 20) : 20;
+    const skip = new Set(ci > 0 ? [ci, ci + 1] : []);
+    const ii = argv.indexOf('-i'); if (ii > 0) { skip.add(ii); skip.add(ii + 1); }
+    const f = argv.filter((a, i) => i > 0 && !skip.has(i) && !a.startsWith('-')).join(' ');
+    const t0 = (this._capT = (this._capT || 0) + 37);
+    const pk = capture(this.net, S, t0, t0 + 300, this.H).filter((p) => matchFilter(p, f)).slice(0, n);
+    const ts = (t) => { const s = 36000 + t; return `${String(Math.floor(s / 3600) % 24).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${(s % 60).toFixed(6).padStart(9, '0')}`; };
+    return [`tcpdump: verbose output suppressed, use -v for full protocol decode`, `listening on ${this.nic}, link-type EN10MB (Ethernet), snapshot length 262144 bytes`,
+      ...pk.map((p) => `${ts(p.t)} ${p.proto} ${p.src} > ${p.dst}: ${p.info}`), `${pk.length} packets captured`,
+      `${WHY}a switch only sends you broadcasts, multicasts and your own traffic — that is where new devices announce themselves`].join('\n');
+  }
   get nic() { const h = this.host, m = this.mode; return m === 'router' || m === 'appliance' ? (h.dev && spec(h.dev).l3 ? 'br-lan' : 'eth0') : m === 'windows' ? 'Ethernet' : h.wl ? (h.wl.kind === 'vm' ? 'ens18' : 'eth0') : h.osKey === 'proxmox' ? 'vmbr0' : m === 'bsd' ? 'igb0' : 'enp1s0'; }
   root() { return this.user === 'root' || this.sudo || this.mode === 'router' || this.mode === 'appliance'; }
   // set a static address; returns warning lines (conflicts, gateway outside the subnet)

@@ -21,8 +21,10 @@ const OTHER_SERVICES = {
   firewall: [[53, 'udp', 'DNS'], [443, 'tcp', 'admin page'], [22, 'tcp', 'SSH']],
   switch: [[443, 'tcp', 'switch admin'], [22, 'tcp', 'SSH']], poeswitch: [[443, 'tcp', 'switch admin'], [22, 'tcp', 'SSH']],
   ap: [[443, 'tcp', 'AP admin']], printer: [[631, 'tcp', 'IPP printing'], [9100, 'tcp', 'raw printing'], [80, 'tcp', 'printer page']],
-  camera: [[554, 'tcp', 'RTSP video'], [80, 'tcp', 'camera page']], voip: [[5060, 'udp', 'SIP']], tv: [[8008, 'tcp', 'Cast']], iot: [[80, 'tcp', 'device page']],
+  camera: [[554, 'tcp', 'RTSP video'], [80, 'tcp', 'camera page'], [8000, 'tcp', 'camera SDK']], voip: [[5060, 'udp', 'SIP']], tv: [[8008, 'tcp', 'Cast']], iot: [[80, 'tcp', 'device page']],
 };
+OTHER_SERVICES.domecam = OTHER_SERVICES.ptzcam = OTHER_SERVICES.doorbell = OTHER_SERVICES.camera;
+OTHER_SERVICES.nvr = [[80, 'tcp', 'NVR page'], [554, 'tcp', 'RTSP video'], [8000, 'tcp', 'camera SDK']];
 
 // router VLAN interfaces: d.vlans = [{vlan, ip, prefix}]
 export const ifaces = (d) => [{ vlan: +d.vlan || 1, ip: d.ip, prefix: +d.prefix || 24 }, ...(d.vlans || []).filter((v) => validIp(v.ip))];
@@ -47,7 +49,7 @@ export function hosts(net) {
         out.push({ key: w.id, name: w.name, host: slug(w.name), ip: w.ip, prefix: +w.prefix || +d.prefix || 24, gw: w.addr === 'manual' ? w.gw : w.gw || d.gw, vlan: +(w.vlan ?? d.vlan) || 1, dev: d, wl: w, osKey: w.os, up: up && w.running !== false, services: sv, dns: w.dns || d.dns, router: !!wos?.roles.includes('router') });
       }
     } else {
-      const sv = (OTHER_SERVICES[d.type] || (t.l3 ? OTHER_SERVICES.router : [])).map(([port, proto, what]) => ({ port, proto, what, ui: /admin page/.test(what) ? 'router' : undefined }));
+      const sv = (OTHER_SERVICES[d.type] || (t.l3 ? OTHER_SERVICES.router : [])).map(([port, proto, what]) => ({ port, proto, what, ui: /admin page/.test(what) ? 'router' : /camera page|NVR page/.test(what) ? 'camera' : undefined }));
       const fam = t.l3 ? 'router' : 'appliance';
       out.push({ key: d.id, name: d.name, host: slug(d.name), ip: d.ip, prefix: +d.prefix || 24, gw: d.gw, vlan: +d.vlan || 1, dev: d, wl: null, osKey: fam, up: d.on !== false, services: sv, dns: d.dns, router: !!t.l3, l3: !!t.l3 });
     }

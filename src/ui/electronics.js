@@ -18,6 +18,7 @@ import { installLab } from './labui.js';
 import { labIssues, isComputer, osOf, apps as labApps, OSES, isOn } from './homelab.js';
 import { labAutoAddress, labNetIssues } from './labnet.js';
 import { houseIssues } from './housemodel.js';
+import { isCam, factoryReset, needsActivation, FACTORY_IP } from './labscan.js';
 import { cableNumbers, cableTag, cableColour, orthoRoute, roundedPath, midPoint, CABLE_COLOURS, cableSchedule, scheduleText, renumberCables } from './cabling.js';
 import { devGeom, devArt, cablePath, cableArt, plugArt, partArt, scopeScreen, netColour } from './elecart.js';
 
@@ -606,15 +607,17 @@ export class Electronics {
     const P = this.props; P.innerHTML = '';
     const net = this.tab === 'network';
     const ids = [...this.sel];
-    const commitLater = () => { clearTimeout(this._pt); this._pt = setTimeout(() => this.commit(), 400); };
     const field = (label, value, onInput, opts = {}) => {
       let inp;
       if (opts.options) { inp = el('select', {}); for (const [k, l] of opts.options) inp.append(el('option', { value: k, text: l, selected: String(k) === String(value) ? true : null })); }
       else if (opts.check) inp = el('input', { type: 'checkbox', checked: value ? true : null });
       else if (opts.range) inp = el('input', { type: 'range', min: 0, max: 1, step: 0.01, value });
       else inp = el('input', { type: 'text', value: value ?? '', placeholder: opts.ph || '' });
-      inp.addEventListener(opts.options || opts.check ? 'change' : 'input', () => { onInput(opts.check ? inp.checked : inp.value); this._simCache = null; this.render(); if (opts.options || opts.check) { this.commit(); if (opts.rerender) this.renderProps(); } else commitLater(); });
-      inp.addEventListener('keydown', (e) => e.stopPropagation());
+      inp.addEventListener(opts.options || opts.check ? 'change' : 'input', () => { onInput(opts.check ? inp.checked : inp.value); this._simCache = null; this.render(); if (opts.options || opts.check) { this.commit(); if (opts.rerender) this.renderProps(); } });
+      // text is saved when you press Enter or leave the box — saving while typing rebuilt the panel
+      // and took the cursor away mid-address
+      if (!opts.options && !opts.check) inp.addEventListener('change', () => { clearTimeout(this._pt); this.commit(); });
+      inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && inp.tagName === 'INPUT' && inp.type === 'text') inp.blur(); });
       return el('div', { class: 'row' }, el('label', { text: label }), inp, opts.unit ? el('span', { class: 'unit', text: opts.unit }) : null);
     };
     if (ids.length === 1) {
@@ -783,6 +786,7 @@ export class Electronics {
     const t = NET_TYPES[type];
     const d = { id: nid('d'), type, name: this.nextName(t.label.split(/[ /(]/)[0], this.net.devices), x: at[0], y: at[1] };
     if (t.l3) { d.ip = t.ip; d.prefix = 24; }
+    if (isCam(d)) factoryReset(d); // out of the box: 192.168.1.64, no password — find it with Device Finder
     this.net.devices.push(d);
     return d;
   }

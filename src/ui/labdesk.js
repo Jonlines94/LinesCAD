@@ -4,6 +4,7 @@
 import { el } from './forms.js';
 import { hosts } from './labnet.js';
 import { OSES } from './homelab.js';
+import { TOOLS } from './labtools.js';
 
 const WIN = (os) => /win/i.test(os || '');
 export function installDesk(E) {
@@ -14,10 +15,10 @@ export function installDesk(E) {
     if (!this._desk) {
       const msg = el('div', { class: 'lab-desk-msg' });
       const icon = (glyph, label, fn) => { const b = el('button', { class: 'lab-desk-icon', title: label }, el('span', { text: glyph }), el('small', { text: label })); b.addEventListener('click', fn); return b; };
-      const icons = el('div', { class: 'lab-desk-icons' }, icon('🌐', 'Browser', () => this.deskBrowser()), icon('>_', 'Terminal', () => this.deskTerminal()));
+      const icons = el('div', { class: 'lab-desk-icons' }, icon('🌐', 'Browser', () => this.deskBrowser()), icon('>_', 'Terminal', () => this.deskTerminal()), ...Object.entries(TOOLS).map(([k, [g, l]]) => icon(g, l, () => this.deskTool(k))));
       const who = el('span', { class: 'lab-desk-who' }), clock = el('span', { class: 'lab-desk-clock' });
       const tb = (t, title, fn, cls = '') => { const b = el('button', { class: `lab-desk-tb ${cls}`, text: t, title }); b.addEventListener('click', fn); return b; };
-      const bar = el('div', { class: 'lab-desk-bar' }, who, tb('🌐 Browser', 'Open the web browser on this computer', () => this.deskBrowser()), tb('>_ Terminal', 'Open a terminal on this computer', () => this.deskTerminal()), el('span', { class: 'lab-desk-sp' }), clock, tb('Stand up ✕', 'Leave the desk (Esc)', () => this._r3?.standUp(), 'leave'));
+      const bar = el('div', { class: 'lab-desk-bar' }, who, tb('🌐 Browser', 'Open the web browser on this computer', () => this.deskBrowser()), tb('>_ Terminal', 'Open a terminal on this computer', () => this.deskTerminal()), ...Object.entries(TOOLS).map(([k, [g, l]]) => tb(g, l, () => this.deskTool(k))), el('span', { class: 'lab-desk-sp' }), clock, tb('Stand up ✕', 'Leave the desk (Esc)', () => this._r3?.standUp(), 'leave'));
       const box = el('div', { class: 'lab-desk' }, icons, msg, bar);
       this.canvasWrap.append(box);
       this._desk = { box, msg, icons, who, clock, bar };
@@ -33,7 +34,7 @@ export function installDesk(E) {
     D.box.hidden = true; D.id = null;
     this.canvasWrap.classList.remove('desk-on');
     // windows stay open, back in their usual places
-    for (const b of [this._webWin?.box, this._term?.box]) if (b) for (const k of ['left', 'top', 'width', 'height', 'right', 'bottom']) b.style[k] = '';
+    for (const b of [this._webWin?.box, this._term?.box, this._tool?.box]) if (b) for (const k of ['left', 'top', 'width', 'height', 'right', 'bottom']) b.style[k] = '';
   };
   P.deskHost = function () { const D = this._desk; return D?.id ? hosts(this.net).find((h) => h.key === D.id && !h.wl) : null; };
   P.deskBrowser = function () {
@@ -45,6 +46,10 @@ export function installDesk(E) {
   P.deskTerminal = function () {
     const D = this._desk; this.openTerminal(D.id);
     D.front = 'term'; D.rect = null; this.deskTick();
+  };
+  P.deskTool = function (which) {
+    const D = this._desk; this.openTool(D.id, which);
+    D.front = 'tool'; D.rect = null; this.deskTick();
   };
   // every 250 ms from the 3D loop (and after changes): keep the desktop on the screen and follow power
   P.deskTick = function () {
@@ -82,7 +87,12 @@ export function installDesk(E) {
     const put = (b, r) => { if (b && !b.hidden) Object.assign(b.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${Math.max(200, r.w)}px`, height: `${Math.max(140, r.h)}px`, right: 'auto', bottom: 'auto' }); };
     put(this._webWin?.box, inner);
     put(this._term?.box, { x: inner.x + inner.w * 0.38, y: inner.y + inner.h * 0.34, w: inner.w * 0.62, h: inner.h * 0.66 });
-    if (this._webWin?.box) this._webWin.box.style.zIndex = D.front === 'term' ? 6 : 7;
-    if (this._term?.box) this._term.box.style.zIndex = D.front === 'term' ? 8 : 6;
+    put(this._tool?.box, { x: inner.x + inner.w * 0.06, y: inner.y + inner.h * 0.06, w: inner.w * 0.88, h: inner.h * 0.9 });
+    for (const [k, w] of [['web', this._webWin], ['term', this._term], ['tool', this._tool]]) {
+      if (!w?.box) continue;
+      w.box.style.zIndex = D.front === k ? 9 : k === 'term' ? 7 : 6;
+      // clicking a window on the screen brings it to the front
+      if (!w.box._deskFront) { w.box._deskFront = true; w.box.addEventListener('pointerdown', () => { const D2 = this._desk; if (D2?.id && D2.front !== k) { D2.front = k; D2.rect = null; this.deskTick(); } }, true); }
+    }
   };
 }
