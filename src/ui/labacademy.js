@@ -80,9 +80,25 @@ export function installAcademy(E) {
       const m = st.m;
       B.append(el('div', { class: 'lab-mis-crumb' }, btn('‹ All missions', () => { M.view = 'list'; this.misRender(); }, 'lab-link'), el('span', { class: `lab-pill ${m.kind}`, text: m.kind === 'fix' ? 'Break / fix' : m.kind === 'challenge' ? `Challenge · ${LEVEL[m.level]}` : LEVEL[m.level] })));
       B.append(el('h3', { text: m.title }), el('p', { class: 'lab-mis-brief', text: m.brief }));
-      const ul = el('ul', { class: 'lab-goals' });
-      for (const g of st.goals) ul.append(el('li', { class: g.ok ? 'ok' : '' }, el('span', { class: 'chk', text: g.ok ? '✓' : '' }), el('span', { text: g.text })));
-      B.append(ul, bar(st.goals.filter((g) => g.ok).length / st.goals.length));
+      if (m.intro) {
+        // the intro is open until the first step is done, then folds away (click to read again)
+        const d = el('details', { class: 'lab-terms lab-about' }); d.open = M.about ?? !st.goals.some((g) => g.ok);
+        d.addEventListener('toggle', () => { M.about = d.open; });
+        d.append(el('summary', { text: 'About this mission' }), el('p', { class: 'lab-mis-intro', text: m.intro })); B.append(d);
+      }
+      if (m.terms?.length) {
+        const d = el('details', { class: 'lab-terms' }); d.open = !!M.terms; d.addEventListener('toggle', () => { M.terms = d.open; });
+        const dl = el('dl'); for (const [t, x] of m.terms) dl.append(el('dt', { text: t }), el('dd', { text: x }));
+        d.append(el('summary', { text: `Words to know (${m.terms.length})` }), dl); B.append(d);
+      }
+      if (st.goals.some((g) => g.why)) B.append(this.misSteps(st, M));
+      else {
+        const ul = el('ul', { class: 'lab-goals' });
+        for (const g of st.goals) ul.append(el('li', { class: g.ok ? 'ok' : '' }, el('span', { class: 'chk', text: g.ok ? '✓' : '' }), el('span', { text: g.text })));
+        B.append(ul);
+      }
+      const req = st.goals.filter((g) => !g.optional);
+      B.append(bar(req.filter((g) => g.ok).length / Math.max(1, req.length)));
       if (m.budget) {
         const f = st.spend / m.budget;
         B.append(el('div', { class: 'lab-budget' + (f > 1 ? ' over' : '') }, el('span', { text: 'Budget' }), el('b', { text: `£${st.spend} of £${m.budget}` })), bar(f, f > 1 ? 'over' : 'money'));
@@ -104,10 +120,10 @@ export function installAcademy(E) {
         row.append(btn('Exit mission', () => { delete net.mission; this.commit(); M.view = 'list'; this.refresh(); }));
         B.append(row);
       } else {
-        const shown = net.mission.hints || 0;
+        const shown = m.hints ? net.mission.hints || 0 : 0;
         if (shown) { const hl = el('ol', { class: 'lab-hints' }); m.hints.slice(0, shown).forEach((h) => hl.append(el('li', { text: h }))); B.append(hl); }
         const row = el('div', { class: 'el-actions' });
-        if (shown < m.hints.length) row.append(btn(shown ? 'Another hint' : 'Hint', () => { net.mission.hints = shown + 1; this.misRender(); }));
+        if (m.hints && shown < m.hints.length) row.append(btn(shown ? 'Another hint' : 'Hint', () => { net.mission.hints = shown + 1; this.misRender(); }));
         row.append(btn('Restart', () => this.startMission(m.id)), btn('Exit', () => { delete net.mission; this.commit(); M.view = 'list'; this.refresh(); }));
         B.append(row);
       }
@@ -130,6 +146,34 @@ export function installAcademy(E) {
       }
     }
   };
+  // the steps of a lesson: the current one (first unfinished required step, or an unfinished optional
+  // step before it) is open with its "why"; "Show me how" reveals the clicks and commands; finished
+  // steps fold up and can be clicked to read again
+  P.misSteps = function (st, M) {
+    const key = st.m.id; if (M.key !== key) { M.key = key; M.open = new Set(); M.how = new Set(); }
+    const firstReq = st.goals.findIndex((g) => !g.ok && !g.optional);
+    let cur = st.goals.findIndex((g, i) => !g.ok && (firstReq < 0 || i <= firstReq));
+    if (cur < 0) cur = firstReq;
+    const ol = el('ol', { class: 'lab-steps' });
+    st.goals.forEach((g, i) => {
+      const open = i === cur || M.open.has(i);
+      const li = el('li', { class: `lab-step${g.ok ? ' ok' : ''}${i === cur ? ' cur' : ''}${g.optional ? ' opt' : ''}${open ? ' open' : ''}` });
+      const head = el('div', { class: 'lab-step-h' }, el('span', { class: 'chk', text: g.ok ? '✓' : String(i + 1) }), el('span', { class: 'tx', text: g.text }), g.optional ? el('span', { class: 'lab-step-tag', text: 'optional · good habit' }) : '');
+      head.addEventListener('click', () => { if (i === cur) return; M.open.has(i) ? M.open.delete(i) : M.open.add(i); this.misRender(); });
+      li.append(head);
+      if (open) {
+        const bd = el('div', { class: 'lab-step-b' });
+        if (g.why) bd.append(el('p', { class: 'why' }, el('b', { text: 'Why: ' }), g.why));
+        if (g.how.length) {
+          if (M.how.has(i)) { const hl = el('ul', { class: 'how' }); for (const h of g.how) hl.append(el('li', { text: h })); bd.append(hl); }
+          else bd.append(btn('Show me how', () => { M.how.add(i); if (!g.ok) this.net.mission.hints = (this.net.mission.hints || 0) + 1; this.misRender(); }, 'lab-link'));
+        }
+        li.append(bd);
+      }
+      ol.append(li);
+    });
+    return ol;
+  };
   P.startMission = async function (id) {
     const net = this.net;
     if (net.devices.length && !net.mission) {
@@ -137,6 +181,7 @@ export function installAcademy(E) {
       if (!ok) return;
     }
     startMission(net, id);
+    if (this._mis) { this._mis.about = undefined; this._mis.terms = false; }
     this._labLog = []; this._misCelebrate = null;
     if (this._term) this._term.box.hidden = true;
     if (this._web) { this._web.box.hidden = true; const t = this.webNewTab(null); this._webWin.tabs = [t]; this._web = t; }

@@ -161,6 +161,25 @@ for (const [key, solve] of Object.entries(TYPED)) {
   ok(typed === JSON.stringify(V.hosts(net).filter((h) => (h.wl || h.dev).addr === 'manual').map((h) => [h.key, h.ip, h.gw])), `${key}: Auto IP leaves typed addresses alone`);
   void before;
 }
+// lessons and fixes teach: an intro, words to know, and a why + how for every step
+for (const m of M.MISSIONS.filter((x) => x.kind !== 'challenge')) {
+  ok(m.intro && m.terms?.length && m.goals.every((g) => g.why && g.how?.length) && m.goals.length >= 3, `${m.id}: intro, terms and why/how on every step`);
+  ok(m.goals.some((g) => !g.optional), `${m.id}: has required steps`);
+}
+{
+  // optional diagnostic steps tick from what is typed (the shell reports each command)
+  const net = { devices: [], links: [] }, log = []; M.startMission(net, 'fix-ip');
+  const w = wl(net, (x) => x.name === 'web').w;
+  let st = M.evalMission(net, log);
+  ok(!st.goals[0].ok && !st.goals[1].ok && st.goals[0].optional, 'fix-ip: diagnostics start unticked');
+  run(net, 'Desktop', ['ping 192.168.2.50'], log); run(net, w.id, ['ip a'], log);
+  st = M.evalMission(net, log);
+  ok(st.goals[0].ok && st.goals[1].ok && !st.complete, 'fix-ip: ping + ip a tick the diagnostic steps (fix still needed)');
+  run(net, w.id, ['sudo ip addr flush dev ens18', 'sudo ip addr add 192.168.1.50/24 dev ens18', 'sudo ip route add default via 192.168.1.1'], log);
+  ok(M.evalMission(net, log).complete, 'fix-ip: complete after the fix');
+  const n2 = { devices: [], links: [] }; M.startMission(n2, 'first-server');
+  const s2 = M.evalMission(n2, []); ok(!s2.complete && s2.goals.filter((g) => g.optional).length === 1, 'first-server: ping step is optional');
+}
 {
   // terminal details: sudo, wrong interface, /32, gateway outside the subnet, Windows netsh / PowerShell
   const net = { devices: [], links: [] }; M.startMission(net, 'fix-ip');

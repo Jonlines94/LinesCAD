@@ -53,6 +53,7 @@ export class LabShell {
     line = String(line || '').trim();
     if (!line) return '';
     this.history.push(line);
+    this.ev({ type: 'cmd', line });
     const argv = line.match(/"[^"]*"|'[^']*'|\S+/g).map((a) => a.replace(/^["']|["']$/g, ''));
     let cmd = argv[0];
     this.sudo = cmd === 'sudo';

@@ -588,6 +588,30 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .lab-goals li.ok { color: var(--fg2); }
 .lab-goals li.ok .chk { background: var(--ok); border-color: var(--ok); color: #fff; }
 .lab-goals li.ok span:last-child { text-decoration: line-through; text-decoration-color: var(--fg3); }
+.lab-mis-intro { margin: 4px 0 8px; line-height: 1.45; color: var(--fg2); font-size: 12px; }
+.lab-terms { margin: 0 0 8px; background: var(--bg3); border-radius: 7px; padding: 5px 9px; font-size: 12px; }
+.lab-terms summary { cursor: pointer; font-weight: 600; color: var(--fg2); }
+.lab-terms dl { margin: 6px 0 2px; }
+.lab-terms dt { font-weight: 600; margin-top: 5px; }
+.lab-terms dd { margin: 1px 0 0; color: var(--fg2); line-height: 1.35; }
+.lab-steps { list-style: none; padding: 0; margin: 6px 0 8px; counter-reset: none; }
+.lab-step { border: 1px solid var(--line); border-radius: 8px; margin: 5px 0; background: var(--bg2); }
+.lab-step-h { display: flex; gap: 8px; padding: 6px 8px; align-items: flex-start; cursor: pointer; line-height: 1.35; }
+.lab-step.cur .lab-step-h { cursor: default; }
+.lab-step .chk { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 1.5px solid var(--line2); display: grid; place-items: center; font-size: 10px; color: var(--fg3); }
+.lab-step .tx { flex: 1; }
+.lab-step.cur { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.lab-step.cur .chk { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.lab-step.ok { background: transparent; }
+.lab-step.ok .tx { color: var(--fg2); }
+.lab-step.ok .chk { background: var(--ok); border-color: var(--ok); color: #fff; }
+.lab-step.opt:not(.ok) { border-style: dashed; }
+.lab-step-tag { font-size: 10px; color: var(--fg3); white-space: nowrap; border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; align-self: center; }
+.lab-step-b { padding: 0 9px 8px 34px; font-size: 12px; line-height: 1.45; }
+.lab-step-b .why { margin: 0 0 5px; color: var(--fg2); }
+.lab-step-b .why b { color: var(--fg); }
+.lab-step-b .how { margin: 4px 0 0; padding: 7px 8px 7px 22px; background: #ffd34d1f; border-radius: 6px; color: var(--fg); }
+.lab-step-b .how li { margin: 2px 0; font-family: inherit; }
 .lab-hints { margin: 8px 0; padding: 8px 8px 8px 26px; background: #ffd34d1f; border-radius: 7px; color: var(--fg); line-height: 1.4; }
 .lab-hints li { margin: 3px 0; }
 .lab-done { margin: 10px 0; padding: 10px; border-radius: 8px; background: #2e9d4422; border: 1px solid #2e9d4466; }
