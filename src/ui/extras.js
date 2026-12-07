@@ -93,7 +93,7 @@ export function installExtras(App, { host, VERSION }) {
         { k: 'filament.flow', label: 'Printing speed', type: 'num', unit: 'mm³/s', min: 1, max: 60, help: 'Average volumetric flow for the time estimate: ~8 for a stock bed-slinger, 15–25 for a fast CoreXY.' },
         { k: 'slicerPath', label: 'Slicer program', type: 'text', help: 'Leave empty to use the program Windows opens .3mf files with. Or paste the path to e.g. bambu-studio.exe, prusa-slicer.exe, orca-slicer.exe.' },
         { k: 'autosave', label: 'Autosave for crash recovery', type: 'check' },
-        { k: 'showWelcome', label: 'Show welcome screen at startup', type: 'check' },
+        { k: 'showWelcome', label: 'Open Home at startup', type: 'check' },
         { k: 'autoUpdate', label: 'Check for updates automatically', type: 'check', help: 'Looks for a newer LinesCAD at startup and every few hours; nothing is installed until you click Install & restart.' },
       ], () => {}, { numbersOnly: true });
       if (host.chooseProgram) {

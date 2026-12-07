@@ -68,8 +68,9 @@ function createWindow() {
     if (input.type === 'keyDown' && input.key === 'F12') { win.webContents.toggleDevTools(); e.preventDefault(); }
   });
   // Never navigate away from the app; open external links in the browser.
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); shell.openExternal(url); } });
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  // the page never navigates away from the app; https links open in the browser after the user agrees
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://lcad/')) { e.preventDefault(); askOpenLink(url); } });
+  win.webContents.setWindowOpenHandler(({ url }) => { askOpenLink(url); return { action: 'deny' }; });
 
   win.on('close', (e) => {
     if (!dirty || forceClose) return;
@@ -175,6 +176,16 @@ ipcMain.on('lcad:set-dirty', (_e, v) => { dirty = !!v; });
 ipcMain.on('lcad:set-title', (_e, t) => { if (win) win.setTitle(String(t)); });
 ipcMain.on('lcad:close-now', () => { forceClose = true; if (win) win.close(); });
 ipcMain.on('lcad:toggle-devtools', () => { if (win) win.webContents.toggleDevTools(); });
+// any other https link (e.g. a product datasheet a user typed in): validated, then shown to the user
+// in a native dialog before the OS browser opens it
+function askOpenLink(raw) {
+  let u; try { u = new URL(String(raw)); } catch { return; }
+  if (u.protocol !== 'https:' || u.username || u.password || String(raw).length > 2048) return;
+  const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  const r = dialog.showMessageBoxSync(w, { type: 'question', buttons: ['Open in browser', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Open link', message: 'Open this link in your web browser?', detail: u.href });
+  if (r === 0) shell.openExternal(u.href);
+}
+ipcMain.on('lcad:open-link', (_e, url) => askOpenLink(url));
 ipcMain.on('lcad:open-external', (_e, url) => { if (/^https:\/\/(github\.com|raw\.githubusercontent\.com)\//.test(String(url))) shell.openExternal(String(url)); });
 ipcMain.handle('lcad:initial-file', () => { const p = pendingOpenPath; pendingOpenPath = null; return p; });
 

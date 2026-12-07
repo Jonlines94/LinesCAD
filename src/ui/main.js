@@ -10,6 +10,7 @@ import { resolveParams } from '../core/expr.js';
 import { installExtras } from './extras.js';
 import { installTools, KEYMAPS } from './tools.js';
 import { Electronics } from './electronics.js';
+import { installShell } from './shell.js';
 
 /* global __APP_VERSION__ */
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
@@ -284,6 +285,7 @@ class App {
     this.bindKeys();
     this.bindTreeDrag();
     this.updateTitle();
+    this.initShell();
 
     host.onRequestSaveAndClose(async () => { if (await this.save()) host.closeNow(); });
     host.onOpenPath((p) => this.open(p));
@@ -1910,6 +1912,7 @@ class App {
 
 installExtras(App, { host, Kernel, EXAMPLES: null, VERSION, TYPE_NAMES, clone, featureFields });
 installTools(App);
+installShell(App);
 
 // ---------------------------------------------------------------- settings (per user, this PC)
 const DEFAULT_SETTINGS = { theme: 'light', keys: 'sketchup', mouse: 'sketchup', leftOrbit: false, autoUpdate: true, filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', realistic: true, autosave: true, recentShown: true };

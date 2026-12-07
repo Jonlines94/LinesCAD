@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld('lcad', {
   updateInstall: () => ipcRenderer.invoke('lcad:update-install'),
   onUpdateProgress: (fn) => { const h = (_e, p) => fn(p); ipcRenderer.on('lcad:update-progress', h); return () => ipcRenderer.removeListener('lcad:update-progress', h); },
   openExternal: (url) => ipcRenderer.send('lcad:open-external', String(url)),
+  openLink: (url) => ipcRenderer.send('lcad:open-link', String(url)),
   onOpenPath: (fn) => ipcRenderer.on('lcad:open-path', (_e, p) => fn(p)),
 });
