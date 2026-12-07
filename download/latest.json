@@ -1,8 +1,8 @@
 {
-  "version": "0.19.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.19.0-portable.exe",
-  "sha256": "8f34209aec9d3ea3719d13a8bcfd3f10d3295c16b0f7ab34c9d82046a552e9d3",
-  "size": 115548354,
+  "version": "0.20.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.20.0-portable.exe",
+  "sha256": "c83d3ab6e06af6a965a2e1dc342b083f27697a0b6a5c6fa0de0f90c1c54be8ba",
+  "size": 115575993,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Homelab: sit at a computer in 3D and use its own browser and terminal; draw rooms of any shape wall by wall with exact lengths; see the whole house in 3D with every device at its mounting height and the cable runs; tidy numbered cable management in 2D and 3D; about 25 new parts (switches, mesh Wi-Fi, NAS, cameras, doorbell, NVR, smart home & AV)."
+  "notes": "Homelab: 23 new installer jobs from apprentice to professional (first call-out to a full new-build); installer tools on any PC \u2014 Net Scan (IP scanner), PacketScope (packet capture) and Device Finder (find, activate and re-address cameras); new cameras arrive on their factory address with no password; camera and NVR web pages; nmap, arp-scan, arp -a and tcpdump in the terminal; IP boxes no longer lose the cursor while typing."
 }
