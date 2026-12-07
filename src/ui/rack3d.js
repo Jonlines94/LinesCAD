@@ -15,6 +15,7 @@ import { devGeom, devArt } from './elecart.js';
 import { RACKS, rackSize, rackUnits, rackable, rackIssues, autoRack, devDims, isComputer, hardware, UPS_MODELS, CPUS, OSES, osOf } from './homelab.js';
 import { labAutoAddress } from './labnet.js';
 import { buildClient, tickClient, deskFoot, isClientBuild } from './rack3dpc.js';
+import { cableColour, cableNumbers, cableTag } from './cabling.js';
 import { LabSim, steady, envOf, ROOMS, LOADS, PANELS, COOLING, noiseWord } from './labthermal.js';
 
 const UH = 44.45; // one rack unit, mm
@@ -399,8 +400,125 @@ export class Rack3D {
     const m = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(seg, Math.min(240, Math.round(len / 6))), r, 12, false), new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.4 }));
     m.castShadow = true; return m;
   }
-  // patch leads: out of the port, sag between the ends, along the desk/floor to off-rack devices
+  // a cable along right-angled waypoints with rounded bends (how dressed cables look)
+  dressedTube(pts, r, col, bend = 14) {
+    const V = (p) => p.clone();
+    const P = pts.filter((p, i) => !i || p.distanceTo(pts[i - 1]) > 0.05);
+    const path = new THREE.CurvePath();
+    let cur = V(P[0]);
+    for (let i = 1; i < P.length - 1; i++) {
+      const p = P[i], din = p.clone().sub(P[i - 1]), dout = P[i + 1].clone().sub(p);
+      const l1 = din.length(), l2 = dout.length(); din.normalize(); dout.normalize();
+      const rr = Math.min(bend, l1 / 2, l2 / 2);
+      if (rr < 0.3 || din.dot(dout) > 0.999) { if (p.distanceTo(cur) > 0.05) path.add(new THREE.LineCurve3(cur, V(p))); cur = V(p); continue; }
+      const a = p.clone().addScaledVector(din, -rr), b = p.clone().addScaledVector(dout, rr);
+      if (a.distanceTo(cur) > 0.05) path.add(new THREE.LineCurve3(cur, a));
+      path.add(new THREE.QuadraticBezierCurve3(a, V(p), b)); cur = b;
+    }
+    const z = P[P.length - 1]; if (z.distanceTo(cur) > 0.05) path.add(new THREE.LineCurve3(cur, V(z)));
+    const len = path.getLength();
+    const m = new THREE.Mesh(new THREE.TubeGeometry(path, Math.max(24, Math.min(600, Math.round(len / 4))), r, 10, false), new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.45, clearcoat: 0.3, clearcoatRoughness: 0.45 }));
+    m.castShadow = true; return m;
+  }
+  // Dressed cabling, like a finished install: every lead leaves its port straight, turns down under the
+  // port row, runs along to the side of the rack and down a vertical channel held by velcro ties; leads
+  // between neighbouring ports (patch panel → switch) are short tidy loops; runs to the desk go down the
+  // channel, along the floor in a bundle, up the back of the desk and along a tray at its back edge.
   buildCables() {
+    if (this.E.looks?.cables === 'curved') return this.buildCablesLoose();
+    const L = this.L, V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+    cableNumbers(this.net);
+    const towardDesk = L.deskX0 + L.deskW / 2 >= 0 ? 1 : -1;
+    const floorY = 9, deskY = DESK_H + 6, zBack = L.deskZ0 - L.deskD;
+    const verts = { '-1': [], 1: [] };
+    let k = 0;
+    for (const l of this.net.links) {
+      if (l.media === 'wifi') continue;
+      const A = this.objs.get(l.a), B = this.objs.get(l.b); if (!A || !B) continue;
+      const pa = A.ports[l.pa] || V3(A.cx, A.y + A.h / 2, A.front), pb = B.ports[l.pb] || V3(B.cx, B.y + B.h / 2, B.front);
+      const lz = (k % 5) * 5.5, lx = (Math.floor(k / 5) % 4) * 5.5; k++;
+      const fibre = MEDIA[l.media]?.kind === 'fibre', rad = fibre ? 1.6 : 2.5;
+      const zr = 44 + lz, zb = zBack + 45 + lz, zbh = zBack - 16 - lz;
+      const chanX = (s) => s * (L.railW / 2 + 12 + lx);
+      // port → down under the port row → along to the side channel
+      const rackOut = (p, s) => { const y = p.y - 9, x = chanX(s); return [p.clone().setZ(p.z + 30), V3(p.x, p.y, zr), V3(p.x, y, zr), V3(x, y, zr)]; };
+      let pts;
+      if (A.inRack && B.inRack) {
+        if (Math.abs(pa.x - pb.x) < 70 && Math.abs(pa.y - pb.y) < 4 * UH) {
+          const z = Math.max(pa.z, pb.z) + 34 + lz * 0.5;
+          pts = [pa.clone().setZ(pa.z + 30), V3(pa.x, pa.y, z), V3(pb.x, pb.y, z), pb.clone().setZ(pb.z + 30)];
+        } else {
+          const s = (pa.x + pb.x) / 2 >= 0 ? 1 : -1, x = chanX(s);
+          const a = rackOut(pa, s), b = rackOut(pb, s);
+          verts[s].push({ x, z: zr, y0: Math.min(pa.y, pb.y) - 9, y1: Math.max(pa.y, pb.y) - 9, r: rad });
+          pts = [...a, ...b.reverse()];
+        }
+      } else {
+        // each end walks to a trunk point on the desk tray or the floor
+        const leg = (o, p) => {
+          if (o.inRack) {
+            const s = towardDesk, x = chanX(s), out = s * (L.outer / 2 + 26 + lx);
+            const bottom = L.small ? deskY : floorY;
+            verts[s].push({ x, z: zr, y0: bottom, y1: p.y - 9, r: rad });
+            const pts0 = [...rackOut(p, s), V3(x, bottom, zr), V3(out, bottom, zr)];
+            if (L.small) pts0.push(V3(out, deskY, zb));
+            return { pts: pts0, lvl: L.small ? 'desk' : 'floor' };
+          }
+          if (o.d.type === 'internet') return { pts: [p.clone().setZ(p.z + 30), V3(p.x, p.y, p.z + 46 + lz), V3(p.x, floorY, p.z + 46 + lz)], lvl: 'floor' };
+          const zd = p.z + 46 + lz;
+          return { pts: [p.clone().setZ(p.z + 30), V3(p.x, p.y, zd), V3(p.x, deskY, zd), V3(p.x, deskY, zb)], lvl: 'desk' };
+        };
+        const ea = leg(A, pa), eb = leg(B, pb);
+        // a desk end that must reach the floor: along the tray to the end of the desk, over the back edge, down
+        const down = (e, toward) => {
+          const t = e.pts[e.pts.length - 1];
+          const cx = toward >= 0 ? L.deskX0 + L.deskW - 40 - lx : L.deskX0 + 40 + lx;
+          e.pts.push(V3(cx, deskY, t.z), V3(cx, deskY, zbh), V3(cx, floorY, zbh)); e.lvl = 'floor';
+        };
+        if (ea.lvl !== eb.lvl) { const e = ea.lvl === 'desk' ? ea : eb, o = ea.lvl === 'desk' ? eb : ea; down(e, (o.pts[o.pts.length - 1].x) - L.deskX0 - L.deskW / 2); }
+        const ta = ea.pts[ea.pts.length - 1], tb = eb.pts[eb.pts.length - 1];
+        const mid = ea.lvl === 'floor' ? [V3(ta.x, floorY, tb.z)] : (Math.abs(ta.z - tb.z) > 0.5 ? [V3(ta.x, deskY, tb.z)] : []);
+        pts = [...ea.pts, ...mid, ...eb.pts.reverse()];
+      }
+      const col = cableColour(l);
+      const t = this.dressedTube(pts, rad, col, fibre ? 18 : 14);
+      t.userData = { link: l.id, a: l.a, b: l.b }; this.world.add(t); this.pickables.push(t); this.cables.push(t);
+      for (const [p, end, no] of [[pa, A, l.pa], [pb, B, l.pb]]) {
+        const sfp = !!no && no > rj45(end.d);
+        const plug = this.plug(col, sfp || fibre);
+        plug.position.copy(p); plug.traverse((m) => { m.userData = { link: l.id }; if (m.isMesh) this.pickables.push(m); });
+        this.world.add(plug);
+        // printed label sleeve just behind the boot
+        const sl = new THREE.Mesh(new THREE.CylinderGeometry(rad + 1.1, rad + 1.1, 9, 14), this.sleeveMat ||= Object.assign(new THREE.MeshStandardMaterial({ color: '#f3f1ea', roughness: 0.7 }), { userData: { keep: true } }));
+        sl.rotation.x = Math.PI / 2; sl.position.copy(p).add(V3(0, 0, Math.min(40, 30 + (zr - 30) / 2))); sl.userData = { link: l.id }; this.pickables.push(sl); this.world.add(sl);
+      }
+    }
+    this.buildTies(verts);
+  }
+  // velcro ties every ~16 cm around each vertical bundle, on a lacing bar when the rack has room
+  buildTies(verts) {
+    const L = this.L, mat = this.tieMat ||= Object.assign(new THREE.MeshStandardMaterial({ color: '#1b1d21', roughness: 0.95 }), { userData: { keep: true } });
+    for (const [side, vs] of Object.entries(verts)) {
+      if (!vs.length) continue;
+      const s = +side, y0 = Math.min(...vs.map((v) => v.y0)), y1 = Math.max(...vs.map((v) => v.y1));
+      if (!L.ten && L.r) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(36, Math.max(40, y1 - y0 + 60), 3), mat);
+        bar.position.set(s * (L.railW / 2 + 22), (y0 + y1) / 2, 36); bar.castShadow = true; this.world.add(bar);
+      }
+      for (let y = y0 + 50; y < y1 - 10; y += 160) {
+        const here = vs.filter((v) => y >= v.y0 && y <= v.y1); if (!here.length) continue;
+        const pad = 3.6, xs = here.map((v) => v.x), zs = here.map((v) => v.z);
+        const x0 = Math.min(...xs) - pad - 2.5, x1 = Math.max(...xs) + pad + 2.5, z0 = Math.min(Math.min(...zs) - pad - 2.5, 38), z1 = Math.max(...zs) + pad + 2.5;
+        const ring = new THREE.Group(), h = 10, t = 1.6;
+        for (const [w, d, x, z] of [[x1 - x0, t, (x0 + x1) / 2, z1], [x1 - x0, t, (x0 + x1) / 2, z0], [t, z1 - z0, x0, (z0 + z1) / 2], [t, z1 - z0, x1, (z0 + z1) / 2]]) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; ring.add(m);
+        }
+        this.world.add(ring);
+      }
+    }
+  }
+  // the old look: leads that sag between the ports
+  buildCablesLoose() {
     for (const l of this.net.links) {
       if (l.media === 'wifi') continue;
       const A = this.objs.get(l.a), B = this.objs.get(l.b); if (!A || !B) continue;
@@ -421,9 +539,9 @@ export class Rack3D {
         pts.push(ra, rb);
       }
       pts.push(out(pb), tail(pb));
-      const col = MEDIA[l.media]?.colour || '#2f6fd0';
+      const col = cableColour(l);
       const t = this.tube(pts, l.media === 'os2' || l.media === 'fibre' ? 1.6 : 2.6, col);
-      t.userData = { link: l.id }; this.world.add(t); this.pickables.push(t); this.cables.push(t);
+      t.userData = { link: l.id, a: l.a, b: l.b }; this.world.add(t); this.pickables.push(t); this.cables.push(t);
       const fibre = MEDIA[l.media]?.kind === 'fibre';
       for (const [p, end, no] of [[pa, A, l.pa], [pb, B, l.pb]]) {
         const sfp = !!no && no > rj45(end.d);
@@ -454,16 +572,29 @@ export class Rack3D {
   }
   // power cords from the back of each device to its UPS or the power strip
   buildPower() {
+    this._pl = 0;
     for (const o of this.objs.values()) {
       const d = o.d;
       const t = spec(d); if (d.type === 'internet' || t.passive || (t.pd && d.powered !== 'adapter') || ['mobile', 'laptop'].includes(d.type)) continue;
       const ups = d.ups && this.objs.get(d.ups);
       const to = ups ? ups.rear.clone().add(new THREE.Vector3(0, -ups.h * 0.2, 0)) : this.stripPos.clone().add(new THREE.Vector3(80 - 40 * (this._pc = ((this._pc || 0) + 1) % 5), 22, -10));
       const from = o.rear.clone();
-      const a = from.clone().add(new THREE.Vector3(0, -10, -30)), b = to.clone().add(new THREE.Vector3(0, 0, -30));
-      const floorY = Math.min(a.y, b.y) - 40;
-      const m1 = a.clone(); m1.y = floorY; const m2 = b.clone(); m2.y = floorY;
-      this.world.add(this.tube([from, a, m1, m2, b, to], 2.4, '#141618', 40));
+      if (this.E.looks?.cables === 'curved') {
+        const a = from.clone().add(new THREE.Vector3(0, -10, -30)), b = to.clone().add(new THREE.Vector3(0, 0, -30));
+        const floorY = Math.min(a.y, b.y) - 40;
+        const m1 = a.clone(); m1.y = floorY; const m2 = b.clone(); m2.y = floorY;
+        this.world.add(this.tube([from, a, m1, m2, b, to], 2.4, '#141618', 40)); continue;
+      }
+      // dressed: straight back, across to the rear corner opposite the data cables, down that channel, across to the outlet
+      const L = this.L, V3 = (x, y, z) => new THREE.Vector3(x, y, z), lane = (this._pl = ((this._pl || 0) + 1)) % 6;
+      const fy = (L.small ? DESK_H : 0) + 9 + lane * 1.5;
+      const back = Math.min(from.z, to.z) - 34 - lane * 5;
+      const away = L.deskX0 + L.deskW / 2 >= 0 ? -1 : 1, cx = away * (L.railW / 2 + 14 + lane * 5);
+      let pts;
+      if (o.inRack && ups?.inRack) pts = [from, V3(from.x, from.y, back), V3(cx, from.y, back), V3(cx, to.y, back), V3(to.x, to.y, back), to];
+      else if (o.inRack) pts = [from, V3(from.x, from.y, back), V3(cx, from.y, back), V3(cx, fy, back), V3(to.x, fy, back), V3(to.x, fy, to.z), to];
+      else { const zb = L.deskZ0 - L.deskD - 20 - lane * 5; pts = [from, V3(from.x, from.y, zb), V3(from.x, fy, zb), V3(to.x, fy, zb), V3(to.x, fy, to.z), to]; }
+      this.world.add(this.dressedTube(pts, 2.4, '#141618', 16));
     }
   }
 
@@ -617,7 +748,7 @@ export class Rack3D {
     if (!h || this.drag || this.wire) { this.tip.hidden = true; if (!this.wire && !this.drag) this.hint(); return; }
     const r = this.host.getBoundingClientRect();
     let html = '';
-    if (h.link) { const l = this.net.links.find((x) => x.id === h.link); const A = this.net.devices.find((x) => x.id === l?.a), B = this.net.devices.find((x) => x.id === l?.b); html = `<b>${MEDIA[l?.media]?.label || 'Cable'}</b><br>${esc(A?.name)} ${l?.pa ? `#${l.pa}` : ''} ↔ ${esc(B?.name)} ${l?.pb ? `#${l.pb}` : ''}<br><small>Click to select · Delete unplugs it</small>`; }
+    if (h.link) { const l = this.net.links.find((x) => x.id === h.link); const A = this.net.devices.find((x) => x.id === l?.a), B = this.net.devices.find((x) => x.id === l?.b); html = `<b>${l ? esc(cableTag(l)) + ' · ' : ''}${MEDIA[l?.media]?.label || 'Cable'}</b>${l?.len ? ` · ${l.len} m` : ''}<br>${esc(A?.name)} ${l?.pa ? `#${l.pa}` : ''} ↔ ${esc(B?.name)} ${l?.pb ? `#${l.pb}` : ''}<br><small>Click to select · Delete unplugs it</small>`; }
     else {
       const d = this.net.devices.find((x) => x.id === h.dev); if (!d) return;
       const s = this.sim.st.get(d.id), st = this.lastS?.devs.get(d.id);
@@ -634,7 +765,8 @@ export class Rack3D {
   hint(t) { this.hintEl.textContent = t || (this.L?.r ? 'Drag to orbit · right-drag, Shift+drag, two-finger scroll or arrow keys pan · wheel / pinch zooms · drag a device to another U · drag from a port to another port to patch · pick a part on the left and click a free U' : 'Choose a rack (top bar) to start building — or browse the desk'); }
   applySel() {
     for (const o of this.objs.values()) { const s = this.E.sel.has(o.d.id); o.mats[0].emissive?.set(s ? '#1d4fa0' : '#000000'); o.mats[0].emissiveIntensity = s ? 0.55 : 1; }
-    for (const c of this.cables || []) { const s = this.E.sel.has(c.userData.link); c.material.emissive.set(s ? '#ffd33a' : '#000'); c.material.emissiveIntensity = s ? 0.6 : 1; }
+    // a selected cable, or every cable of a selected device, glows so you can follow it
+    for (const c of this.cables || []) { const u = c.userData, s = this.E.sel.has(u.link) || this.E.sel.has(u.a) || this.E.sel.has(u.b); c.material.emissive.set(s ? '#ffd33a' : '#000'); c.material.emissiveIntensity = s ? 0.55 : 1; }
     this.renderHud();
   }
 

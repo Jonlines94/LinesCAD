@@ -843,3 +843,21 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .house-tip { position: absolute; z-index: 3; pointer-events: none; background: #1c2430e6; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
 .el-canvas:has(.house:not([hidden])) .lab-mis { top: 56px; }
 #elec.house-on > .el-lib, #elec.house-on > .el-props { display: none; }
+
+/* ---------------------------------------------------------------- cable management */
+.el-svg.el-focus [data-kind=link]:not(.hot) { opacity: .13; }
+.el-svg.el-focus [data-kind=dev]:not(.hot) { opacity: .5; }
+.el-svg [data-kind=link] { transition: opacity .12s; }
+.el-svg .el-cpn { display: none; }
+.el-svg [data-kind=link].hot .el-cpn, .el-svg [data-kind=link].on .el-cpn { display: inline; }
+.el-svg.el-focus [data-kind=link].hot .el-ctag rect:first-child { stroke: var(--accent); stroke-width: 1.4; }
+.el-cables { width: min(860px, 86vw); }
+.el-cables-top { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.el-cables-top .note { flex: 1; color: var(--fg2); }
+.el-cables-look select, .el-cables-t select { height: 26px; border: 1px solid var(--line2); border-radius: 5px; background: var(--bg2); color: var(--fg); font: inherit; }
+.el-cables-wrap { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.el-cables-t { width: 100%; border-collapse: collapse; font-size: 12px; }
+.el-cables-t th { position: sticky; top: 0; background: var(--bg3); text-align: left; padding: 6px 8px; font-weight: 600; color: var(--fg2); }
+.el-cables-t td { padding: 5px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+.el-cables-t tr:hover td { background: var(--bg3); cursor: pointer; }
+.el-cables-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid #0003; }

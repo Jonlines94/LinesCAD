@@ -18,6 +18,7 @@ import { installLab } from './labui.js';
 import { labIssues, isComputer, osOf, apps as labApps, OSES, isOn } from './homelab.js';
 import { labAutoAddress, labNetIssues } from './labnet.js';
 import { houseIssues } from './housemodel.js';
+import { cableNumbers, cableTag, cableColour, orthoRoute, roundedPath, midPoint, CABLE_COLOURS, cableSchedule, scheduleText, renumberCables } from './cabling.js';
 import { devGeom, devArt, cablePath, cableArt, plugArt, partArt, scopeScreen, netColour } from './elecart.js';
 
 // ================================================================ shared helpers
@@ -101,6 +102,7 @@ export class Electronics {
         group('Tools', t('select', 'Select', 'select', 'Select and move (Esc)', 'select'), t('connect', 'Connect', 'connect', 'Connect two devices with a cable (W) — or drag from a device\'s blue dot'),
           t('trace', 'Trace', 'trace', 'Trace the path between two devices (T)', 'measure')),
         group('Plan', btn('params', 'Auto IP', () => this.autoIp(), { title: 'Give every device behind a router an address, mask and gateway' }),
+          btn('path', 'Cables', () => this.cableList(), { title: 'Cable list: every patch lead numbered, where both ends are plugged in, colours, lengths and speeds' }),
           btn('interference', 'Check', () => this.showIssues(), { title: 'Check ports, cabling limits, PoE budget, IP plan and Internet reachability' })),
         group('Homelab', btn('rack', '3D rack', () => this.toggle3d(), { on: this.is3d, title: 'Build it for real: a 3D rack you fill with parts, patch with cables and power on — watch power, temperatures, fans and noise' }),
           btn('floorplan', 'House plan', () => this.toggleHouse(), { on: this.isHouse, title: 'Draw your house: rooms and floors, then drag your equipment into each room — see cable runs and Wi-Fi coverage' }),
@@ -215,6 +217,25 @@ export class Electronics {
     this.svg.innerHTML = `${pat}<rect width="100%" height="100%" fill="${T.bg}"/><rect width="100%" height="100%" fill="url(#elg)"/><rect width="100%" height="100%" fill="url(#elG)"/>
       <g transform="translate(${v.x} ${v.y}) scale(${v.k})">${body}</g>${this.band ? `<rect x="${Math.min(this.band.a[0], this.band.b[0])}" y="${Math.min(this.band.a[1], this.band.b[1])}" width="${Math.abs(this.band.b[0] - this.band.a[0])}" height="${Math.abs(this.band.b[1] - this.band.a[1])}" fill="${T.sel}22" stroke="${T.sel}" stroke-dasharray="4 3"/>` : ''}`;
     this.renderHint();
+    this.applyFocus();
+  }
+  // hovering a device or a cable lights up only its cables (and the devices at their other ends)
+  hoverFocus(e) {
+    const t = this.tab === 'network' && !e.buttons ? e.target.closest?.('[data-kind="link"],[data-kind="dev"]') : null;
+    const f = t ? `${t.dataset.kind}:${t.dataset.id}` : null;
+    if (f === this._focus) return;
+    this._focus = f; this.applyFocus();
+  }
+  applyFocus() {
+    const s = this.svg; s.classList.remove('el-focus'); for (const x of s.querySelectorAll('.hot')) x.classList.remove('hot');
+    if (!this._focus || this.tab !== 'network') return;
+    const [kind, id] = this._focus.split(':'), q = (sel) => [...s.querySelectorAll(sel)];
+    const links = kind === 'link' ? q(`[data-kind="link"][data-id="${id}"]`) : q(`[data-kind="link"][data-a="${id}"],[data-kind="link"][data-b="${id}"]`);
+    if (!links.length && kind === 'dev') return;
+    const devs = new Set(kind === 'dev' ? [id] : []);
+    for (const l of links) { l.classList.add('hot'); devs.add(l.dataset.a); devs.add(l.dataset.b); }
+    for (const d of devs) for (const x of q(`[data-kind="dev"][data-id="${d}"]`)) x.classList.add('hot');
+    s.classList.add('el-focus');
   }
 
   get real() { return this.looks[this.tab] === 'real'; }
@@ -249,6 +270,9 @@ export class Electronics {
       if (l.pb) portState.get(b.id).set(l.pb, sp ? { mbps: sp, poe: !!spec(b).poe && !!spec(a).pd && a.powered !== 'adapter', blocked } : null);
     }
     const devs = [], links = [], plugs = [], labels = [];
+    cableNumbers(net);
+    const tidy = this.looks.cables !== 'curved';
+    let lane = 0;
     // links
     for (const l of net.links) {
       const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b) continue;
@@ -259,26 +283,31 @@ export class Electronics {
         if (wifi) {
           const ap = spec(a).ap ? a : b, cl = ap === a ? b : a;
           const d = `M${ap.x} ${ap.y}L${cl.x} ${cl.y}`;
-          links.push(`<g data-kind="link" data-id="${l.id}"><path d="${d}" stroke="transparent" stroke-width="12"/><path d="${d}" stroke="${hi || (bad.has(l.id) ? T.err : '#8f7ff5')}" stroke-width="${hi ? 3 : 2}" stroke-dasharray="1 6" stroke-linecap="round" fill="none" opacity="0.9"/>
+          links.push(`<g data-kind="link" data-id="${l.id}" data-a="${l.a}" data-b="${l.b}"><path d="${d}" stroke="transparent" stroke-width="12"/><path d="${d}" stroke="${hi || (bad.has(l.id) ? T.err : '#8f7ff5')}" stroke-width="${hi ? 3 : 2}" stroke-dasharray="1 6" stroke-linecap="round" fill="none" opacity="0.9"/>
             ${[10, 16, 22].map((r, i) => { const ang = Math.atan2(ap.y - cl.y, ap.x - cl.x) * 180 / Math.PI; return `<path d="M${r} ${-r * 0.6}A${r} ${r} 0 0 1 ${r} ${r * 0.6}" transform="translate(${cl.x} ${cl.y}) rotate(${ang})" stroke="#8f7ff5" stroke-width="1.6" fill="none" opacity="${0.9 - i * 0.25}"/>`; }).join('')}</g>`);
           if (live) links.push(pill((a.x + b.x) / 2, (a.y + b.y) / 2, `Wi-Fi ${fmtSpeed(sp.mbps)}`, '#7f6df2'));
           continue;
         }
         const [ax, ay, ad, ak] = this.linkEnd(a, l.pa), [bx, by, bd, bk] = this.linkEnd(b, l.pb);
         const da = ad || (by >= ay ? 1 : -1), db = bd || (ay >= by ? 1 : -1);
-        const d = cablePath([ax, ay], [bx, by], da, db);
-        links.push(`<g data-kind="link" data-id="${l.id}"><path d="${d}" stroke="transparent" stroke-width="14" fill="none"/>${cableArt(d, l.media, { hi, blocked, bad: bad.has(l.id) || !sp.mbps })}</g>`);
+        const route = tidy ? orthoRoute([ax, ay], [bx, by], da, db, lane++) : null;
+        const d = tidy ? roundedPath(route, 9) : cablePath([ax, ay], [bx, by], da, db);
+        // numbered tags at both ends (like labelled patch leads); the port name shows while it is in focus
+        const tag = cableTag(l), tw = tag.length * 5.4 + 8;
+        const stag = (lane - 1) % 3, endTag = (x, y, dir, d0, p) => { const ty = y + dir * (28 + stag * 15), pn = p && devPorts(d0) ? portName(d0, p) : '', pl = pn ? (/^\d+$/.test(pn) ? `port ${pn}` : pn) : ''; return `<g class="el-ctag" pointer-events="none"><rect x="${x - tw / 2}" y="${ty - 6.5}" width="${tw}" height="13" rx="2.5" fill="#fbfbf7" stroke="#9aa3ad" stroke-width="0.8"/><text x="${x}" y="${ty + 3}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#2a3038" ${font}>${esc(tag)}</text>${pl ? `<g class="el-cpn"><rect x="${x + tw / 2 + 2}" y="${ty - 6.5}" width="${pl.length * 5.3 + 10}" height="13" rx="2.5" fill="${T.sel}"/><text x="${x + tw / 2 + 7}" y="${ty + 3}" font-size="8.5" font-weight="600" fill="#fff" ${font}>${esc(pl)}</text></g>` : ''}</g>`; };
+        links.push(`<g data-kind="link" data-id="${l.id}" data-a="${l.a}" data-b="${l.b}" class="${on || sel.has(l.a) || sel.has(l.b) ? 'on' : ''}"><path d="${d}" stroke="transparent" stroke-width="14" fill="none"/>${cableArt(d, l.media, { hi, blocked, bad: bad.has(l.id) || !sp.mbps, col: cableColour(l) })}${live ? endTag(ax, ay, da, a, l.pa) + endTag(bx, by, db, b, l.pb) : ''}</g>`);
         if (ak) plugs.push(plugArt(ax, ay, da, l.media, ak)); if (bk) plugs.push(plugArt(bx, by, db, l.media, bk));
-        // midpoint of the Bézier for the speed tag
-        const s1 = Math.max(26, Math.min(140, Math.hypot(bx - ax, by - ay) * 0.35)), sag = Math.min(60, Math.hypot(bx - ax, by - ay) * 0.12);
-        const mx = (ax + bx) / 2, my = (ay + 3 * (ay + da * s1 + sag) + 3 * (by + db * s1 + sag) + by) / 8;
+        // speed tag half way along the lead
+        let mx, my;
+        if (tidy) [mx, my] = midPoint(route);
+        else { const s1 = Math.max(26, Math.min(140, Math.hypot(bx - ax, by - ay) * 0.35)), sag = Math.min(60, Math.hypot(bx - ax, by - ay) * 0.12); mx = (ax + bx) / 2; my = (ay + 3 * (ay + da * s1 + sag) + 3 * (by + db * s1 + sag) + by) / 8; }
         if (live || blocked) links.push(pill(mx, my, blocked ? 'STP blocked' : sp.mbps ? `${fmtSpeed(sp.mbps)}${l.len ? ` · ${l.len} m` : ''}` : 'no link', blocked ? '#d9822b' : !sp.mbps ? T.err : sp.mbps >= 1000 ? T.ok : '#c98a0c'));
         continue;
       }
       // diagram look
       const fibre = MEDIA[l.media]?.kind === 'fibre';
       const col = hi || (bad.has(l.id) || !sp.mbps ? T.err : fibre ? '#18a5b4' : VLAN_COL[(+l.vlan || 1) % VLAN_COL.length] || T.link);
-      links.push(`<g data-kind="link" data-id="${l.id}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="12"/>
+      links.push(`<g data-kind="link" data-id="${l.id}" data-a="${l.a}" data-b="${l.b}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="12"/>
         <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${hi ? 3.5 : sp.mbps >= 10000 ? 3.4 : 2.2}" ${wifi ? 'stroke-dasharray="3 5" stroke-linecap="round"' : blocked ? 'stroke-dasharray="8 5"' : ''}/></g>`);
       const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
       const off = Math.min(L / 2 - 6, 62);
@@ -630,6 +659,9 @@ export class Electronics {
             if (devPorts(a)) P.append(field(`Port on ${a?.name}`, l.pa ?? '', (v) => { l.pa = Math.round(+v) || undefined; }, { options: portOpts(a) }));
             if (devPorts(b)) P.append(field(`Port on ${b?.name}`, l.pb ?? '', (v) => { l.pb = Math.round(+v) || undefined; }, { options: portOpts(b) }));
             P.append(field('Length', l.len ?? '', (v) => { l.len = v === '' ? undefined : Math.max(0, +v || 0); }, { unit: 'm' }), field('VLAN', l.vlan ?? 1, (v) => { l.vlan = Math.max(1, Math.round(+v) || 1); }, { unit: 'untagged' }));
+            cableNumbers(this.net);
+            P.append(field('Colour', l.colour || '', (v) => { if (v) l.colour = v; else delete l.colour; }, { options: Object.entries(CABLE_COLOURS).map(([k, x]) => [k, x]) }),
+              field('Label', l.label || '', (v) => { if (String(v).trim()) l.label = String(v).trim().slice(0, 12); else delete l.label; }, { unit: `C${l.no}` }));
           }
           const t = el('table', { class: 'el-table' });
           const row = (x, y) => t.append(el('tr', {}, el('td', { text: x }), el('td', { text: y })));
@@ -833,6 +865,37 @@ export class Electronics {
     this.commit();
     this.app.toast(n ? `Assigned ${n} address${n > 1 ? 'es' : ''}` : 'Every device already has a valid address');
   }
+  // the patch schedule: every cable with where each end is plugged in
+  cableList() {
+    const net = this.net, rows = cableSchedule(net);
+    const box = el('div', { class: 'el-cables' });
+    const close = () => box.closest('.modal')?.querySelector('.foot button.primary')?.click();
+    const top = el('div', { class: 'el-cables-top' },
+      el('span', { class: 'note', text: rows.length ? `${rows.length} cable${rows.length > 1 ? 's' : ''} · ${rows.reduce((t, r) => t + (+r.len || 0), 0)} m in total. Click a row to find it in the drawing.` : 'No cables yet — drag from a device\'s blue dot onto another.' }));
+    const look = el('select', {}, el('option', { value: 'tidy', text: 'Tidy (right angles)' }), el('option', { value: 'curved', text: 'Loose (curves)' }));
+    look.value = this.looks.cables === 'curved' ? 'curved' : 'tidy';
+    look.addEventListener('change', () => { this.looks.cables = look.value; try { localStorage.setItem('linescad.elecLooks', JSON.stringify(this.looks)); } catch { /* storage off */ } this.render(); });
+    top.append(el('label', { class: 'el-cables-look' }, el('span', { text: 'Drawing: ' }), look));
+    box.append(top);
+    const t = el('table', { class: 'el-cables-t' });
+    t.append(el('tr', {}, ...['Cable', 'From', 'To', 'Type', 'Colour', 'Length', 'Speed'].map((h) => el('th', { text: h }))));
+    for (const r of rows) {
+      const col = el('select', { title: 'Patch lead colour' }); for (const [k, v] of Object.entries(CABLE_COLOURS)) col.append(el('option', { value: k, text: k ? v : 'Standard' }));
+      col.value = r.l.colour || ''; col.addEventListener('click', (e) => e.stopPropagation());
+      col.addEventListener('change', () => { if (col.value) r.l.colour = col.value; else delete r.l.colour; sw.style.background = cableColour(r.l); this.commit(); this.render(); });
+      const sw = el('span', { class: 'el-cables-sw', style: `background:${r.hex}` });
+      const tr = el('tr', { title: 'Show this cable' }, el('td', {}, sw, el('b', { text: r.tag })), el('td', { text: r.from }), el('td', { text: r.to }), el('td', { text: r.type }), el('td', {}, col), el('td', { text: r.len ? `${r.len} m` : '—' }), el('td', { text: r.speed + (r.vlan ? ` · VLAN ${r.vlan}` : '') }));
+      tr.addEventListener('click', () => { this.sel = new Set([r.l.id]); this.refresh(); close(); });
+      t.append(tr);
+    }
+    box.append(el('div', { class: 'el-cables-wrap' }, t));
+    const acts = el('div', { class: 'el-actions' });
+    const b = (label, fn, title) => { const x = el('button', { text: label, title }); x.addEventListener('click', fn); return x; };
+    acts.append(b('Copy list', () => { navigator.clipboard?.writeText(scheduleText(net)).then(() => this.app.toast('Cable list copied — paste it into a spreadsheet or print labels'), () => this.app.toast('Could not copy', 'warn')); }, 'Tab-separated: cable, from, to, type, length, speed'),
+      b('Renumber C1…', () => { renumberCables(net); this.commit(); this.render(); close(); this.cableList(); }, 'Number the cables again in the order they were made'));
+    box.append(acts);
+    this.app.modal('Cables', box, [{ label: 'Close', primary: true }]);
+  }
   showIssues() {
     const iss = this.tab === 'network' ? this.allIssues() : [...(this.simResult().warnings || []), ...circuitIssues(this.circ)];
     this.sel.clear(); this.refresh();
@@ -907,7 +970,8 @@ export class Electronics {
     s.addEventListener('pointermove', (e) => this.move(e));
     s.addEventListener('pointerup', (e) => this.up(e));
     s.addEventListener('dblclick', (e) => this.dbl(e));
-    s.addEventListener('pointerleave', () => { this.mouse = null; this.hoverPt = null; if (this.place || this.wire) this.render(); });
+    s.addEventListener('pointerover', (e) => this.hoverFocus(e));
+    s.addEventListener('pointerleave', () => { this._focus = null; this.applyFocus(); this.mouse = null; this.hoverPt = null; if (this.place || this.wire) this.render(); });
   }
   hit(e) { const g = e.target.closest?.('[data-kind]'); return g ? { kind: g.dataset.kind, id: g.dataset.id, pin: g.dataset.pin != null ? +g.dataset.pin : null } : null; }
 

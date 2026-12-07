@@ -250,8 +250,8 @@ export function cablePath(a, b, da = 1, db = 1) {
   const c1 = [a[0], a[1] + da * s + sag], c2 = [b[0], b[1] + db * s + sag];
   return `M${a[0]} ${a[1]}C${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${b[0]} ${b[1]}`;
 }
-export function cableArt(dPath, media, { hi, blocked, bad } = {}) {
-  const c = MEDIA[media]?.colour || '#2f6fd0';
+export function cableArt(dPath, media, { hi, blocked, bad, col } = {}) {
+  const c = col || MEDIA[media]?.colour || '#2f6fd0';
   const fibre = MEDIA[media]?.kind === 'fibre';
   return `<path d="${dPath}" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="${fibre ? 4.2 : 5.6}" stroke-linecap="round"/>
     <path d="${dPath}" fill="none" stroke="${hi || (bad ? '#e0443f' : c)}" stroke-width="${fibre ? 2.6 : 4}" stroke-linecap="round" ${blocked ? 'stroke-dasharray="7 6"' : ''}/>
