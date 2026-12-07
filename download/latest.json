@@ -1,8 +1,8 @@
 {
-  "version": "0.16.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.16.0-portable.exe",
-  "sha256": "e71d297fb39e8758e4ca07fe015033bafba9c0afcf31ec70caad9e2a83a907b6",
-  "size": 115507238,
+  "version": "0.17.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.17.0-portable.exe",
+  "sha256": "7d9000195151233ee3a9295a97c60bb1569a3d888fea5cea065cb41c403f88f6",
+  "size": 115527637,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Network lab: set IP addresses by hand in the terminal (ip addr / ip route, nmcli, netplan, dhclient, resolv.conf; Windows netsh, ipconfig /release /renew, New-NetIPAddress; router VLANs, DHCP DNS, firewall and port forwards; switch VLANs). Static addresses are left alone by Auto IP, and every mission can be solved by typing. Plus: drag to pan the 2D lab and the 3D rack, about 20 new homelab parts, and much better 3D visuals with a Graphics high/fast toggle."
+  "notes": "Missions now teach step by step: each step explains why, with \"Show me how\" for the clicks and commands, plus words to know. New House plan: draw your rooms and floors, drag equipment into each room, see cable runs and estimated Wi-Fi coverage. Lab browser tabs and realistic desktop PCs in 3D."
 }
