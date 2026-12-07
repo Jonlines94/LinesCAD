@@ -12,6 +12,8 @@ import { CATALOG } from './powerparts.js';
 import { EXAMPLES } from './examples.js';
 import { SOURCES, importCatalogue } from '../core/products.js';
 import { makeLibrary } from './productsrc.js';
+import { projectBom, bomCSV } from './projectbom.js';
+import { ensureProject } from '../core/project.js';
 
 const $ = (s) => document.querySelector(s);
 export const SECTIONS = [
@@ -455,7 +457,8 @@ export function installShell(App) {
       const cur = el('div', { class: 'pg-box' }, el('h3', { text: 'Current project' }), el('div', { class: 'pg-tier' }, el('b', { text: this.docName || 'Untitled' }), el('span', { text: this.dirty ? 'unsaved changes' : this.filePath ? 'saved' : 'not saved yet' })),
         el('div', { class: 'pg-empty', text: this.filePath || 'Not saved to a file yet.' }), el('p', { text: s.text }),
         el('div', { class: 'pg-btns' }, Object.assign(el('button', { class: 'primary', text: 'Continue working' }), { onclick: () => this.continueProject() }), save, saveAs, Object.assign(el('button', { text: 'Versions…' }), { onclick: () => this.versionsDialog?.() })));
-      if (this.projectBomBox) cur.append(this.projectBomBox());
+      const bomBox = el('div', { class: 'pg-box' }, this.projectBomBox());
+      const details = this.projectDetailsBox(), backups = await this.backupsBox();
       const recent = await this.host.recent?.().catch(() => []) || [];
       const rb = el('div', { class: 'pg-box' }, el('h3', { text: 'Recent' }));
       if (!recent.length) rb.append(el('div', { class: 'pg-empty', text: this.host.browser ? 'Recent files are listed in the desktop app.' : 'Projects you open or save appear here.' }));
@@ -468,8 +471,65 @@ export function installShell(App) {
       const ex = el('div', { class: 'pg-grid four' }, ...EXAMPLES.map((e) => this.card('box', e.name, e.blurb || '3D design example', async () => { await this.openExample(e); this.nav('design'); })),
         this.card('network', 'Homelab example', 'A full homelab network with servers and apps', () => this.openTool('network', () => this.elec.exampleHomelab())),
         this.card('bolt', 'Panel example', 'A small distribution board and motor starter', () => this.openTool('power', () => this.elec.pw.example())));
-      B.append(el('div', { class: 'pg-cols' }, cur, rb), el('h2', { text: 'Examples' }), ex,
+      B.append(el('div', { class: 'pg-cols' }, cur, rb), bomBox, el('div', { class: 'pg-cols' }, details, backups), el('h2', { text: 'Examples' }), ex,
         el('p', { class: 'pg-note', text: 'Work is autosaved every few seconds to this computer while it has unsaved changes, and offered back after a crash. Saving writes a single .lcad file you can copy, back up or share.' }));
+    },
+
+    projectDetailsBox() {
+      const P = ensureProject(this.doc);
+      const box = el('div', { class: 'pg-box' }, el('h3', { text: 'Project details' }));
+      const field = (k, label, ph, multi) => {
+        const i = el(multi ? 'textarea' : 'input', { value: k === 'tags' ? P.tags.join(', ') : P[k] || '', placeholder: ph, rows: multi ? 3 : undefined });
+        if (multi) i.value = P[k] || '';
+        i.addEventListener('change', () => {
+          const p = ensureProject(this.doc);
+          if (k === 'tags') p.tags = i.value.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 20).map((t) => t.slice(0, 40));
+          else p[k] = i.value.slice(0, k === 'notes' ? 5000 : 200);
+          this.commit(); this.updateTitle();
+        });
+        return el('label', { class: 'prj-f' }, el('span', { text: label }), i);
+      };
+      box.append(el('div', { class: 'prj-form' }, field('title', 'Title', this.docName), field('client', 'Client / for', 'e.g. Smith kitchen'), field('site', 'Site / address', ''), field('tags', 'Tags', 'comma separated'), field('notes', 'Notes', 'Anything to remember about this job', true)),
+        el('small', { class: 'pg-note', text: `Created ${new Date(P.created).toLocaleString()} · saved in the project file` }));
+      return box;
+    },
+    projectBomBox() {
+      const bom = projectBom(this.doc, this.library), t = bom.totals;
+      const box = el('div', { class: 'prj-bom' }, el('h3', { text: 'Parts list (whole project)' }));
+      if (!bom.sections.length) { box.append(el('div', { class: 'pg-empty', text: 'No network, panel or circuit parts yet. 3D printed parts are listed in the Design Studio (print estimate).' })); return box; }
+      const money = (v) => `£${v.toFixed(2)}`;
+      for (const s of bom.sections) {
+        const tb = el('table', { class: 'calc-t' }, el('tr', {}, ...['Item', 'Qty', 'Each', 'Line', 'Source'].map((h) => el('th', { text: h }))));
+        for (const l of s.lines) {
+          const p = l.product;
+          const nm = el('td', { title: l.refs.join(', ') }, p ? Object.assign(el('button', { class: 'linkish', text: l.name }), { onclick: () => this.productDetail(p) }) : l.name);
+          tb.append(el('tr', {}, nm, el('td', { text: String(l.qty) }), el('td', { text: p?.priceGBP != null ? money(p.priceGBP) : '—' }), el('td', { text: p?.priceGBP != null ? money(p.priceGBP * l.qty) : '—' }),
+            el('td', {}, p ? el('span', { class: `src ${p.source}`, text: SOURCES[p.source]?.label || p.source }) : el('small', { text: 'not in library' }))));
+        }
+        box.append(el('details', { open: bom.sections.length < 3 }, el('summary', { text: `${s.title} · ${s.lines.reduce((a, l) => a + l.qty, 0)} items` }), tb));
+      }
+      box.append(el('div', { class: 'pg-rows' },
+        el('div', {}, el('span', { text: 'Priced total' }), el('b', { text: money(t.price) })),
+        t.unpriced ? el('div', {}, el('span', { text: 'Items without a price' }), el('b', { text: String(t.unpriced) })) : null,
+        t.watts ? el('div', {}, el('span', { text: 'Typical power (devices + loads)' }), el('b', { text: t.watts >= 1000 ? `${(t.watts / 1000).toFixed(2)} kW` : `${t.watts} W` })) : null,
+        t.rackU ? el('div', {}, el('span', { text: 'Rack space' }), el('b', { text: `${t.rackU} U` })) : null));
+      box.append(el('p', { class: 'pg-note', text: `Prices and power are ${t.sources.estimate ? 'mostly built-in estimates (typical UK prices for a generic product), ' : ''}from the Product Library — check real quotes before buying. Add supplier catalogues or your own products in the Library to replace estimates.` }));
+      const csv = el('button', { text: 'Export CSV…' });
+      csv.addEventListener('click', async () => { const p = await this.host.exportFile({ suggestedName: `${this.docName} parts list.csv`, ext: 'csv', data: bomCSV(bom) }); if (p) this.toast('Parts list exported'); });
+      box.append(el('div', { class: 'pg-btns' }, csv));
+      return box;
+    },
+    async backupsBox() {
+      const box = el('div', { class: 'pg-box' }, el('h3', { text: 'Backups' }));
+      if (!this.host.backups) { box.append(el('div', { class: 'pg-empty', text: 'Backups are kept by the desktop app.' })); return box; }
+      const list = await this.host.backups().catch(() => []);
+      box.append(el('p', { class: 'pg-note', text: 'Before each save overwrites a project, the previous file is copied here (last 10 per project). Older files upgraded to the new format also keep their original next to them.' }));
+      if (!list.length) box.append(el('div', { class: 'pg-empty', text: 'No backups yet.' }));
+      for (const b of list.slice(0, 15)) {
+        const o = el('button', { class: 'small', text: 'Open' }); o.addEventListener('click', async () => { await this.open(b.path); this.filePath = null; this.savedJSON = ''; this.updateTitle(); this.toast('Opened a backup copy — use Save as to keep it'); this.renderPage(); });
+        box.append(el('div', { class: 'pg-item' }, el('span', { html: icon('file', 16) }), el('div', { class: 'grow' }, el('b', { text: b.name.replace(/ \d{4}-\d\d-\d\dT.*$/, '') }), el('small', { text: `${ago(b.mtime)} · ${(b.size / 1024).toFixed(0)} KB` })), o));
+      }
+      return box;
     },
 
     // ----------------------------------------------------------------- SETTINGS

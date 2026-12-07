@@ -11,6 +11,7 @@ import { installExtras } from './extras.js';
 import { installTools, KEYMAPS } from './tools.js';
 import { Electronics } from './electronics.js';
 import { installShell } from './shell.js';
+import { migrateFile, fileText, ensureProject } from '../core/project.js';
 
 /* global __APP_VERSION__ */
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
@@ -1691,11 +1692,11 @@ class App {
   hidePanel() { const p = $('#panel'); p.hidden = true; p.innerHTML = ''; this.vp.resize(); $('#viewbtns').innerHTML = ''; this.renderViewButtons(); }
   setHint(t) { const h = $('#hint'); h.textContent = t || ''; h.hidden = !t; }
   setCoords(uv, measure) { $('#st-msg').className = ''; $('#st-msg').textContent = `u ${fmt(uv[0])}  v ${fmt(uv[1])}${measure ? '  ·  ' + measure : ''}`; }
-  toast(msg, kind = 'info') {
+  toast(msg, kind = 'info', ms = 3500) {
     const t = el('div', { class: 'toast ' + kind, text: msg });
     $('#toasts').append(t);
-    setTimeout(() => t.classList.add('out'), 3500);
-    setTimeout(() => t.remove(), 4000);
+    setTimeout(() => t.classList.add('out'), ms);
+    setTimeout(() => t.remove(), ms + 500);
   }
 
   modal(title, content, buttons) {
@@ -1743,7 +1744,9 @@ class App {
   }
 
   loadDoc(doc, path) {
-    this.doc = { features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {}, ...(doc.annotations ? { annotations: doc.annotations } : {}), ...(doc.electronics ? { electronics: doc.electronics } : {}) };
+    // unknown top-level keys (bodyNames, project, newer additions) are kept, never dropped
+    this.doc = { ...doc, features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {}, ...(doc.annotations ? { annotations: doc.annotations } : {}), ...(doc.electronics ? { electronics: doc.electronics } : {}) };
+    ensureProject(this.doc);
     this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
     this.filePath = path; this._exampleName = null; this.treeSel = null; this.versions = []; this.results = {}; this.sketchData = {};
     this.clearSel(); this._fitNext = true;
@@ -1766,12 +1769,16 @@ class App {
     try {
       const r = await host.open(path);
       if (!r) return;
-      const j = JSON.parse(r.text);
-      const doc = j.doc || j;
-      if (!Array.isArray(doc.features)) throw new Error('Not a LinesCAD design');
-      this.loadDoc(doc, r.path);
-      this.versions = Array.isArray(j.versions) ? j.versions : [];
-      this.toast(`Opened ${this.docName}`);
+      const m = migrateFile(r.text);
+      let backup = null;
+      if (m.migrated && r.path && host.backupOriginal) backup = await host.backupOriginal(r.path, m.from).catch(() => null);
+      this.loadDoc(m.doc, r.path);
+      this.versions = m.versions;
+      if (m.migrated) {
+        this.savedJSON = ''; // upgraded in memory: saving writes the new format
+        this.updateTitle();
+        this.toast(`Opened ${this.docName} — upgraded from an older LinesCAD file${backup ? `. The original is kept as “${backup.split(/[\\/]/).pop()}”` : ''}. Save to keep the upgrade.`, 'info', 9000);
+      } else this.toast(`Opened ${this.docName}`);
     } catch (e) {
       this.toast('Could not open: ' + (e.code === 'ENOENT' || /ENOENT|no such file/i.test(e.message) ? 'the file was moved or deleted' : e.message), 'error');
       if (path) { host.recentRemove(path); this.renderWelcome?.(); }
@@ -1780,7 +1787,7 @@ class App {
 
   async save(saveAs = false) {
     if (this.session) { this.toast('Finish or cancel the current command first', 'warn'); return null; }
-    const text = JSON.stringify({ app: 'LinesCAD', format: 1, version: VERSION, saved: new Date().toISOString(), doc: this.doc, versions: this.versions || [] }, null, 1);
+    const text = fileText(this.doc, this.versions, VERSION);
     try {
       const p = await host.save({ path: saveAs ? null : this.filePath, text, saveAs, suggestedName: this.docName + '.lcad' });
       if (!p) return null;

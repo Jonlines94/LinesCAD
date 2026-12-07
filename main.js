@@ -121,8 +121,42 @@ ipcMain.handle('lcad:open', async (_e, filePath) => {
     p = r.filePaths[0];
   }
   const text = await fs.readFile(p, 'utf8');
+  openedPaths.add(path.resolve(p));
   addRecent(p).catch(() => {});
   return { path: p, text };
+});
+
+// ---- backups. Before a save overwrites a project, the old file is copied to userData/backups
+// (last BACKUPS_PER_FILE per project). When an older file format is upgraded on open, the original
+// is copied next to it once (only for files the user opened in this session).
+const openedPaths = new Set();
+const BACKUPS_PER_FILE = 10;
+const backupDir = () => userFile('backups');
+const backupKey = (p) => path.basename(p, path.extname(p)).replace(/[^\w .()-]+/g, '_').slice(0, 80);
+async function rollingBackup(target) {
+  try { await fs.access(target); } catch { return null; }
+  await fs.mkdir(backupDir(), { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = path.join(backupDir(), `${backupKey(target)} ${stamp}.lcad`);
+  await fs.copyFile(target, dest);
+  const mine = (await fs.readdir(backupDir())).filter((f) => f.startsWith(backupKey(target) + ' ') && f.endsWith('.lcad')).sort();
+  for (const f of mine.slice(0, Math.max(0, mine.length - BACKUPS_PER_FILE))) await fs.rm(path.join(backupDir(), f), { force: true });
+  return dest;
+}
+ipcMain.handle('lcad:backups', async () => {
+  let files = [];
+  try { files = await fs.readdir(backupDir()); } catch { return []; }
+  const out = [];
+  for (const f of files.filter((x) => x.endsWith('.lcad'))) { try { const st = await fs.stat(path.join(backupDir(), f)); out.push({ name: f.replace(/\.lcad$/, ''), path: path.join(backupDir(), f), mtime: st.mtimeMs, size: st.size }); } catch { /* gone */ } }
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, 100);
+});
+ipcMain.handle('lcad:backup-original', async (_e, p, from) => {
+  const src = path.resolve(String(p || ''));
+  if (!openedPaths.has(src) || !/\.lcad$/i.test(src) || !Number.isInteger(from) || from < 0 || from > 99) return null;
+  const dest = src.replace(/\.lcad$/i, '') + ` (format ${from} backup).lcad`;
+  try { await fs.access(dest); return dest; } catch { /* not made yet */ }
+  await fs.copyFile(src, dest);
+  return dest;
 });
 
 ipcMain.handle('lcad:save', async (_e, { path: p, text, saveAs, suggestedName }) => {
@@ -133,6 +167,7 @@ ipcMain.handle('lcad:save', async (_e, { path: p, text, saveAs, suggestedName })
     target = r.filePath;
   }
   if (!target.toLowerCase().endsWith('.lcad')) target += '.lcad';
+  await rollingBackup(target).catch(() => null);
   const tmp = target + '.tmp';
   await fs.writeFile(tmp, text, 'utf8');
   await fs.rename(tmp, target); // atomic-ish: never leave a half-written project
@@ -141,7 +176,7 @@ ipcMain.handle('lcad:save', async (_e, { path: p, text, saveAs, suggestedName })
 });
 
 ipcMain.handle('lcad:export', async (_e, { suggestedName, ext, data }) => {
-  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)', png: 'PNG image' };
+  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)', png: 'PNG image', csv: 'CSV spreadsheet' };
   const r = await dialog.showSaveDialog(win, { title: 'Export', defaultPath: suggestedName, filters: [{ name: names[ext] || ext, extensions: [ext] }] });
   if (r.canceled || !r.filePath) return null;
   await fs.writeFile(r.filePath, Buffer.from(data));
