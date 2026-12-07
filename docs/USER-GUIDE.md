@@ -1,0 +1,74 @@
+# LinesCAD user guide
+
+## Getting started
+
+1. Run `LinesCAD-<version>-portable.exe`. Nothing is installed; settings and autosave live in your
+   Windows user profile.
+2. **Home** opens first. Pick *New 3D design*, *New network or homelab*, *New electrical panel*,
+   *Open…*, or *Continue* your last project. If LinesCAD closed unexpectedly, Home offers to
+   recover the autosaved work.
+3. Choose your experience on Home: **Create & Learn** (guided, simpler ribbon) or **Professional**.
+
+Keyboard: Ctrl+1 … Ctrl+8 switch sections, Ctrl+K opens the command palette, `?` lists every
+shortcut, Ctrl+Z / Ctrl+Y undo / redo, Ctrl+S saves. Drag the edge of the left or right side
+panel to resize it (double-click the edge to reset).
+
+## Design Studio (3D CAD)
+
+- Draw on the ground or on any flat face with Line (L), Rectangle (R), Circle (C); Push/Pull (P)
+  turns areas into solids. Or use Sketch → Extrude / Revolve / Sweep / Loft.
+- Modify with Fillet, Chamfer, Shell, Hole (clearance, counterbore, countersink, heat-set insert,
+  tapped), Thread, Pattern, Mirror, Split, Move / Rotate / Scale.
+- Type sizes: every number box accepts maths and parameters (`width / 2 + 3`, `1in`).
+- Inspect with Tape (T), Dimension (D), Section; check Overhangs; Lay flat on the bed.
+- Export STL, 3MF or STEP, send to your slicer, or render a photo-real image.
+- **Lessons** (ribbon → Help → Lessons): 11 guided lessons, each step checked on your real model.
+- **Assistant** (ribbon → Help → Assistant): describe a change ("make it 10 mm taller", "hollow it
+  with 2 mm walls"); Claude proposes steps, LinesCAD checks them with the geometry kernel and
+  shows the list, and nothing changes until you press **Apply**. **Undo** reverts it. Needs your
+  own Anthropic API key (see OPTIONAL-SERVICES.md).
+
+## Engineering Lab and Build & Plan
+
+- **Network & homelab**: place devices from the library, cable them, auto-address, trace paths,
+  run servers, VMs and containers, open simulated web UIs and terminals, sit at a desktop PC in
+  the 3D rack, plan rooms and Wi-Fi coverage, manage cables.
+- **Circuits**: breadboard-style or schematic; live simulation of LEDs, transistors, 555 timers,
+  relays, motors, with datasheet-limit warnings.
+- **Power & control panels**: supplies up to 1000 V (mains, generators, solar PV with inverters
+  and batteries), protection (MCB, RCD, RCBO, MCCB, fuses, motor breakers, overload relays),
+  control (contactors, relays, timers, push buttons, E-stops), loads and meters. Live simulation
+  with trips, fault finding and a test-instrument mode; 3D cabinet view with a working door and
+  clickable devices; **Missions** for 19 guided tasks (~2 h).
+- **Calculators** (23): tiles, paint, flooring, plasterboard, stud walls, concrete, cutting list,
+  budget, beam deflection, bolt torque, bearing life, ISO 286 fits, motor gearing, thermal
+  expansion, cable size, voltage drop, Ohm's law, LED resistor, subnets, VLAN plans, PoE budget,
+  rack heat, UPS runtime. Each shows its method; results can be copied. Figures are guidance —
+  check against the regulations and product data that apply to your job.
+
+## Product Library
+
+- Search, filter by category / source / rack-mount / price, sort, star (saved), compare up to 4.
+- Labels: **Verified** (datasheet link + date checked), **Supplier** (imported catalogue),
+  **User** (entered by you), **Estimate** (built-in generic part with typical figures).
+- *Place in design* drops a network device or panel part into the right tool.
+- *+ Add a product* for your own items; *Import catalogue or shared pack…* reads CSV or JSON
+  (`name, maker, model, category, price, power, rackU, …`); *Share my products…* saves yours as a
+  file others can import.
+
+## My Projects
+
+- Project details (title, client, site, tags, notes) are saved in the project file.
+- **Parts list (whole project)**: network devices, panel parts and circuit components matched to
+  the library, with quantities, priced total, items without a price, typical power and rack
+  space. Export CSV.
+- **Versions**: named snapshots inside the file. **Backups**: the previous file is kept before
+  each save (last 10 per project); open one and *Save as* to restore.
+- Opening a file from an older LinesCAD upgrades it and keeps the original as
+  `… (format 1 backup).lcad`.
+
+## Academy
+
+Tiers: Explorer (0 XP), Apprentice (400), Builder (1500), Specialist (3500), Professional (7000).
+Tracks: 3D design & printing, Homelab Academy, network installer jobs, Panel Academy. *Show me
+how* reveals the steps (costs a little XP). Progress stays on this computer.

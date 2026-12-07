@@ -177,7 +177,7 @@ ipcMain.handle('lcad:save', async (_e, { path: p, text, saveAs, suggestedName })
 });
 
 ipcMain.handle('lcad:export', async (_e, { suggestedName, ext, data }) => {
-  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)', png: 'PNG image', csv: 'CSV spreadsheet' };
+  const names = { stl: 'STL mesh', '3mf': '3MF (3D Manufacturing Format)', step: 'STEP (CAD exchange)', png: 'PNG image', csv: 'CSV spreadsheet', json: 'JSON file' };
   const r = await dialog.showSaveDialog(win, { title: 'Export', defaultPath: suggestedName, filters: [{ name: names[ext] || ext, extensions: [ext] }] });
   if (r.canceled || !r.filePath) return null;
   await fs.writeFile(r.filePath, Buffer.from(data));

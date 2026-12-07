@@ -85,6 +85,8 @@ export function installShell(App) {
       const nav = el('nav', { id: 'nav', 'aria-label': 'Sections' });
       const page = el('section', { id: 'page', hidden: true });
       document.body.append(nav, page);
+      this.makeResizable($('#browser'), 'right', 'browser', 170, 480);
+      this.makeResizable($('#panel'), 'left', 'panel', 240, 560);
       // keys typed on a page never reach the CAD / electronics shortcuts underneath
       page.addEventListener('keydown', (e) => { if (!(e.ctrlKey || e.metaKey) || /^[1-8]$/.test(e.key)) e.stopPropagation(); if (e.key === 'Escape' && !e.target.closest('input,textarea,select')) this.nav(this._lastWs || 'design'); });
       window.addEventListener('keydown', (e) => {
@@ -115,6 +117,23 @@ export function installShell(App) {
         b.addEventListener('click', () => this.nav(id));
         nav.append(b);
       });
+    },
+
+    // drag the edge of a side panel to resize it; double-click resets. Width remembered per panel.
+    makeResizable(box, edge, key, min, max) {
+      if (!box) return;
+      const K = `lcad.panelW.${key}`;
+      try { const w = +localStorage.getItem(K); if (w >= min && w <= max) box.style.width = `${w}px`; } catch { /* storage off */ }
+      const h = el('div', { class: `rz rz-${edge}`, title: 'Drag to resize · double-click to reset' });
+      box.style.position ||= 'relative'; box.append(h);
+      h.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); h.setPointerCapture(e.pointerId);
+        const x0 = e.clientX, w0 = box.getBoundingClientRect().width;
+        const move = (ev) => { const d = (ev.clientX - x0) * (edge === 'right' ? 1 : -1); box.style.width = `${Math.round(Math.min(max, Math.max(min, w0 + d)))}px`; };
+        const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); try { localStorage.setItem(K, parseInt(box.style.width, 10)); } catch { /* storage off */ } };
+        h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+      });
+      h.addEventListener('dblclick', () => { box.style.width = ''; try { localStorage.removeItem(K); } catch { /* storage off */ } });
     },
 
     // go to a section. 'design' and 'lab' tools are workspaces; everything else is a page
@@ -320,9 +339,17 @@ export function installShell(App) {
     pageLibrary(B) {
       const L = this.library, st = this.pageState;
       st.q ??= ''; st.cat ??= []; st.source ??= ''; st.cmp ??= []; st.sort ??= 'relevance';
-      const imp = el('button', { text: 'Import supplier catalogue…' }); imp.addEventListener('click', () => this.importSupplier());
+      const imp = el('button', { text: 'Import catalogue or shared pack…' }); imp.addEventListener('click', () => this.importSupplier());
+      const share = el('button', { text: 'Share my products…', title: 'Save the products you entered as a file others can import (offline, no account needed)' });
+      share.addEventListener('click', async () => {
+        const mine = L.data.user || [];
+        if (!mine.length) { this.toast('Add your own products first — built-in items are already in everyone\'s library'); return; }
+        const pack = { format: 'linescad-products', version: 1, made: new Date().toISOString(), note: 'User-entered products shared from LinesCAD. Importing labels them as supplier/user data, never verified.', products: mine.map(({ id, ...p }) => p) };
+        const f = await this.host.exportFile({ suggestedName: 'my-linescad-products.json', ext: 'json', data: JSON.stringify(pack, null, 1) });
+        if (f) this.toast(`Shared ${mine.length} product${mine.length > 1 ? 's' : ''}`);
+      });
       const add = el('button', { class: 'primary', text: '+ Add a product' }); add.addEventListener('click', () => this.editProduct());
-      B.append(this.pgHead('Product Library', 'Parts and equipment with specifications, power, rack space, weight and cost — ready to place into a design.', imp, add));
+      B.append(this.pgHead('Product Library', 'Parts and equipment with specifications, power, rack space, weight and cost — ready to place into a design.', share, imp, add));
       B.append(el('div', { class: 'lib-legend' }, ...Object.entries(SOURCES).map(([k, s]) => el('span', { class: `src src-${k}`, title: s.note, text: s.label })), el('small', { text: 'Hover a label for what it means. Built-in parts are generic with typical figures; real products come from supplier catalogues you import or from datasheets you enter.' })));
       const q = el('input', { type: 'search', placeholder: 'Search products, makers, specs…', value: st.q });
       const results = el('div', { class: 'lib-res' });

@@ -1237,3 +1237,6 @@ li.ok .st-n { background: var(--ok); color: #fff; } li.cur .st-n { background: v
 .ai-panel button.primary, .ai-panel .pg-btns button { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg); color: var(--fg); cursor: pointer; }
 .ai-panel button.primary { background: var(--accent, #2563eb); color: #fff; border-color: transparent; }
 .ai-panel .pg-chip { text-align: left; }
+.rz { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
+.rz-right { right: -3px; } .rz-left { left: -3px; }
+.rz:hover, .rz:active { background: color-mix(in srgb, var(--accent, #2563eb) 35%, transparent); }
