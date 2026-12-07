@@ -10,6 +10,7 @@ import { MISSIONS, loadProgress, progressInfo } from './labmissions.js';
 import { POWER_MISSIONS, loadPowerProgress, powerLevel } from './powermissions.js';
 import { CATALOG } from './powerparts.js';
 import { EXAMPLES } from './examples.js';
+import { CAD_LESSONS } from './cadlessons.js';
 import { SOURCES, importCatalogue } from '../core/products.js';
 import { makeLibrary } from './productsrc.js';
 import { projectBom, bomCSV } from './projectbom.js';
@@ -176,13 +177,15 @@ export function installShell(App) {
       const S = academyStats();
       const nextLab = MISSIONS.find((m) => m.kind === 'lesson' && !S.lab.done.includes(m.id));
       const nextPw = POWER_MISSIONS.find((m) => !S.power.done.includes(m.id));
+      const nextCad = CAD_LESSONS.find((L) => !S.cad.done.includes(L.id));
       const learnBox = el('div', { class: 'pg-box' }, el('h3', { text: 'Your learning' }),
         el('div', { class: 'pg-tier' }, el('b', { text: S.tier.name }), el('span', { text: `${S.xp} XP${S.tier.next ? ` · ${S.tier.next - S.xp} to ${TIERS[S.tier.i + 1][1]}` : ''}` })), this.bar(S.xp - S.tier.base, (S.tier.next ?? S.xp) - S.tier.base),
         el('div', { class: 'pg-rows' },
           el('div', {}, el('span', { text: 'Homelab Academy' }), el('small', { text: `${S.lab.done.length}/${S.lab.total} · ${S.lab.name}` })),
-          el('div', {}, el('span', { text: 'Panel Academy' }), el('small', { text: `${S.power.done.length}/${S.power.total} · ${S.power.name}` }))),
+          el('div', {}, el('span', { text: 'Panel Academy' }), el('small', { text: `${S.power.done.length}/${S.power.total} · ${S.power.name}` })),
+          el('div', {}, el('span', { text: '3D design lessons' }), el('small', { text: `${S.cad.done.length}/${CAD_LESSONS.length} · ${S.cad.xp} XP` }))),
         el('h4', { text: 'Recommended next' }),
-        ...[nextLab && ['academy', `Homelab: ${nextLab.title}`, () => this.startLabMission(nextLab.id)], nextPw && ['bolt', `Panels: ${nextPw.title}`, () => this.startPanelMission(nextPw.id)]].filter(Boolean).map(([ic, t, fn]) => { const b = el('button', { class: 'pg-link' }, el('span', { html: icon(ic, 16) }), t); b.addEventListener('click', fn); return b; }),
+        ...[nextCad && ['box', `3D design: ${nextCad.title}`, () => this.startCadLesson(nextCad.id)], nextLab && ['academy', `Homelab: ${nextLab.title}`, () => this.startLabMission(nextLab.id)], nextPw && ['bolt', `Panels: ${nextPw.title}`, () => this.startPanelMission(nextPw.id)]].filter(Boolean).map(([ic, t, fn]) => { const b = el('button', { class: 'pg-link' }, el('span', { html: icon(ic, 16) }), t); b.addEventListener('click', fn); return b; }),
         Object.assign(el('button', { class: 'pg-more', text: 'Open the Academy →' }), { onclick: () => this.nav('academy') }));
       const recent = await this.host.recent?.().catch(() => []) || [];
       const recBox = el('div', { class: 'pg-box' }, el('h3', { text: 'Recent projects' }));

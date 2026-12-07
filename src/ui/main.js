@@ -11,6 +11,7 @@ import { installExtras } from './extras.js';
 import { installTools, KEYMAPS } from './tools.js';
 import { Electronics } from './electronics.js';
 import { installShell } from './shell.js';
+import { installCadLessons } from './cadlessonui.js';
 import { migrateFile, fileText, ensureProject } from '../core/project.js';
 
 /* global __APP_VERSION__ */
@@ -1026,7 +1027,7 @@ class App {
       group('Manage', btn('params', 'Parameters', () => this.paramsDialog(), { disabled: busy, title: 'User parameters (P)' }), btn('appearance', 'Material', () => this.appearanceDialog(), { disabled: busy, title: 'Material and colour (plastic, steel, aluminium, brass…)', cmp: true }),
         btn('versions', 'Versions', () => this.versionsDialog(), { disabled: busy, title: 'Versions: save and restore named versions of this design', cmp: true })),
       el('div', { class: 'grow' }),
-      group('Help', btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))),
+      group('Help', btn('academy', 'Lessons', () => this.toggleCadLessons(), { on: this.cadLessonsOpen, title: 'Guided 3D design lessons, checked on your model as you work' }), btn('settings', 'Settings', () => this.settingsDialog()), btn('info', 'Help', (e) => this.helpMenu(e.currentTarget))),
     );
   }
 
@@ -1920,6 +1921,7 @@ class App {
 installExtras(App, { host, Kernel, EXAMPLES: null, VERSION, TYPE_NAMES, clone, featureFields });
 installTools(App);
 installShell(App);
+installCadLessons(App);
 
 // ---------------------------------------------------------------- settings (per user, this PC)
 const DEFAULT_SETTINGS = { theme: 'light', keys: 'sketchup', mouse: 'sketchup', leftOrbit: false, autoUpdate: true, filament: { density: 1.24, price: 25, currency: '£', infill: 15, walls: 2, flow: 12 }, slicerPath: '', bed: { w: 220, d: 220, h: 250 }, showBed: true, overhangAngle: 45, perspective: false, style: 'shaded-edges', realistic: true, autosave: true, recentShown: true };
