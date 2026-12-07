@@ -7,6 +7,7 @@
 // Behaviour is simulated and every figure is an estimate — these are training exercises, not design tools.
 import { PowerSim, powerIssues, operatePart, instrument, pvParams } from './powersim.js';
 import { PTYPES, WIRE_IZ, sizeOf } from './powerparts.js';
+import { moreMissions } from './powermissions2.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const BRK = ['mcb', 'rcbo', 'rcd', 'mccb', 'mpcb', 'isolator', 'fuse', 'tb'];
@@ -421,4 +422,5 @@ M.push({
   learn: 'Prove – isolate – lock – test – prove. Every time, even when you are sure. The one time you skip it is the time the label was wrong.',
   solve(R) { R.test('volt', [['SUP', 'L'], ['SUP', 'N']]); R.op('F1', 'toggle').set('F1', { lock: true }).run(0.1); for (const [a, b] of [['L', 'N'], ['L', 'PE'], ['N', 'PE']]) R.test('volt', [['SKT1', a], ['SKT1', b]]); R.eval(); R.test('volt', [['SUP', 'L'], ['SUP', 'N']]); R.test('ir', [['SKT1', 'L'], ['SKT1', 'PE']]); },
 });
+M.push(...moreMissions({ builder, dolPanel }));
 export const POWER_MISSIONS = M;

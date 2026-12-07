@@ -44,7 +44,7 @@ export class PowerMissionPanel {
   exit() { delete this.pw.doc.mission; this.run = null; this.view = 'list'; this.pw.commit(); this.render(); }
 
   // ---- hooks from PowerUI
-  onEvent() { this._last = 0; }
+  onEvent(e) { this.ensureRun()?.record(e); this._last = 0; }
   onOperate(p, op, down) { this.ensureRun()?.opEvent(p, op, down); this._last = 0; }
   onTest(r, keys) { this.ensureRun()?.testEvent(r, keys); this._last = 0; }
   onCheck(iss) { this.ensureRun()?.record({ type: 'check', issues: iss }); this._last = 0; }
