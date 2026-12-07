@@ -164,7 +164,7 @@ export function buildClient(R, d, at, o, sideMat) {
     const mx = left + tw + 70 + MON.w / 2, mz = zF + MON.z, my = y0 + MON.lift + MON.h / 2;
     const monMat = new THREE.MeshPhysicalMaterial({ color: '#1a1c20', roughness: 0.45, metalness: 0.35, clearcoat: 0.3 });
     add(new RoundedBoxGeometry(MON.w, MON.h, MON.d, 3, 4), monMat, mx, my, mz);
-    add(new THREE.PlaneGeometry(MON.w - 16, MON.h - 22), screenMat, mx, my + 3, mz + MON.d / 2 + 0.3);
+    o.screen.mesh = add(new THREE.PlaneGeometry(MON.w - 16, MON.h - 22), screenMat, mx, my + 3, mz + MON.d / 2 + 0.3);
     add(new RoundedBoxGeometry(150, 110, 40, 3, 10), monMat, mx, my - 20, mz - MON.d / 2 - 20);
     const standMat = new THREE.MeshStandardMaterial({ color: '#202327', roughness: 0.78, metalness: 0.2 }); // matte: a glossy foot catches the key light
     add(new RoundedBoxGeometry(60, MON.lift + 40, 26, 3, 8), standMat, mx, y0 + (MON.lift + 40) / 2, mz - 60);
@@ -193,7 +193,7 @@ export function buildClient(R, d, at, o, sideMat) {
     // lid hinged at the back edge, opened ~105°
     const hinge = new THREE.Group(); hinge.position.set(x, y0 + H, zc - D / 2 + 4); hinge.rotation.x = -0.26;
     const lid = new THREE.Mesh(new RoundedBoxGeometry(W, 210, 7, 2, 3), alu); lid.position.set(0, 105, -3.5); lid.castShadow = true; lid.userData = { dev: d.id }; R.pickables.push(lid); hinge.add(lid);
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(W - 22, 188), screenMat); scr.position.set(0, 107, 0.4); scr.userData = { dev: d.id }; R.pickables.push(scr); hinge.add(scr);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(W - 22, 188), screenMat); scr.position.set(0, 107, 0.4); scr.userData = { dev: d.id }; R.pickables.push(scr); hinge.add(scr); o.screen.mesh = scr;
     grp.add(hinge);
     portAt(new THREE.Vector3(x + W / 2 - 40, y0 + 8.5, zF + 1.2));
     const led = new THREE.Mesh(new THREE.SphereGeometry(1.8, 10, 8), new THREE.MeshStandardMaterial({ color: '#222', emissive: '#000', emissiveIntensity: 7 })); led.position.set(x - W / 2 + 18, y0 + 8, zF + 0.8); grp.add(led); o.led = led;

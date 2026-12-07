@@ -11,6 +11,7 @@ import {
 import { labAutoAddress, hosts } from './labnet.js';
 import { LabShell } from './labcli.js';
 import { installAcademy } from './labacademy.js';
+import { installDesk } from './labdesk.js';
 import { HousePlan } from './labhouse.js';
 import { Rack3D } from './rack3d.js';
 
@@ -29,6 +30,7 @@ function bar(label, used, total, fmt) {
 export function installLab(E) {
   const P = E.prototype;
   installAcademy(E);
+  installDesk(E);
 
   // ------------------------------------------------------------ 3D rack (game view)
   P.toggle3d = function (on = !this.is3d) {

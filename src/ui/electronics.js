@@ -108,7 +108,7 @@ export class Electronics {
           btn('floorplan', 'House plan', () => this.toggleHouse(), { on: this.isHouse, title: 'Draw your house: rooms and floors, then drag your equipment into each room — see cable runs and Wi-Fi coverage' }),
           btn('home', 'Missions', () => this.openMissions(), { on: !!this._mis && !this._mis.box.hidden, title: 'Homelab Academy: guided lessons and break/fix scenarios with XP' }),
           btn('terminal', 'Terminal', () => this.openTerminalFor(), { title: 'Open a terminal on the selected machine (or the first one): ping, ssh, docker, apt, qm, nslookup…' }),
-          btn('search', 'Browser', () => this.openBrowser(this.net.devices.find((x) => this.sel.has(x.id) && isComputer(x))?.id), { title: 'A web browser on a client machine: Proxmox, Pi-hole, TrueNAS, router admin… as served over your simulated network' }),
+          btn('search', 'Browser', () => this.openBrowser(this.net.devices.find((x) => this.sel.has(x.id) && ['pc', 'laptop'].includes(x.type))?.id), { title: 'A web browser on your desktop PC (or the selected laptop / PC): Proxmox, Pi-hole, TrueNAS, router admin… as served over your simulated network' }),
           btn('bolt', 'Rack & power', () => this.rackView(), { title: 'Rack layout, power draw, UPS runtime, running cost and a priced shopping list' })),
       );
     } else {

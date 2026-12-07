@@ -861,3 +861,55 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .el-cables-t td { padding: 5px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
 .el-cables-t tr:hover td { background: var(--bg3); cursor: pointer; }
 .el-cables-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid #0003; }
+
+/* sitting at a computer in 3D: its desktop laid over the monitor */
+.lab-desk { position: absolute; z-index: 4; display: flex; flex-direction: column; overflow: hidden; border-radius: 3px; font: 12px system-ui, "Segoe UI", sans-serif; color: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.lab-desk[hidden] { display: none; }
+.lab-desk.win { background: radial-gradient(120% 90% at 30% 110%, #2a7ad8 0%, #12407e 45%, #0a1f3e 100%); }
+.lab-desk.linux { background: linear-gradient(150deg, #3b2a4f 0%, #7a3e5c 50%, #e07a4f 100%); }
+.lab-desk.dark { background: #050608; }
+.lab-desk-icons { display: flex; flex-direction: column; gap: 10px; padding: 12px; flex: 1; align-items: flex-start; }
+.lab-desk-icons[hidden] { display: none; }
+.lab-desk-icon { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 72px; padding: 6px 2px; background: none; border: 1px solid transparent; border-radius: 6px; color: #fff; cursor: pointer; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.lab-desk-icon span { font: 600 24px/1.2 ui-monospace, Consolas, monospace; }
+.lab-desk-icon:hover { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.3); }
+.lab-desk-msg { position: absolute; inset: 0 0 30px 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px; text-align: center; color: #c9d2dc; }
+.lab-desk.dark .lab-desk-msg { inset: 0; }
+.lab-desk-msg[hidden] { display: none; }
+.lab-desk-msg b { font-size: 15px; color: #fff; }
+.lab-desk-msg p { margin: 0; max-width: 420px; line-height: 1.45; }
+.lab-desk-bar { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; background: rgba(12,16,22,.82); backdrop-filter: blur(6px); flex: none; }
+.lab-desk-bar[hidden] { display: none; }
+.lab-desk-who { font-weight: 600; margin-right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.lab-desk-sp { flex: 1; }
+.lab-desk-clock { opacity: .85; }
+.lab-desk-tb { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.18); border-radius: 5px; padding: 3px 9px; font: inherit; cursor: pointer; white-space: nowrap; }
+.lab-desk-tb:hover { background: rgba(255,255,255,.22); }
+.lab-desk-tb.leave { background: rgba(210,58,50,.75); border-color: transparent; }
+.desk-on .lab-web { min-width: 0; border-radius: 4px; }
+.lab3d.seated .lab3d-tele { display: none; }
+
+/* house plan: drawing walls, shaped rooms, 3D */
+.house-svg .wallsdraw { fill: rgba(47,111,208,.08); stroke: #2f6fd0; stroke-width: 2.5; stroke-linejoin: round; }
+.house-svg .wallpt { fill: #fff; stroke: #2f6fd0; stroke-width: 2; }
+.house-svg .wallclose { fill: rgba(47,174,90,.2); stroke: #2fae5a; stroke-width: 2; }
+.house-svg .wlen { font: 600 11px system-ui, "Segoe UI", sans-serif; fill: #1d2530; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; pointer-events: none; }
+.house-svg .wlen.live { fill: #2f6fd0; font-size: 12px; text-anchor: start; }
+.house-svg .wallhit { stroke: transparent; stroke-width: 12; cursor: copy; }
+.house-svg .wallhit:hover, .house-svg .wallhit.hi { stroke: rgba(47,111,208,.45); }
+.house-svg .corner { fill: #fff; stroke: #2f6fd0; stroke-width: 2; cursor: move; }
+.house-svg .corner.on { fill: #2f6fd0; }
+.house-walls { display: flex; flex-direction: column; gap: 4px; }
+.house-wall { display: flex; align-items: center; gap: 5px; }
+.house-wall .wn { width: 52px; font-size: 12px; color: var(--muted, #667); }
+.house-wall input { width: 72px; }
+.house-mini { padding: 1px 7px; min-width: 0; }
+.house3d { position: absolute; inset: 0; background: #e4e9ef; }
+.house3d[hidden] { display: none; }
+.house3d canvas { display: block; width: 100%; height: 100%; }
+.house3d-bar { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 8px; z-index: 2; }
+.house3d-seg { display: flex; align-items: center; background: rgba(255,255,255,.92); border: 1px solid #c3ccd6; border-radius: 7px; overflow: hidden; font-size: 12px; }
+.house3d-seg span { padding: 0 8px; color: #5b6672; }
+.house3d-seg button, .house3d-btn { background: none; border: 0; border-left: 1px solid #dde3ea; padding: 5px 9px; cursor: pointer; font: inherit; color: #1d2530; }
+.house3d-seg button.on { background: #2f6fd0; color: #fff; }
+.house3d-btn { background: rgba(255,255,255,.92); border: 1px solid #c3ccd6; border-radius: 7px; font-size: 12px; }

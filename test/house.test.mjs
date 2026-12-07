@@ -26,11 +26,13 @@ const rt = add('router', 'Router', 500, 400), sw = add('switch', 'Switch', 4500,
 const free = { id: 'dz', type: 'pc', name: 'PC', x: 0, y: 0 }; net.devices.push(free);
 ok(H.roomOfDev(net, rt) === cup && H.roomOfDev(net, tv) === kitchen && H.roomOfDev(net, lap) === bed && !H.placeOf(net, free), 'devices are in rooms; unplaced ones have no place');
 const l1 = link(rt, sw), l2 = link(sw, lap), l3 = link(rt, tv, 'wifi', 0);
-ok(H.cableRun(net, l1) === Math.ceil((4000 + 3100) / 1000 + 1), `cable follows the walls: ${H.cableRun(net, l1)} m`);
-ok(H.cableRun(net, l2) === Math.ceil((1500 + 1500 + 2600) / 1000 + 1), `a cable upstairs adds a floor height: ${H.cableRun(net, l2)} m`);
+ok(H.mountOf(net, rt).mount === 'shelf' && H.mountOf(net, tv).mount === 'wall' && H.mountOf(net, lap).z === 740, 'sensible mounting by type (router on a shelf, TV on the wall, laptop on a desk)');
+sw.mount = 'floor'; // switch under the stairs
+ok(H.cableRun(net, l1) === Math.ceil((4000 + 3100 + 1000 + 0) / 1000 + 1), `cable follows the walls and drops to the skirting: ${H.cableRun(net, l1)} m`);
+ok(H.cableRun(net, l2) === Math.ceil((1500 + 1500 + 2600 + 0 + 740) / 1000 + 1), `a cable upstairs adds a floor height: ${H.cableRun(net, l2)} m`);
 ok(H.cableRun(net, l3) === 7 || true, 'Wi-Fi links have no cable (ignored by applyCableLengths)');
 const ch = H.applyCableLengths(net);
-ok(ch.length === 2 && l1.len === 9 && l2.len === 7 && l3.len === 0, 'cable lengths copied from the plan');
+ok(ch.length === 2 && l1.len === 10 && l2.len === 8 && l3.len === 0, 'cable lengths copied from the plan');
 ok(H.applyCableLengths(net).length === 0, 'running it again changes nothing');
 // rack
 net.rack = { model: 'r9' };
@@ -56,7 +58,23 @@ ok(H.houseIssues(net).some((i) => /AP shed would give/.test(i.msg)), 'the warnin
 void shed; void N;
 // a cable drawn too short for the plan
 l1.len = 3;
-ok(H.houseIssues(net).some((i) => /3 m in the drawing, but the house plan needs about 9 m/.test(i.msg)), 'too-short cable flagged');
+ok(H.houseIssues(net).some((i) => /3 m in the drawing, but the house plan needs about 10 m/.test(i.msg)), 'too-short cable flagged');
+// rooms of any shape: an L-shaped kitchen-diner drawn wall by wall
+const L = H.addRoom(net, { kind: 'kitchen', name: 'Kitchen-diner', floor: f1, pts: [[10000, 0], [16000, 0], [16000, 3000], [13000, 3000], [13000, 6000], [10000, 6000]] });
+ok(L.x === 10000 && L.w === 6000 && L.h === 6000 && H.roomArea(L) === 6000 * 3000 + 3000 * 3000, `L-shaped room: bounding box and area ${H.roomArea(L) / 1e6} m²`);
+ok(H.inRoom(L, 15000, 1000) && H.inRoom(L, 11000, 5000) && !H.inRoom(L, 15000, 5000) && H.inRoom(L, 16000, 1500), 'point in an L-shaped room (the missing corner is outside, walls count as inside)');
+ok(H.roomAt(h, f1, 15000, 5000) === null, 'the notch of the L is not part of the room');
+H.setWallLength(L, 0, 7000); // the long top wall
+ok(L.w === 7000 && H.roomPts(L)[2][0] === 17000 && H.roomPts(L)[2][1] === 3000 && H.roomPts(L)[3][0] === 13000 && H.roomPts(L)[5][0] === 10000, `stretching a wall keeps square corners: ${JSON.stringify(H.roomPts(L))}`);
+ok(Math.round(H.roomWalls(L)[0].len) === 7000 && Math.round(H.roomWalls(L)[2].len) === 4000 && Math.round(H.roomWalls(L)[1].len) === 3000, 'wall lengths read back');
+const tri = H.addRoom(net, { kind: 'hall', floor: f1, pts: [[20000, 0], [24000, 0], [20000, 3000]] });
+ok(Math.round(H.roomArea(tri)) === 6000000 && H.inRoom(tri, 21000, 500) && !H.inRoom(tri, 23500, 2500), 'angled walls (a triangular landing)');
+H.splitWall(tri, 1); ok(H.roomPts(tri).length === 4 && Math.round(H.roomArea(tri)) === 6000000, 'adding a corner on a wall keeps the shape');
+ok(H.removeCorner(tri, 2) && H.roomPts(tri).length === 3, 'removing a corner');
+H.moveRoom(L, 1000, 0); ok(L.x === 11000 && H.roomPts(L)[0][0] === 11000, 'moving a shaped room moves its corners');
+const rect = H.addRoom(net, { kind: 'office', floor: f1, x: 30000, y: 10000, w: 3000, h: 2500 });
+H.setWallLength(rect, 1, 4000); ok(rect.h === 4000 && rect.w === 3000 && H.roomPts(rect).length === 4, 'a rectangle\'s wall can be typed too (it stays a rectangle)');
+ok(Math.abs(H.signalAt(net, ap, { x: 30500, y: 500, z: H.mountOf(net, ap).z, floor: f1 }).m - 1) < 0.01, 'Wi-Fi uses mounting heights (same height, same spot = 1 m minimum)');
 const sum = H.houseSummary(net);
 ok(sum.placed >= 6 && sum.unplaced === 1 && sum.cable > 0, `summary: ${sum.placed} placed, ${sum.unplaced} to place, ${sum.cable} m of cable`);
 void ap;

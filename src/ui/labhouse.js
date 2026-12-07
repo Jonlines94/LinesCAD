@@ -5,7 +5,9 @@ import { spec, G, MEDIA } from './netmodel.js';
 import {
   ROOM_KINDS, GRID, snap, houseOf, addFloor, addRoom, roomsOn, roomAt, placeOf, placeable, roomOfDev,
   applyCableLengths, cableRun, bestSignal, signalWord, signalAt, houseIssues, rackRoomEnv, houseSummary,
+  roomPts, roomArea, roomWalls, setWallLength, splitWall, removeCorner, moveRoom, setRoomPts, roomLabelAt, MOUNTS, mountOf,
 } from './housemodel.js';
+import { House3D } from './house3d.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const S = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) e.setAttribute(k, v); for (const c of kids.flat()) if (c) e.append(c); return e; };
@@ -42,14 +44,20 @@ export class HousePlan {
   get net() { return this.E.net; }
   get house() { return houseOf(this.net); }
   get isOpen() { return !this.host.hidden; }
+  get is3d() { return !!this.h3?.on; }
+  toggle3d(on = !this.is3d) {
+    if (on) { this.walls = null; this.ghost = null; this.h3 ||= new House3D(this); this.h3.show(); } else this.h3?.hide();
+    this.svg.style.display = on ? 'none' : '';
+    this.render();
+  }
   open() {
     const h = this.house;
     if (!h.floors.some((f) => f.id === this.floor)) this.floor = h.floors[0].id;
     this.host.hidden = false; this.E.svg.style.visibility = 'hidden'; this.E.hint.hidden = true; this.E.root.classList.add('house-on');
     if (!this._fitted) { this.fit(); this._fitted = true; }
-    this.render();
+    this.render(); if (this.is3d) this.h3.show();
   }
-  close() { this.host.hidden = true; this.E.svg.style.visibility = ''; this.E.hint.hidden = false; this.tip.hidden = true; this.E.root.classList.remove('house-on'); }
+  close() { this.h3?.pause(); this.host.hidden = true; this.E.svg.style.visibility = ''; this.E.hint.hidden = false; this.tip.hidden = true; this.E.root.classList.remove('house-on'); }
   commit() { this.E.commit(); this.E._simCache = null; }
 
   // ------------------------------------------------------------------ coordinates
@@ -79,23 +87,70 @@ export class HousePlan {
     sv.addEventListener('pointerdown', (e) => this.down(e));
     sv.addEventListener('pointermove', (e) => this.hover(e));
     sv.addEventListener('pointerleave', () => { this.tip.hidden = true; });
-    sv.addEventListener('dblclick', (e) => { const t = e.target.closest('[data-room]'); if (t) { this.sel = { room: t.dataset.room }; this.render(); this.side.querySelector('input')?.select(); } });
+    sv.addEventListener('dblclick', (e) => {
+      if (this.tool === 'walls') { if (this.walls?.pts.length >= 3) this.finishWalls(); return; }
+      const w = e.target.closest('[data-wall]');
+      if (w && this.sel?.room) { const r = this.house.rooms.find((x) => x.id === this.sel.room), i = +w.dataset.wall, wl = roomWalls(r)[i], p = this.toPlan(e.clientX, e.clientY); const t = ((p.x - wl.a[0]) * (wl.b[0] - wl.a[0]) + (p.y - wl.a[1]) * (wl.b[1] - wl.a[1])) / (wl.len * wl.len); splitWall(r, i, Math.max(0.1, Math.min(0.9, t))); this.sel = { room: r.id, corner: i + 1 }; this.commit(); this.render(); return; }
+      const t = e.target.closest('[data-room]'); if (t) { this.sel = { room: t.dataset.room }; this.render(); this.side.querySelector('input')?.select(); }
+    });
     window.addEventListener('resize', () => { if (this.isOpen) this.render(); });
   }
   onKey(e) {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return false;
+    // drawing walls: type a length and press Enter, Backspace undoes the last corner, Enter closes
+    if (this.walls) {
+      const W = this.walls;
+      if (e.key === 'Escape') { this.walls = null; this.render(); return true; }
+      if (/^[0-9.]$/.test(e.key)) { W.typed = (W.typed || '') + e.key; this.render(); return true; }
+      if (e.key === 'Backspace') { if (W.typed) W.typed = W.typed.slice(0, -1); else { W.pts.pop(); if (!W.pts.length) this.walls = null; } this.render(); return true; }
+      if (e.key === 'Enter') {
+        if (W.typed && W.cur) { const m = parseFloat(W.typed); W.typed = ''; if (m > 0) { const a = W.pts[W.pts.length - 1], dx = W.cur[0] - a[0], dy = W.cur[1] - a[1], L = Math.hypot(dx, dy) || 1; W.pts.push([Math.round(a[0] + dx / L * m * 1000), Math.round(a[1] + dy / L * m * 1000)]); } this.render(); return true; }
+        this.finishWalls(); return true;
+      }
+      return true;
+    }
     if (e.key === 'Escape') { if (this.tool !== 'select') this.setTool('select'); else { this.sel = null; this.render(); } return true; }
-    if (e.key === 'Delete' || e.key === 'Backspace') { this.deleteSel(); return true; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { if (this.sel?.corner != null) { const r = this.house.rooms.find((x) => x.id === this.sel.room); if (r && removeCorner(r, this.sel.corner)) { this.sel = { room: r.id }; this.commit(); this.render(); } return true; } this.deleteSel(); return true; }
     if (e.ctrlKey || e.metaKey) return false;
     const k = e.key.toLowerCase();
     if (k === 'r') { this.setTool('room'); return true; }
+    if (k === 'w') { this.setTool('walls'); return true; }
+    if (k === '3') { this.toggle3d(); return true; }
     if (k === 'v') { this.setTool('select'); return true; }
     if (k === 'f') { this.fit(); this.render(); return true; }
     const pan = { ArrowUp: [0, 40], ArrowDown: [0, -40], ArrowLeft: [40, 0], ArrowRight: [-40, 0] }[e.key];
     if (pan) { this.view.ox += pan[0]; this.view.oy += pan[1]; this.render(); return true; }
     return true; // swallow the network drawing's other shortcuts while the plan is open
   }
-  setTool(t) { this.tool = t; this.render(); }
+  setTool(t) { this.tool = t; this.walls = null; this.render(); }
+  // ------------------------------------------------------------------ drawing walls
+  // where the next corner goes: an existing corner within 10 px, else along 15° steps from the last
+  // corner with the length rounded to 10 cm (Alt = free)
+  wallPoint(e) {
+    const p = this.toPlan(e.clientX, e.clientY), tol = 10 / this.view.s;
+    const W = this.walls, first = W?.pts[0];
+    if (first && W.pts.length >= 3 && Math.hypot(p.x - first[0], p.y - first[1]) < tol) return { pt: [...first], close: true };
+    for (const r of roomsOn(this.house, this.floor)) for (const c of roomPts(r)) if (Math.hypot(p.x - c[0], p.y - c[1]) < tol) return { pt: [...c], corner: true };
+    const a = W?.pts[W.pts.length - 1];
+    if (!a || e.altKey) return { pt: [snap(p.x), snap(p.y)] };
+    const dx = p.x - a[0], dy = p.y - a[1], L = snap(Math.hypot(dx, dy)), ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+    return { pt: [Math.round(a[0] + Math.cos(ang) * L), Math.round(a[1] + Math.sin(ang) * L)] };
+  }
+  wallClick(e) {
+    const s = this.wallPoint(e);
+    if (!this.walls) { this.walls = { pts: [s.pt], cur: s.pt, typed: '' }; this.render(); return; }
+    const W = this.walls, last = W.pts[W.pts.length - 1];
+    if (s.close) { this.finishWalls(); return; }
+    if (Math.hypot(s.pt[0] - last[0], s.pt[1] - last[1]) < GRID) return;
+    W.pts.push(s.pt); W.typed = ''; this.render();
+  }
+  finishWalls() {
+    const W = this.walls; this.walls = null;
+    if (!W || W.pts.length < 3) { this.render(); if (W) this.E.app.toast?.('A room needs at least three walls — click each corner, then click the first corner again'); return; }
+    if (roomArea({ pts: W.pts }) < 250000) { this.render(); this.E.app.toast?.('That room is too small'); return; }
+    const r = addRoom(this.net, { pts: W.pts, kind: this.kind, floor: this.floor });
+    this.sel = { room: r.id }; this.commit(); this.render();
+  }
   drag(e, move, up) {
     const id = e.pointerId; try { this.svg.setPointerCapture(id); } catch { /* not capturable (synthetic) */ }
     const mv = (ev) => move(ev), u = (ev) => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', u); up?.(ev); };
@@ -106,7 +161,18 @@ export class HousePlan {
     if (e.button !== 0) return;
     this.svg.focus();
     const p0 = this.toPlan(e.clientX, e.clientY), h = this.house;
-    const hd = e.target.closest('[data-handle]'), dv = e.target.closest('[data-dev]'), rk = e.target.closest('[data-rack]'), rm = e.target.closest('[data-room]');
+    const hd = e.target.closest('[data-handle]'), dv = e.target.closest('[data-dev]'), rk = e.target.closest('[data-rack]'), rm = e.target.closest('[data-room]'), cn = e.target.closest('[data-corner]');
+    if (this.tool === 'walls') { this.wallClick(e); return; }
+    if (cn && this.sel?.room) {
+      // drag a corner of a shaped room (snaps to 10 cm and to other rooms' corners)
+      const r = h.rooms.find((x) => x.id === this.sel.room), i = +cn.dataset.corner;
+      this.sel = { room: r.id, corner: i }; let moved = false;
+      this.drag(e, (ev) => {
+        const P = roomPts(r).map((q) => [...q]), sp = this.wallPoint(ev); moved = true;
+        P[i] = sp.pt; setRoomPts(r, P); this.render();
+      }, () => { if (moved) this.commit(); this.render(); });
+      this.render(); return;
+    }
     if (this.tool === 'room') {
       const a = { x: snap(p0.x), y: snap(p0.y) };
       this.ghost = { x: a.x, y: a.y, w: 0, h: 0 };
@@ -149,7 +215,7 @@ export class HousePlan {
       this.drag(e, (ev) => {
         const p = this.toPlan(ev.clientX, ev.clientY), dx = snap(p.x - p0.x), dy = snap(p.y - p0.y);
         if (!dx && !dy && !moved) return; moved = true;
-        r.x = o.x + dx; r.y = o.y + dy;
+        moveRoom(r, o.x + dx - r.x, o.y + dy - r.y);
         for (const [d, x, y] of inside) { d.hx = x + dx; d.hy = y + dy; }
         if (rackIn) { h.rack.x = rackIn[0] + dx; h.rack.y = rackIn[1] + dy; }
         this.render();
@@ -164,6 +230,7 @@ export class HousePlan {
     this.drag(e, (ev) => { this.view.ox = o.x + ev.clientX - o.cx; this.view.oy = o.y + ev.clientY - o.cy; this.render(); }, () => this.svg.classList.remove('panning'));
   }
   hover(e) {
+    if (this.walls && !e.buttons) { this.walls.cur = this.wallPoint(e).pt; this.render0(); return; }
     if (!this.wifi || e.buttons) { this.tip.hidden = true; return; }
     const p = this.toPlan(e.clientX, e.clientY);
     if (!roomAt(this.house, this.floor, p.x, p.y)) { this.tip.hidden = true; return; }
@@ -181,9 +248,10 @@ export class HousePlan {
     mv(e);
     const up = (ev) => {
       window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); ghost.remove();
-      const r = this.svg.getBoundingClientRect();
+      const r = (this.is3d ? this.h3.host : this.svg).getBoundingClientRect();
       if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return;
-      this.placeAt(item, this.toPlan(ev.clientX, ev.clientY));
+      const p = this.is3d ? this.h3.toPlan(ev.clientX, ev.clientY) : this.toPlan(ev.clientX, ev.clientY);
+      if (p) this.placeAt(item, p);
     };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
   }
@@ -231,8 +299,13 @@ export class HousePlan {
     if (!this.isOpen) return;
     const h = this.house; if (!h.floors.some((f) => f.id === this.floor)) this.floor = h.floors[0].id;
     this.renderBar(); this.renderTray(); this.renderSide();
-    const sv = this.svg; sv.innerHTML = '';
-    sv.classList.toggle('drawing', this.tool === 'room');
+    this.render0();
+  }
+  // the drawing only (the side panel keeps its focus)
+  render0() {
+    if (this.is3d) { this.h3.update(); return; }
+    const h = this.house, sv = this.svg; sv.innerHTML = '';
+    sv.classList.toggle('drawing', this.tool === 'room' || this.tool === 'walls');
     const v = this.view, R = sv.getBoundingClientRect(), W = R.width, H = R.height;
     // grid: 1 m lines, 10 cm when zoomed in
     const defs = S('defs'), gpx = 1000 * v.s, fine = 100 * v.s;
@@ -242,15 +315,16 @@ export class HousePlan {
     defs.append(pat); sv.append(defs, S('rect', { x: 0, y: 0, width: W, height: H, fill: 'url(#hgrid)' }));
     const rooms = roomsOn(h, this.floor), fl = h.floors.findIndex((f) => f.id === this.floor);
     // the floor below, faint, to line up stairs and walls
-    if (fl > 0) for (const r of roomsOn(h, h.floors[fl - 1].id)) sv.append(S('rect', { x: this.px(r.x), y: this.py(r.y), width: r.w * v.s, height: r.h * v.s, class: 'below' }));
+    const pp = (r) => roomPts(r).map(([x, y]) => `${this.px(x).toFixed(1)},${this.py(y).toFixed(1)}`).join(' ');
+    if (fl > 0) for (const r of roomsOn(h, h.floors[fl - 1].id)) sv.append(S('polygon', { points: pp(r), class: 'below' }));
     const gR = S('g'), gW = S('g', { class: 'heat' }), gC = S('g'), gD = S('g'), gL = S('g');
     for (const r of rooms) {
       const on = this.sel?.room === r.id;
-      gR.append(S('rect', { x: this.px(r.x), y: this.py(r.y), width: r.w * v.s, height: r.h * v.s, fill: ROOM_KINDS[r.kind]?.fill || '#ddd', class: 'room' + (on ? ' on' : '') + (ROOM_KINDS[r.kind]?.outside ? ' out' : ''), 'data-room': r.id }));
-      const cx = this.px(r.x + r.w / 2), cy = this.py(r.y + r.h / 2), big = Math.min(r.w, r.h) * v.s > 70;
+      gR.append(S('polygon', { points: pp(r), fill: ROOM_KINDS[r.kind]?.fill || '#ddd', class: 'room' + (on ? ' on' : '') + (ROOM_KINDS[r.kind]?.outside ? ' out' : ''), 'data-room': r.id }));
+      const [lx, ly] = roomLabelAt(r), cx = this.px(lx), cy = this.py(ly), big = Math.min(r.w, r.h) * v.s > 70;
       const lab = S('text', { x: cx, y: cy - (big ? 6 : 0), class: 'rname', 'data-room': r.id }); lab.textContent = r.name;
       gL.append(lab);
-      if (big) { const t = S('text', { x: cx, y: cy + 10, class: 'rsize', 'data-room': r.id }); t.textContent = `${m1(r.w)} × ${m1(r.h)} m · ${(r.w * r.h / 1e6).toFixed(1)} m²`; gL.append(t); }
+      if (big) { const t = S('text', { x: cx, y: cy + 10, class: 'rsize', 'data-room': r.id }); t.textContent = r.pts ? `${(roomArea(r) / 1e6).toFixed(1)} m² · ${r.pts.length} walls` : `${m1(r.w)} × ${m1(r.h)} m · ${(r.w * r.h / 1e6).toFixed(1)} m²`; gL.append(t); }
     }
     if (this.wifi && rooms.length && h.floors.length) this.drawHeat(gW, rooms);
     if (this.cables) this.drawCables(gC);
@@ -258,7 +332,20 @@ export class HousePlan {
     sv.append(gR, gW, gC, gL, gD);
     // selection handles + dimensions
     const sr = this.sel?.room && rooms.find((r) => r.id === this.sel.room);
-    if (sr) {
+    if (sr?.pts) {
+      // a shaped room: every wall's length along it, a handle on every corner (double-click a wall to add one)
+      const g = S('g', { class: 'handles' });
+      for (const w of roomWalls(sr)) {
+        const ax = this.px(w.a[0]), ay = this.py(w.a[1]), bx = this.px(w.b[0]), by = this.py(w.b[1]);
+        g.append(S('line', { x1: ax, y1: ay, x2: bx, y2: by, class: 'wallhit' + (this.hiWall === w.i ? ' hi' : ''), 'data-wall': w.i }));
+        if (w.len * v.s > 34) {
+          const nx = -(by - ay) / (Math.hypot(bx - ax, by - ay) || 1), ny = (bx - ax) / (Math.hypot(bx - ax, by - ay) || 1);
+          const t = S('text', { x: (ax + bx) / 2 - nx * 12, y: (ay + by) / 2 - ny * 12 + 4, class: 'wlen', 'data-wall': w.i }); t.textContent = `${(w.len / 1000).toFixed(2)} m`; g.append(t);
+        }
+      }
+      roomPts(sr).forEach(([x, y], i) => g.append(S('circle', { cx: this.px(x), cy: this.py(y), r: this.sel.corner === i ? 7 : 5.5, 'data-corner': i, class: 'corner' + (this.sel.corner === i ? ' on' : '') })));
+      sv.append(g);
+    } else if (sr) {
       const x0 = this.px(sr.x), y0 = this.py(sr.y), x1 = this.px(sr.x + sr.w), y1 = this.py(sr.y + sr.h);
       const g = S('g', { class: 'handles' });
       for (const [k, x, y] of [['nw', x0, y0], ['n', (x0 + x1) / 2, y0], ['ne', x1, y0], ['e', x1, (y0 + y1) / 2], ['se', x1, y1], ['s', (x0 + x1) / 2, y1], ['sw', x0, y1], ['w', x0, (y0 + y1) / 2]]) g.append(S('rect', { x: x - 5, y: y - 5, width: 10, height: 10, 'data-handle': k, class: `h-${k}` }));
@@ -269,8 +356,19 @@ export class HousePlan {
       sv.append(S('rect', { x: x0, y: y0, width: g.w * v.s, height: g.h * v.s, class: 'ghost' }));
       if (g.w && g.h) sv.append(this.dim(x0, y0 - 14, x0 + g.w * v.s, y0 - 14, `${m1(g.w)} m`), this.dim(x0 + g.w * v.s + 14, y0, x0 + g.w * v.s + 14, y0 + g.h * v.s, `${m1(g.h)} m`, true));
     }
-    if (!rooms.length && !this.ghost) {
-      const t = S('text', { x: W / 2, y: H / 2 - 10, class: 'empty' }); t.textContent = this.tool === 'room' ? 'Drag to draw a room — it snaps to 10 cm' : 'Choose "Draw room" and drag out each room, or start from a template';
+    if (this.walls) {
+      // walls drawn so far, the one following the pointer, its length (typed or measured)
+      const W = this.walls, P = [...W.pts], cur = W.cur || P[P.length - 1];
+      const pts = [...P, cur].map(([x, y]) => `${this.px(x)},${this.py(y)}`).join(' ');
+      sv.append(S('polyline', { points: pts, class: 'wallsdraw' }));
+      for (const [x, y] of P) sv.append(S('circle', { cx: this.px(x), cy: this.py(y), r: 4, class: 'wallpt' }));
+      if (P.length >= 3) sv.append(S('circle', { cx: this.px(P[0][0]), cy: this.py(P[0][1]), r: 9, class: 'wallclose' }));
+      const a = P[P.length - 1], L = Math.hypot(cur[0] - a[0], cur[1] - a[1]);
+      const t = S('text', { x: (this.px(a[0]) + this.px(cur[0])) / 2 + 8, y: (this.py(a[1]) + this.py(cur[1])) / 2 - 8, class: 'wlen live' });
+      t.textContent = W.typed ? `${W.typed} m ↵` : `${(L / 1000).toFixed(2)} m`; sv.append(t);
+    }
+    if (!rooms.length && !this.ghost && !this.walls) {
+      const t = S('text', { x: W / 2, y: H / 2 - 10, class: 'empty' }); t.textContent = this.tool === 'room' ? 'Drag to draw a room — it snaps to 10 cm' : this.tool === 'walls' ? 'Click each corner of the room in turn — type a length and press Enter for an exact wall' : 'Choose "Draw room" or "Draw walls" for any shape, or start from a template';
       sv.append(t);
     }
     // scale bar
@@ -344,6 +442,7 @@ export class HousePlan {
     const tb = (k, label, title) => btn(label, () => this.setTool(k), 'house-tool' + (this.tool === k ? ' on' : ''), title);
     B.append(el('b', { class: 'house-title', text: '🏠 House plan' }),
       tb('select', 'Select', 'Select, move and resize rooms and equipment (V)'), tb('room', 'Draw room', 'Drag out a rectangle (R) — snaps to 10 cm'),
+      tb('walls', 'Draw walls', 'Any shape (W): click each corner, type a length + Enter for an exact wall, click the first corner (or Enter) to close · Alt = free angle'),
       sel(Object.entries(ROOM_KINDS).map(([k, x]) => [k, x.label]), this.kind, (v) => { this.kind = v; if (this.tool !== 'room') this.setTool('room'); }));
     const fl = el('div', { class: 'house-floors' });
     for (const f of h.floors) fl.append(btn(f.name, () => { this.floor = f.id; this.sel = null; this.render(); }, 'house-floor' + (f.id === this.floor ? ' on' : '')));
@@ -353,7 +452,8 @@ export class HousePlan {
     B.append(tg(this.wifi, 'Wi-Fi', () => { this.wifi = !this.wifi; this.render(); }, 'Show the estimated Wi-Fi signal from every placed router and access point'),
       tg(this.cables, 'Cables', () => { this.cables = !this.cables; this.render(); }, 'Show cable runs between placed equipment'),
       btn('Cable lengths from plan', () => { const n = applyCableLengths(this.net).length; this.commit(); this.render(); this.E.app.toast?.(n ? `Updated ${n} cable length${n > 1 ? 's' : ''} from the plan` : 'Cable lengths already match the plan'); }, '', 'Set each wired cable\'s length from the plan: along the walls, up the stairs, +1 m slack'),
-      btn('Fit', () => { this.fit(); this.render(); }, '', 'Fit the floor in view (F)'),
+      btn('Fit', () => { this.fit(); this.render(); this.h3?.fit(); }, '', 'Fit the floor in view (F)'),
+      tg(this.is3d, '🧊 3D', () => this.toggle3d(), 'See the house in 3D: walls, rooms, every device at its mounting height and the cable runs (3)'),
       el('span', { class: 'house-sp' }),
       btn('Close plan', () => this.E.toggleHouse(false), 'primary'));
   }
@@ -387,8 +487,23 @@ export class HousePlan {
       nm.addEventListener('change', () => { r.name = nm.value.trim() || r.name; this.commit(); this.render(); });
       P.append(el('h4', { text: 'Room' }), row('Name', nm),
         row('Type', sel(Object.entries(ROOM_KINDS).map(([k, x]) => [k, x.label]), r.kind, (v) => { r.kind = v; this.syncEnv(); this.commit(); this.render(); })),
-        row('Width', num(r.w, (v) => { r.w = v; }), el('span', { class: 'u', text: 'm' })), row('Depth', num(r.h, (v) => { r.h = v; }), el('span', { class: 'u', text: 'm' })),
-        el('p', { class: 'note', text: `${(r.w * r.h / 1e6).toFixed(1)} m² · ${h.floors.find((f) => f.id === r.floor)?.name}` }));
+        ...(r.pts ? [] : [row('Width', num(r.w, (v) => { r.w = v; }), el('span', { class: 'u', text: 'm' })), row('Depth', num(r.h, (v) => { r.h = v; }), el('span', { class: 'u', text: 'm' }))]),
+        el('p', { class: 'note', text: `${(roomArea(r) / 1e6).toFixed(1)} m² · ${h.floors.find((f) => f.id === r.floor)?.name}` }));
+      if (r.pts) {
+        // every wall's length can be typed; walls beyond it slide along so square corners stay square
+        const list = el('div', { class: 'house-walls' });
+        for (const w of roomWalls(r)) {
+          const i = el('input', { type: 'number', step: '0.01', min: '0.2', value: (w.len / 1000).toFixed(2), title: 'Type the measured length (m)' });
+          i.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') i.blur(); });
+          i.addEventListener('change', () => { if (setWallLength(r, w.i, Math.max(200, Math.round((+i.value || 0) * 1000)))) { this.commit(); this.render(); } });
+          i.addEventListener('focus', () => { this.hiWall = w.i; this.render0(); });
+          i.addEventListener('blur', () => { this.hiWall = null; this.render0(); });
+          list.append(el('div', { class: 'house-wall' }, el('span', { class: 'wn', text: `Wall ${w.i + 1}` }), i, el('span', { class: 'u', text: 'm' }),
+            btn('+', () => { splitWall(r, w.i); this.sel = { room: r.id, corner: w.i + 1 }; this.commit(); this.render(); }, 'house-mini', 'Add a corner half way along this wall (then drag it)'),
+            roomPts(r).length > 3 ? btn('−', () => { removeCorner(r, (w.i + 1) % roomPts(r).length); this.commit(); this.render(); }, 'house-mini', 'Remove the corner at the end of this wall') : ''));
+        }
+        P.append(el('h4', { text: `Walls (${r.pts.length})` }), list, el('p', { class: 'note', text: 'Drag a corner to move it · double-click a wall to add a corner · select a corner and press Delete to remove it.' }));
+      } else P.append(el('div', { class: 'el-actions' }, btn('Edit walls & corners', () => { setRoomPts(r, roomPts(r)); this.commit(); this.render(); }, '', 'Turn this rectangle into a shape you can edit wall by wall (for an L-shape, a bay, a sloped wall)')));
       const devs = net.devices.filter((d) => roomOfDev(net, d) === r);
       P.append(el('h4', { text: `In this room (${devs.length})` }));
       if (!devs.length) P.append(el('p', { class: 'note', text: 'Drag equipment from the list on the left.' }));
@@ -401,6 +516,15 @@ export class HousePlan {
       const room = p && roomAt(h, p.floor, p.x, p.y);
       P.append(el('h4', { text: d ? d.name : 'Rack' }), el('p', { class: 'note', text: d ? spec(d).label : `${net.devices.filter((x) => x.rackU).length} rack-mounted devices` }),
         row('Room', el('b', { text: room ? room.name : 'outside any room' })));
+      if (d) {
+        // how it is fitted: decides its height in 3D, the cable drop and the Wi-Fi estimate
+        const m = mountOf(net, d);
+        const hz = el('input', { type: 'number', step: '0.05', min: '0', value: (m.z / 1000).toFixed(2), title: 'Height above the floor (m)' });
+        hz.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') hz.blur(); });
+        hz.addEventListener('change', () => { d.hz = Math.max(0, Math.round((+hz.value || 0) * 1000)); this.commit(); this.render(); });
+        P.append(row('Mounted', sel(Object.entries(MOUNTS).map(([k, x]) => [k, x.label]), m.mount, (v) => { d.mount = v; delete d.hz; this.commit(); this.render(); })),
+          row('Height', hz, el('span', { class: 'u', text: 'm' })));
+      }
       if (d && !spec(d).ap) {
         const wl = net.links.find((l) => l.media === 'wifi' && (l.a === d.id || l.b === d.id));
         const b = bestSignal(net, p);

@@ -55,7 +55,7 @@ export class Rack3D {
     const loop = (t) => { if (this.host.hidden) { this.raf = null; return; } this.raf = requestAnimationFrame(loop); this.frame(t); };
     if (!this.raf) this.raf = requestAnimationFrame(loop);
   }
-  close() { this.host.hidden = true; this.E.svg.style.visibility = ''; this.E.hint.hidden = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null; }
+  close() { if (this.seat) { this.seat = null; this.fly = null; this.controls.enabled = true; this.host.classList.remove('seated'); this.E.leaveDesktop?.(); } this.host.hidden = true; this.E.svg.style.visibility = ''; this.E.hint.hidden = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = null; }
   get isOpen() { return !!this.renderer && !this.host.hidden; }
   init() {
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -96,8 +96,9 @@ export class Rack3D {
     // arrow keys pan while the 3D view is open (not while typing in a field)
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen || e.ctrlKey || e.altKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
-      const k = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [1, 0], ArrowRight: [-1, 0] }[e.key]; if (!k) return;
       if (document.activeElement?.closest?.('.lab-term, .lab-web')) return;
+      if (this.seat) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.standUp(); } return; }
+      const k = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [1, 0], ArrowRight: [-1, 0] }[e.key]; if (!k) return;
       e.preventDefault(); e.stopPropagation(); C._pan(k[0] * 40, k[1] * 40); C.update();
     }, true);
     this.ray = new THREE.Raycaster();
@@ -614,6 +615,47 @@ export class Rack3D {
     this.controls.target.copy(c); this.cam.position.copy(c).add(off); this.controls.update();
   }
 
+  // ------------------------------------------------------------------ sitting at a computer
+  // a desktop PC or laptop: the camera moves in front of its screen and its desktop opens on it
+  seatable(id) { const d = this.net.devices.find((x) => x.id === id); return !!d && ['pc', 'laptop'].includes(d.type) && !!this.objs.get(id)?.screen?.mesh; }
+  sitAt(id) {
+    const m = this.objs.get(id)?.screen?.mesh; if (!m) return;
+    if (!this.seat) this.seat = { back: { pos: this.cam.position.clone(), tgt: this.controls.target.clone() } };
+    this.seat.id = id;
+    const { c, n } = this.screenFrame(m), g = m.geometry.parameters;
+    const w = this._vw || this.host.clientWidth || 800, h = this.host.clientHeight || 600, mis = this.E._mis?.box;
+    const free = Math.max(300, w - (mis && !mis.hidden ? mis.offsetWidth + 14 : 0) - 30), t = Math.tan(THREE.MathUtils.degToRad(this.cam.fov) / 2);
+    const dist = Math.max(g.height / 0.8 / 2 / t, g.width / 0.94 / 2 / t * (h / free));
+    this.controls.enabled = false; this.host.classList.add('seated'); this._occ = null;
+    this.tip.hidden = true; this.E.leaveDesktop?.();
+    this.flyTo(c.clone().addScaledVector(n, dist), c, () => this.E.useDesktop?.(id));
+    this.hint();
+  }
+  standUp() {
+    if (!this.seat) return;
+    const b = this.seat.back; this.seat = null;
+    this.E.leaveDesktop?.(); this.host.classList.remove('seated'); this._occ = null;
+    this.flyTo(b.pos, b.tgt, () => { this.controls.enabled = true; });
+    this.hint();
+  }
+  screenFrame(m) {
+    m.updateWorldMatrix(true, false);
+    const c = new THREE.Vector3().setFromMatrixPosition(m.matrixWorld);
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(m.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    return { c, n };
+  }
+  flyTo(pos, tgt, done) { this.fly = { p0: this.cam.position.clone(), q0: this.controls.target.clone(), p1: pos, q1: tgt.clone(), t: 0, done }; }
+  // the seated computer's screen in canvas-wrap pixels
+  screenRect() {
+    const m = this.objs.get(this.seat?.id)?.screen?.mesh; if (!m || this.fly) return null;
+    m.updateWorldMatrix(true, false);
+    const g = m.geometry.parameters, r = this.renderer.domElement.getBoundingClientRect(), wr = this.E.canvasWrap.getBoundingClientRect();
+    const P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(x * g.width / 2, y * g.height / 2, 0).applyMatrix4(m.matrixWorld).project(this.cam));
+    const xs = P.map((p) => (p.x + 1) / 2 * r.width + r.left - wr.left), ys = P.map((p) => (1 - p.y) / 2 * r.height + r.top - wr.top);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
+
   // ------------------------------------------------------------------ interaction
   ndc(e) { const r = this.renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); }
   pick(e) {
@@ -667,6 +709,7 @@ export class Rack3D {
     if (h.link) { E.sel = new Set([h.link]); E.renderProps(); E.app.renderRibbon(); this.applySel(); return; }
     if (h.dev) {
       E.sel = new Set([h.dev]); E.renderProps(); E.app.renderRibbon(); this.applySel();
+      if (this.seatable(h.dev) && this.seat?.id !== h.dev) this.sitClick = h.dev;
       const d = this.net.devices.find((x) => x.id === h.dev);
       if (d && rackable(d) && this.L.r) this.drag = { d, start: d.rackU, moved: false };
     }
@@ -688,6 +731,10 @@ export class Rack3D {
   }
   up(e) {
     if (!this.isOpen) return;
+    if (this.sitClick) {
+      const id = this.sitClick; this.sitClick = null;
+      if (this.downAt && Math.hypot(e.clientX - this.downAt[0], e.clientY - this.downAt[1]) < 6) { this.sitAt(id); return; }
+    }
     if (this.wire) {
       const h = this.pick(e), W = this.wire; this.wire = null; this.clearWire();
       if (h?.port && h.dev !== W.dev) this.patch(W.dev, W.port, h.dev, h.port);
@@ -755,6 +802,7 @@ export class Rack3D {
       html = `<b>${esc(d.name)}</b> <small>${esc(NET_TYPES[d.type]?.label || '')}</small>`;
       if (h.port) html += `<br>Port ${h.port}${this.usedPorts(d).includes(h.port) ? ' (in use)' : ' — drag to another port to patch a cable'}`;
       if (isComputer(d)) { const hw = hardware(d); html += `<br><small>${esc(CPUS[hw.cpu]?.label)} · ${hw.ram} GB · ${esc(OSES[osOf(d)]?.label || 'no OS')}</small>`; }
+      if (!h.port && this.seatable(d.id) && this.seat?.id !== d.id) html += '<br><small><b>Click to sit at it</b> — use its browser and terminal</small>';
       if (this.sim.on && s) html += `<br>${phaseText(s)} · ${Math.round(s.wall)} W${isComputer(d) ? ` · CPU ${Math.round(s.temp)} °C · fan ${Math.round(s.fan * 100)} %` : ''}`;
       else if (st && st.kind !== 'off') html += `<br><small>At this load: ${Math.round(st.wall)} W${isComputer(d) ? `, CPU ≈ ${Math.round(st.temp)} °C` : ''}</small>`;
       if (!h.port) html += `<br><small>${d.rackU ? `U${d.rackU} · drag up/down to move, out to the side to unrack` : rackable(d) && this.L.r ? 'Drag into the rack to install it' : ''}</small>`;
@@ -762,7 +810,7 @@ export class Rack3D {
     this.tip.innerHTML = html; this.tip.hidden = false;
     this.tip.style.left = `${Math.min(r.width - 260, e.clientX - r.left + 16)}px`; this.tip.style.top = `${e.clientY - r.top + 14}px`;
   }
-  hint(t) { this.hintEl.textContent = t || (this.L?.r ? 'Drag to orbit · right-drag, Shift+drag, two-finger scroll or arrow keys pan · wheel / pinch zooms · drag a device to another U · drag from a port to another port to patch · pick a part on the left and click a free U' : 'Choose a rack (top bar) to start building — or browse the desk'); }
+  hint(t) { this.hintEl.textContent = t || (this.seat ? `Sitting at ${this.net.devices.find((d) => d.id === this.seat.id)?.name || 'the computer'} — use its browser and terminal on the screen · click another computer to move to it · Esc or Stand up to leave` : this.L?.r ? 'Drag to orbit · right-drag, Shift+drag, two-finger scroll or arrow keys pan · wheel / pinch zooms · drag a device to another U · drag from a port to another port to patch · pick a part on the left and click a free U' : 'Choose a rack (top bar) to start building — or browse the desk'); }
   applySel() {
     for (const o of this.objs.values()) { const s = this.E.sel.has(o.d.id); o.mats[0].emissive?.set(s ? '#1d4fa0' : '#000000'); o.mats[0].emissiveIntensity = s ? 0.55 : 1; }
     // a selected cable, or every cable of a selected device, glows so you can follow it
@@ -772,7 +820,13 @@ export class Rack3D {
 
   // ------------------------------------------------------------------ frame
   frame(t) {
-    const dt = Math.min(0.5, (t - this.last) / 1000); // slow graphics: the lab keeps real time this.last = t;
+    const dt = Math.min(0.5, (t - this.last) / 1000); // up to 0.5 s a frame: slow graphics do not slow the lab's clock
+    this.last = t;
+    if (this.fly) {
+      const F = this.fly; F.t = Math.min(1, F.t + dt / 0.75); const k = F.t * F.t * (3 - 2 * F.t);
+      this.cam.position.lerpVectors(F.p0, F.p1, k); this.controls.target.lerpVectors(F.q0, F.q1, k);
+      if (F.t >= 1) { this.fly = null; F.done?.(); }
+    }
     this.controls.update();
     const S = this.sim.step(this.net, dt, this.S || (this.S = steady(this.net)));
     this.lastS = S;
@@ -795,7 +849,7 @@ export class Rack3D {
       o.mats[1].emissive.set(tint || '#000'); o.mats[1].emissiveIntensity = tint ? 0.35 : 1;
     }
     if (this.composer) { try { this.composer.render(); } catch (e) { console.warn('3D effects off:', e); this.composer = null; this.renderer.render(this.scene, this.cam); } } else this.renderer.render(this.scene, this.cam);
-    if (!this._hudT || t - this._hudT > 250) { this._hudT = t; this.renderTele(S); this.viewOffset(); }
+    if (!this._hudT || t - this._hudT > 250) { this._hudT = t; this.renderTele(S); this.viewOffset(); if (this.seat) this.E.deskTick?.(); }
   }
 
   // ------------------------------------------------------------------ HUD

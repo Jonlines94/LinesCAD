@@ -39,6 +39,10 @@ export const envOf = (net) => ({ room: 'office', load: 'auto', dist: 1, panels: 
 // slowest fan speed, fans [mm, dB(A) at 1 m flat out, W], tj = throttle temperature, tau = s to settle
 export const COOLING = {
   minipc: { rth: 0.85, k: 1.3, fans: [[60, 34, 1.2]], tj: 100, tau: 30 },
+  nuc: { rth: 0.7, k: 1.3, fans: [[60, 36, 1.3]], tj: 100, tau: 30 },
+  thin: { rth: 2.2, k: 1, fans: [], tj: 105, tau: 40 },
+  nas2: { rth: 1.6, k: 1.2, fans: [[92, 26, 1.1]], tj: 105, tau: 50 },
+  nas6: { rth: 0.9, k: 1.2, fans: [[120, 26, 1.2], [120, 26, 1.2]], tj: 100, tau: 50 },
   server: { rth: 0.3, k: 1.1, fans: [[120, 25, 1.5], [120, 25, 1.5], [120, 25, 1.5]], tj: 100, tau: 60 },
   rackserver: { rth: 0.21, k: 1.0, fans: [[40, 44, 4], [40, 44, 4], [40, 44, 4], [40, 44, 4], [40, 44, 4], [40, 44, 4]], tj: 92, tau: 60 },
   nas: { rth: 1.5, k: 1.2, fans: [[92, 27, 1.2]], tj: 105, tau: 50 },
@@ -60,6 +64,8 @@ const APPL_COOL = {
   switch: [[], 1.0], poeswitch: [[[40, 38, 2], [40, 38, 2]], 0.5], firewall: [[], 1.2], uswitch: [[], 3], switch10: [[], 3],
   router: [[], 2.5], modem: [[], 3], ups: [[[60, 30, 1]], 1], rackserver: [[], 1],
   switch48: [[[40, 40, 2], [40, 40, 2], [40, 40, 2]], 0.4], aggsw: [[[40, 32, 1.5]], 0.8], switch25: [[], 3], poe10: [[[40, 32, 1.5]], 1.2],
+  switch16: [[[40, 30, 1]], 1], sfp10: [[[40, 34, 1.5]], 0.8], poe8: [[], 1.5], switch8m: [[], 3], nvr: [[[60, 28, 1]], 1],
+  console: [[[120, 32, 2]], 0.2], printer3d: [[[40, 38, 2]], 0.08], soundbar: [[], 0.4], solar: [[[80, 30, 1]], 1], evcharger: [[], 2], tv: [[], 0.2],
   pikvm: [[[30, 28, 0.3]], 4], fantray: [[[120, 30, 3], [120, 30, 3]], 0.5], fan10: [[[80, 27, 1.5], [80, 27, 1.5]], 0.5],
 };
 const CPU_TJ = { bcm2712: 85, r9_7950x: 95, xeon_2680v4x2: 86 };

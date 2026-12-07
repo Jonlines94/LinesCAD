@@ -1,7 +1,9 @@
 // House plan: rooms drawn on a floor plan (mm, y down), devices placed in them, cable runs measured
 // from the plan and an estimated Wi-Fi signal that loses strength through walls and floors.
-// Data lives on the network: net.house = { floors: [{id, name}], rooms: [{id, name, kind, floor, x, y, w, h}], floorH }
-// and on each placed device: d.hx, d.hy (mm), d.hf (floor id). Rack-mounted kit sits where the rack is (net.house.rack).
+// Data lives on the network: net.house = { floors: [{id, name}], rooms: [{id, name, kind, floor, x, y, w, h, pts?}], floorH }
+// (a room drawn wall by wall keeps its corners in `pts` [[x, y]…]; x, y, w, h are then its bounding box)
+// and on each placed device: d.hx, d.hy (mm), d.hf (floor id), d.mount (floor/desk/shelf/wall/ceiling), d.hz (mm above
+// the floor). Rack-mounted kit sits where the rack is (net.house.rack).
 import { spec } from './netmodel.js';
 
 export const ROOM_KINDS = {
@@ -38,40 +40,128 @@ export function addRoom(net, r) {
   const h = houseOf(net);
   const kind = ROOM_KINDS[r.kind] ? r.kind : 'living';
   const same = h.rooms.filter((x) => x.kind === kind).length;
-  const room = { id: uid('rm'), floor: r.floor || h.floors[0].id, kind, name: r.name || (same ? `${ROOM_KINDS[kind].label} ${same + 1}` : ROOM_KINDS[kind].label), x: r.x, y: r.y, w: Math.max(GRID * 5, r.w), h: Math.max(GRID * 5, r.h) };
+  const room = { id: uid('rm'), floor: r.floor || h.floors[0].id, kind, name: r.name || (same ? `${ROOM_KINDS[kind].label} ${same + 1}` : ROOM_KINDS[kind].label), x: r.x, y: r.y, w: Math.max(GRID * 5, r.w || 0), h: Math.max(GRID * 5, r.h || 0) };
+  if (r.pts?.length >= 3) setRoomPts(room, r.pts);
   h.rooms.push(room); return room;
 }
 export const floorIndex = (h, id) => Math.max(0, h.floors.findIndex((f) => f.id === id));
 export const roomsOn = (h, floor) => h.rooms.filter((r) => r.floor === floor);
-export const inRoom = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+
+// ------------------------------------------------------------------ room shapes
+// every room as its corners, clockwise on screen (y down); a plain rectangle has four
+export const roomPts = (r) => (r.pts?.length >= 3 ? r.pts : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]]);
+export function setRoomPts(r, pts) {
+  r.pts = pts.map(([x, y]) => [Math.round(x), Math.round(y)]);
+  const xs = r.pts.map((p) => p[0]), ys = r.pts.map((p) => p[1]);
+  r.x = Math.min(...xs); r.y = Math.min(...ys); r.w = Math.max(...xs) - r.x; r.h = Math.max(...ys) - r.y;
+}
+export function polyArea(pts) { let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; }
+export const roomArea = (r) => (r.pts?.length >= 3 ? polyArea(r.pts) : r.w * r.h);
+export function inRoom(r, x, y) {
+  if (x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h) return false;
+  if (!(r.pts?.length >= 3)) return true;
+  let inside = false; const P = r.pts;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    // on an edge counts as inside (like the rectangle test)
+    const cr = (xj - xi) * (y - yi) - (yj - yi) * (x - xi);
+    if (Math.abs(cr) < 1e-6 * Math.hypot(xj - xi, yj - yi) + 1e-9 && x >= Math.min(xi, xj) - 1e-6 && x <= Math.max(xi, xj) + 1e-6 && y >= Math.min(yi, yj) - 1e-6 && y <= Math.max(yi, yj) + 1e-6) return true;
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+// walls of a room: [{a, b, len}] from corner i to corner i+1
+export function roomWalls(r) { const P = roomPts(r); return P.map((a, i) => { const b = P[(i + 1) % P.length]; return { i, a, b, len: Math.hypot(b[0] - a[0], b[1] - a[1]) }; }); }
+// change one wall's length the way a builder would: everything beyond the wall's end slides along
+// the wall's direction, so square corners stay square (an L-shaped room stays an L)
+export function setWallLength(r, i, len) {
+  const P = roomPts(r).map((p) => [...p]), n = P.length, a = P[i], b = P[(i + 1) % n];
+  const L0 = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(L0 > 0) || !(len > 0)) return false;
+  const ux = (b[0] - a[0]) / L0, uy = (b[1] - a[1]) / L0, d = len - L0, cut = (b[0] - a[0]) * ux + (b[1] - a[1]) * uy - 1;
+  for (let k = 0; k < n; k++) {
+    if (k === i) continue;
+    const pr = (P[k][0] - a[0]) * ux + (P[k][1] - a[1]) * uy;
+    if (pr >= cut) { P[k][0] += ux * d; P[k][1] += uy * d; }
+  }
+  setRoomPts(r, P); return true;
+}
+// a point on a wall becomes a new corner (to make an L or a bay)
+export function splitWall(r, i, at = 0.5) {
+  const P = roomPts(r).map((p) => [...p]), a = P[i], b = P[(i + 1) % P.length];
+  P.splice(i + 1, 0, [snap(a[0] + (b[0] - a[0]) * at), snap(a[1] + (b[1] - a[1]) * at)]);
+  setRoomPts(r, P);
+}
+export function removeCorner(r, i) { const P = roomPts(r); if (P.length <= 3) return false; setRoomPts(r, P.filter((_, k) => k !== i)); return true; }
+export function moveRoom(r, dx, dy) { r.x += dx; r.y += dy; if (r.pts) r.pts = r.pts.map(([x, y]) => [x + dx, y + dy]); }
+// a point inside the room for its label (the centre of the bounding box if that is inside, else the
+// middle of the widest horizontal run through the room)
+export function roomLabelAt(r) {
+  const c = [r.x + r.w / 2, r.y + r.h / 2]; if (inRoom(r, c[0], c[1])) return c;
+  let best = c, bw = -1;
+  for (let t = 0.1; t < 1; t += 0.1) {
+    const y = r.y + r.h * t; let run = null;
+    for (let x = r.x; x <= r.x + r.w; x += Math.max(50, r.w / 80)) {
+      if (inRoom(r, x, y)) { run ||= [x, x]; run[1] = x; if (run[1] - run[0] > bw) { bw = run[1] - run[0]; best = [(run[0] + run[1]) / 2, y]; } } else run = null;
+    }
+  }
+  return best;
+}
 // the smallest room under a point (a cupboard drawn inside a bedroom wins)
 export function roomAt(h, floor, x, y) {
-  let best = null;
-  for (const r of roomsOn(h, floor)) if (inRoom(r, x, y) && (!best || r.w * r.h < best.w * best.h)) best = r;
+  let best = null, ba = 0;
+  for (const r of roomsOn(h, floor)) if (inRoom(r, x, y)) { const a = roomArea(r); if (!best || a < ba) { best = r; ba = a; } }
   return best;
+}
+
+// ------------------------------------------------------------------ mounting
+// how each kind of equipment is usually fitted, and at what height (mm above the floor)
+export const MOUNTS = {
+  floor: { label: 'On the floor', z: 0 },
+  desk: { label: 'On a desk / table', z: 740 },
+  shelf: { label: 'On a shelf / TV unit', z: 450 },
+  wall: { label: 'On the wall', z: 1500 },
+  ceiling: { label: 'On the ceiling', z: null },
+};
+const MOUNT_DEF = {
+  ap: ['ceiling'], ap7: ['ceiling'], domecam: ['ceiling'], apout: ['wall', 2500], camera: ['wall', 2400], ptzcam: ['wall', 2700], doorbell: ['wall', 1300],
+  tv: ['wall', 1100], thermostat: ['wall', 1500], wallport: ['wall', 300], alarm: ['wall', 1600], evcharger: ['wall', 1100], solar: ['wall', 1300], voip: ['desk'],
+  ups: ['floor'], upsdc: ['shelf'], server: ['floor'], rackserver: ['floor'], storage4u: ['floor'], aitower: ['floor'], nas6: ['floor'], printer3d: ['desk'],
+  router: ['shelf', 1000], modem: ['shelf', 1000], mesh: ['shelf', 1000], hub: ['shelf', 1000], speaker: ['shelf', 1000], console: ['shelf'], streamer: ['shelf'], soundbar: ['shelf'],
+  switch8m: ['shelf', 1000], poe8: ['shelf', 1000], uswitch: ['shelf', 1000], nas: ['shelf', 1000], nas2: ['shelf', 1000], plug: ['wall', 300],
+};
+export function mountOf(net, d) {
+  const def = MOUNT_DEF[d.type] || ['desk'], mount = MOUNTS[d.mount] ? d.mount : def[0];
+  const H = net.house?.floorH || 2600;
+  const z0 = mount === 'ceiling' ? H - 60 : mount === def[0] && def[1] != null ? def[1] : MOUNTS[mount].z;
+  const z = d.hz != null && d.hz !== '' && Number.isFinite(+d.hz) ? Math.max(0, Math.min(H, +d.hz)) : z0;
+  return { mount, z, label: MOUNTS[mount].label };
 }
 // where a device is on the plan: its own spot, or the rack's spot for rack-mounted kit
 export function placeOf(net, d) {
   const h = net.house; if (!h) return null;
-  if (d.rackU && net.rack?.model && h.rack && d.hx == null) return { x: h.rack.x, y: h.rack.y, floor: h.rack.floor, rack: true };
+  if (d.rackU && net.rack?.model && h.rack && d.hx == null) return { x: h.rack.x, y: h.rack.y, z: 1000, floor: h.rack.floor, rack: true, mount: 'rack' };
   if (d.hx == null || d.hy == null) return null;
-  return { x: +d.hx, y: +d.hy, floor: d.hf || h.floors?.[0]?.id };
+  const m = mountOf(net, d);
+  return { x: +d.hx, y: +d.hy, z: m.z, mount: m.mount, floor: d.hf || h.floors?.[0]?.id };
 }
 export function roomOfDev(net, d) { const p = placeOf(net, d); return p ? roomAt(net.house, p.floor, p.x, p.y) : null; }
 export const placeable = (d) => !spec(d).wan || d.type === 'modem';
 
 // ------------------------------------------------------------------ cables
 // Cables follow the walls (so along x then y, not straight through rooms), go up a floor height
-// between storeys, and get 1 m slack for the drops at each end. Rounded up to the whole metre.
+// between storeys, drop from each end's mounting height to the skirting (a ceiling access point's
+// cable runs in the ceiling void, so only a short drop), plus 1 m slack. Rounded up to the whole metre.
 export function cableRun(net, l) {
   const by = (id) => net.devices.find((d) => d.id === id);
   const a = by(l.a), b = by(l.b); if (!a || !b) return null;
   const pa = placeOf(net, a), pb = placeOf(net, b); if (!pa || !pb) return null;
   const h = net.house, floors = Math.abs(floorIndex(h, pa.floor) - floorIndex(h, pb.floor));
   if (pa.rack && pb.rack) return 1; // patch lead inside the rack
-  const mm = Math.abs(pa.x - pb.x) + Math.abs(pa.y - pb.y) + floors * h.floorH;
+  const mm = Math.abs(pa.x - pb.x) + Math.abs(pa.y - pb.y) + floors * h.floorH + dropOf(h, pa) + dropOf(h, pb);
   return Math.max(1, Math.ceil(mm / 1000 + 1));
 }
+// vertical run from a device to where the cable runs (skirting, or the ceiling void for ceiling kit)
+export const dropOf = (h, p) => (p.rack ? 1000 : p.mount === 'ceiling' ? 300 : Math.max(0, p.z || 0));
 // set every wired cable's length from the plan; returns the links that changed
 export function applyCableLengths(net) {
   const changed = [];
@@ -105,7 +195,7 @@ export function wallsBetween(h, floor, p, q) {
 export function signalAt(net, ap, at) {
   const h = net.house, pa = placeOf(net, ap); if (!pa) return null;
   const floors = Math.abs(floorIndex(h, pa.floor) - floorIndex(h, at.floor));
-  const dz = floors * h.floorH;
+  const dz = floors * h.floorH + (at.z ?? 1000) - (pa.z ?? 1000);
   const d = Math.max(1, Math.hypot(at.x - pa.x, at.y - pa.y, dz) / 1000);
   // walls are counted on the receiver's floor along the straight line
   const w = wallsBetween(h, at.floor, { x: pa.x, y: pa.y }, at);

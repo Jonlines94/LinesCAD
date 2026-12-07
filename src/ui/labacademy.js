@@ -198,7 +198,8 @@ export function installAcademy(E) {
   };
   P.openBrowser = function (clientKey, url) {
     const known = (k) => k && hosts(this.net).some((h) => h.key === k);
-    clientKey = known(clientKey) ? clientKey : known(this._web?.client) ? this._web.client : this.defaultClient();
+    // no machine named: the desktop PC, as you would sit at it — not whichever device was clicked last
+    clientKey = known(clientKey) ? clientKey : this.defaultClient() || (known(this._web?.client) ? this._web.client : null);
     if (!clientKey) { this.app.toast('Add a computer with an operating system to browse from (a desktop PC works)', 'warn'); return; }
     if (!this._web) {
       const head = el('div', { class: 'lab-web-h' }), page = el('div', { class: 'lab-web-p' }), tabs = el('div', { class: 'lab-web-tabs' });

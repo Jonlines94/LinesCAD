@@ -12,12 +12,12 @@ const MONO = 'font-family="Consolas, Menlo, monospace"';
 
 // ================================================================ network hardware
 const PIT = 14, ROWP = 13, SFPW = 20;
-const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'server', 'rackserver', 'switch10', 'patch10', 'poe10', 'switch48', 'aggsw', 'switch25']);
+const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'server', 'rackserver', 'switch10', 'patch10', 'poe10', 'switch48', 'aggsw', 'switch25', 'switch16', 'switch8m', 'poe8', 'sfp10', 'wallport', 'nvr']);
 // custom-drawn rack plates (1U accessories, 1U / 4U servers)
 const PLATE = new Set(['rack1u', 'storage4u', 'pdu', 'pdu10', 'blank', 'blank10', 'cablemgmt', 'fantray', 'fan10']);
-const LIGHT = new Set(['uswitch', 'switch25']);
+const LIGHT = new Set(['uswitch', 'switch25', 'switch8m', 'poe8', 'wallport']);
 // look-alikes drawn with another type's art
-const ALIAS = { pi4: 'pi', ap7: 'ap' };
+const ALIAS = { pi4: 'pi', ap7: 'ap', mesh: 'ap', apout: 'ap', nuc: 'minipc', thin: 'minipc', nas2: 'nas', nas6: 'nas', domecam: 'camera', ptzcam: 'camera', doorbell: 'camera', mediaconv: 'modem', speaker: 'iot', thermostat: 'iot', plug: 'iot', console: 'printer', streamer: 'pikvm', soundbar: 'tv', hub: 'pikvm', alarm: 'printer', evcharger: 'printer', solar: 'printer', printer3d: 'printer' };
 const isPatch = (d) => d.type === 'patch' || d.type === 'patch10';
 const SRV = new Set(['server', 'rackserver']);
 

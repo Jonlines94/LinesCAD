@@ -67,6 +67,10 @@ export const CHASSIS = {
   aitower: { label: 'GPU AI workstation', base: 30, price: 850, maxRam: 192, bays: { nvme: 2, ssd: 2, hdd: 2 }, nics: 1, cpus: ['r7_7700', 'i7_13700', 'r9_7950x'], gpu: { label: 'RTX 4060 Ti 16 GB', idle: 12, max: 165, vram: 16 } },
   pi4: { label: 'Raspberry Pi 4', base: 1.5, price: 55, maxRam: 8, ramFixed: true, bays: { sd: 1, usb: 2 }, nics: 1, cpus: ['bcm2711'], shelf: 1 },
   pi: { label: 'Raspberry Pi 5', base: 1, price: 50, maxRam: 16, ramFixed: true, bays: { sd: 1, nvme: 1, usb: 2 }, nics: 1, cpus: ['bcm2712'], shelf: 1 },
+  nuc: { label: 'Mini PC (Core i9)', base: 5, price: 480, maxRam: 64, bays: { nvme: 2 }, nics: 2, cpus: ['i9_13900h', 'i5_12600h'], shelf: 1 },
+  thin: { label: 'Thin client (used)', base: 2, price: 40, maxRam: 16, bays: { ssd: 1 }, nics: 1, cpus: ['j4125'], shelf: 1 },
+  nas2: { label: '2-bay NAS', base: 4, price: 220, maxRam: 8, bays: { nvme: 1, hdd: 2 }, nics: 1, cpus: ['j4125'], shelf: 2 },
+  nas6: { label: '6-bay NAS (10G)', base: 10, price: 650, maxRam: 64, bays: { nvme: 2, hdd: 6 }, nics: 2, cpus: ['r7_8845hs', 'n305'], shelf: 3 },
 };
 // fixed draw for everything else: [idle W, max W, price £, rack U, depth mm, shelf U]
 const APPLIANCE = {
@@ -77,6 +81,11 @@ const APPLIANCE = {
   ap7: [0, 0, 190], pikvm: [3, 5, 230, 0, 0, 1], pdu: [0, 0, 60, 1, 200], pdu10: [0, 0, 40, 1, 80],
   blank: [0, 0, 8, 1, 20], blank10: [0, 0, 6, 1, 15], cablemgmt: [0, 0, 15, 1, 60], fantray: [5, 7, 45, 1, 120], fan10: [2, 3, 30, 1, 60],
   mobile: [0, 0, 0], printer: [6, 40, 150], camera: [0, 0, 70], voip: [0, 0, 70], tv: [60, 120, 450], iot: [1, 2, 20],
+  switch16: [12, 20, 280, 1, 230], switch8m: [4, 7, 45, 0, 0, 1], poe8: [6, 12, 90, 0, 0, 1], sfp10: [10, 18, 230, 1, 200], mesh: [6, 12, 110],
+  apout: [0, 0, 170], wallport: [0, 0, 8], mediaconv: [2, 4, 40, 0, 0, 1],
+  domecam: [0, 0, 90], ptzcam: [0, 0, 250], doorbell: [0, 0, 120], nvr: [12, 25, 220, 0, 0, 1], alarm: [3, 5, 250],
+  console: [3, 200, 450], streamer: [2, 6, 130], soundbar: [10, 60, 400], speaker: [2, 8, 90], hub: [2, 3, 70], thermostat: [1, 2, 200],
+  plug: [0.5, 1, 15], evcharger: [3, 5, 800], solar: [10, 20, 1200], printer3d: [10, 350, 600],
 };
 export const UPS_MODELS = {
   ups600: { label: 'Line-interactive 600 VA', va: 600, w: 360, wh: 86, price: 80, base: 5 },
@@ -115,6 +124,11 @@ export const DIMS = {
   switch25: [200, 28, 100], poe10: [222, 44, 180], ap7: [200, 35, 200], pikvm: [110, 30, 80], pdu: [440, 44, 200], pdu10: [222, 44, 80],
   blank: [440, 44, 20], blank10: [222, 44, 15], cablemgmt: [440, 44, 60], fantray: [440, 44, 120], fan10: [222, 44, 60], ap: [160, 30, 160], camera: [80, 80, 140], voip: [200, 90, 180],
   printer: [400, 250, 380], tv: [960, 560, 60], mobile: [75, 160, 8], iot: [60, 60, 30], internet: [0, 0, 0],
+  switch16: [440, 44, 230], switch8m: [200, 28, 120], poe8: [250, 30, 150], sfp10: [440, 44, 200], mesh: [110, 180, 110], apout: [180, 60, 180],
+  wallport: [86, 86, 30], mediaconv: [95, 26, 70], nuc: [117, 54, 112], thin: [130, 35, 130], nas2: [108, 166, 232], nas6: [281, 166, 233],
+  domecam: [110, 85, 110], ptzcam: [160, 250, 160], doorbell: [45, 135, 25], nvr: [260, 45, 220], alarm: [250, 300, 80],
+  console: [390, 100, 260], streamer: [100, 30, 100], soundbar: [900, 70, 100], speaker: [100, 150, 100], hub: [90, 30, 90], thermostat: [85, 85, 25],
+  plug: [55, 55, 70], evcharger: [250, 400, 120], solar: [450, 550, 200], printer3d: [400, 450, 400],
 };
 export const devDims = (d) => {
   if (d.type === 'ups') { const m = UPS_MODELS[d.model || 'ups1500']; return m.dims || (m.u ? [m.w10 ? 222 : 440, m.u * 43.6, m.depth] : DIMS.ups); }
@@ -151,6 +165,37 @@ export const LAB_TYPES = {
   blank10: { label: '10-inch blank panel (1U)', cat: 'Rack & power', color: '#555d66', glyph: 'blank', ports: 0, noIp: true, passive: true },
   cablemgmt: { label: 'Cable manager (1U brush)', cat: 'Rack & power', color: '#555d66', glyph: 'blank', ports: 0, noIp: true, passive: true },
   ups: { label: 'UPS (battery backup)', cat: 'Rack & power', color: '#6b5b2e', glyph: 'ups', ports: 0, noIp: true, passive: true },
+  // more network kit
+  switch16: { label: '16-port 2.5G managed switch (1U)', cat: 'Homelab network', color: '#2e7d6e', glyph: 'switch', ports: 16, speed: 2500, sfp: 2, sfpSpeed: 10000, managed: true },
+  switch8m: { label: '8-port managed desktop switch', cat: 'Homelab network', color: '#2e9d6e', glyph: 'switch', ports: 8, speed: 1000, managed: true },
+  poe8: { label: '8-port PoE+ desktop switch', cat: 'Homelab network', color: '#1c7f55', glyph: 'switch', ports: 8, speed: 1000, noIp: true, poe: { budget: 120, perPort: 30, std: 'at' } },
+  sfp10: { label: '10G SFP+ switch (8 × SFP+, 1U)', cat: 'Homelab network', color: '#25615a', glyph: 'switch', ports: 0, speed: 10000, sfp: 8, sfpSpeed: 10000, managed: true },
+  mesh: { label: 'Mesh Wi-Fi node', cat: 'Homelab network', color: '#7f6df2', glyph: 'ap', ports: 2, speed: 1000, ap: 'Wi-Fi 6 mesh', wifiMbps: 900, maxClients: 40 },
+  apout: { label: 'Outdoor access point (PoE)', cat: 'Homelab network', color: '#6a5bd6', glyph: 'ap', ports: 1, speed: 1000, ap: 'Wi-Fi 6 outdoor', wifiMbps: 600, pd: { w: 13, std: 'at' }, maxClients: 30 },
+  wallport: { label: 'Wall data point (2 × RJ45)', cat: 'Homelab network', color: '#8a96a3', glyph: 'patch', ports: 2, speed: 10000, passive: true, noIp: true },
+  mediaconv: { label: 'Fibre media converter (SFP → RJ45)', cat: 'Homelab network', color: '#4c7de8', glyph: 'modem', ports: 1, speed: 1000, sfp: 1, sfpSpeed: 1000, noIp: true },
+  // more machines
+  nuc: { label: 'Mini PC (Core i9, 2 × 2.5G)', cat: 'Homelab servers', color: '#475569', glyph: 'minipc', ports: 2, speed: 2500, static: true },
+  thin: { label: 'Thin client (used, J4125)', cat: 'Homelab servers', color: '#4b5563', glyph: 'minipc', ports: 1, speed: 1000, static: true },
+  nas2: { label: '2-bay NAS', cat: 'Homelab servers', color: '#3d4b5e', glyph: 'nas', ports: 1, speed: 1000, static: true },
+  nas6: { label: '6-bay NAS (Ryzen, 10G)', cat: 'Homelab servers', color: '#2f3a48', glyph: 'nas', ports: 2, speed: 10000, static: true },
+  // security
+  domecam: { label: 'Dome camera (PoE)', cat: 'Security & cameras', color: '#8a6d3b', glyph: 'camera', ports: 1, speed: 100, pd: { w: 5, std: 'af' }, static: true },
+  ptzcam: { label: 'PTZ camera (PoE+)', cat: 'Security & cameras', color: '#8a6d3b', glyph: 'camera', ports: 1, speed: 100, pd: { w: 20, std: 'at' }, static: true },
+  doorbell: { label: 'Video doorbell (PoE)', cat: 'Security & cameras', color: '#8a6d3b', glyph: 'doorbell', ports: 1, speed: 100, pd: { w: 6, std: 'af' }, static: true },
+  nvr: { label: 'NVR (8-channel, PoE)', cat: 'Security & cameras', color: '#5a4a2e', glyph: 'nas', ports: 9, speed: 1000, static: true, poe: { budget: 80, perPort: 30, std: 'at' } },
+  alarm: { label: 'Alarm panel (networked)', cat: 'Security & cameras', color: '#8a3b3b', glyph: 'iot', ports: 1, speed: 100, static: true },
+  // smart home & AV
+  console: { label: 'Games console', cat: 'Smart home & AV', color: '#3a4250', glyph: 'gamepad', ports: 1, speed: 1000, wlan: true, client: true },
+  streamer: { label: 'Streaming box', cat: 'Smart home & AV', color: '#56657a', glyph: 'tv', ports: 1, speed: 100, wlan: true, client: true },
+  soundbar: { label: 'Soundbar', cat: 'Smart home & AV', color: '#56657a', glyph: 'speaker', ports: 1, speed: 100, wlan: true, client: true },
+  speaker: { label: 'Smart speaker', cat: 'Smart home & AV', color: '#56657a', glyph: 'speaker', ports: 0, wlan: true, client: true },
+  hub: { label: 'Smart home hub (Zigbee / Thread)', cat: 'Smart home & AV', color: '#3f7f8f', glyph: 'iot', ports: 1, speed: 100, static: true },
+  thermostat: { label: 'Smart thermostat', cat: 'Smart home & AV', color: '#56657a', glyph: 'thermo', ports: 0, wlan: true, client: true },
+  plug: { label: 'Smart plug', cat: 'Smart home & AV', color: '#56657a', glyph: 'plug', ports: 0, wlan: true, client: true },
+  evcharger: { label: 'EV charger (networked)', cat: 'Smart home & AV', color: '#2f7a4f', glyph: 'car', ports: 1, speed: 100, wlan: true, static: true },
+  solar: { label: 'Solar / battery inverter', cat: 'Smart home & AV', color: '#b07a1a', glyph: 'sun', ports: 1, speed: 100, wlan: true, static: true },
+  printer3d: { label: '3D printer', cat: 'Smart home & AV', color: '#8a6d3b', glyph: 'printer', ports: 1, speed: 100, wlan: true, static: true },
 };
 Object.assign(NET_TYPES, LAB_TYPES);
 Object.assign(G, {
@@ -161,6 +206,13 @@ Object.assign(G, {
   fan: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M12 12l3-6 M12 12l-6 1 M12 12l3 5',
   blank: 'M2 9h20v6H2z M5 12h14',
   kvm: 'M3 5h18v11H3z M8 20h8 M12 16v4 M7 9l3 2-3 2',
+  gamepad: 'M6 8h12a4 4 0 014 4v1a3 3 0 01-5.5 1.6L15 13H9l-1.5 1.6A3 3 0 012 13v-1a4 4 0 014-4z M7 10.5v3 M5.5 12h3 M16 11h.01 M18 13h.01',
+  speaker: 'M7 3h10v18H7z M12 14m-3 0a3 3 0 106 0a3 3 0 10-6 0 M12 7h.01',
+  doorbell: 'M8 3h8v18H8z M12 8m-2 0a2 2 0 104 0a2 2 0 10-4 0 M12 16m-1.5 0a1.5 1.5 0 103 0a1.5 1.5 0 10-3 0',
+  thermo: 'M12 12m-8 0a8 8 0 1016 0a8 8 0 10-16 0 M12 8v4l3 2',
+  plug: 'M7 4h10v10a5 5 0 01-10 0z M10 8v2 M14 8v2 M12 19v2',
+  car: 'M5 16h14l-1.5-5h-11z M7 11l2-4h6l2 4 M7 19v-3 M17 19v-3',
+  sun: 'M12 12m-4 0a4 4 0 108 0a4 4 0 10-8 0 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
 });
 
 export const isComputer = (d) => !!CHASSIS[d.type];
@@ -266,6 +318,10 @@ export function defaultHw(type) {
     case 'rack1u': return { cpu: 'xeon_2640v4x2', ram: 128, disks: [{ type: 'ssd', gb: 480 }, { type: 'ssd', gb: 480 }, { type: 'ssd', gb: 960 }, { type: 'ssd', gb: 960 }] };
     case 'storage4u': return { cpu: 'i3_12100', ram: 32, disks: [{ type: 'nvme', gb: 500 }, ...Array.from({ length: 6 }, () => ({ type: 'hdd5', gb: 12000 }))] };
     case 'aitower': return { cpu: 'r7_7700', ram: 64, disks: [{ type: 'nvme', gb: 2000 }] };
+    case 'nuc': return { cpu: 'i9_13900h', ram: 32, disks: [{ type: 'nvme', gb: 1000 }] };
+    case 'thin': return { cpu: 'j4125', ram: 8, disks: [{ type: 'ssd', gb: 128 }] };
+    case 'nas2': return { cpu: 'j4125', ram: 4, disks: [{ type: 'hdd', gb: 8000 }, { type: 'hdd', gb: 8000 }] };
+    case 'nas6': return { cpu: 'r7_8845hs', ram: 32, disks: [{ type: 'nvme', gb: 1000 }, ...Array.from({ length: 6 }, () => ({ type: 'hdd', gb: 12000 }))] };
     default: return null;
   }
 }
