@@ -588,24 +588,45 @@ export function installExtras(App, { host, VERSION }) {
 
     // ======================================================== import
     importFile() {
-      if (this.mode !== 'model') return;
-      const i = el('input', { type: 'file', accept: '.step,.stp,.stl,.3mf' });
-      i.onchange = async () => {
-        const f = i.files[0]; if (!f) return;
-        const ext = f.name.split('.').pop().toLowerCase();
-        const format = ext === 'stl' ? 'stl' : ext === '3mf' ? '3mf' : 'step';
-        if (f.size > 60e6) { this.toast('That file is too large to import (60 MB limit)', 'error'); return; }
-        const bytes = new Uint8Array(await f.arrayBuffer());
-        const id = newId('b');
-        this.doc.blobs = this.doc.blobs || {};
-        const orig = this.hist[this.hIdx];
-        this.doc.blobs[id] = { format, name: f.name, data: b64FromBytes(bytes) };
-        this.hideWelcome();
-        this.startFeature('import', { blob: id, name: f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Import' }, orig);
-        if (this.mode !== 'dialog') { delete this.doc.blobs[id]; return; }
-        if (format !== 'step') this.toast('Meshes (STL / 3MF) import as faceted solids — fine to cut, join and export; fillets on them may fail' + (f.size > 1e6 ? '. A detailed mesh like this one takes a minute or two to convert.' : ''), 'warn');
-      };
+      if (!this.readyToImport()) return;
+      const i = el('input', { type: 'file', accept: '.3mf,.stl,.step,.stp' });
+      i.onchange = () => { const f = i.files[0]; if (f) this.importBlobFile(f); };
       i.click();
+    },
+    // the Design Studio must be showing and idle (tools are left; a sketch or dialog must be finished first)
+    readyToImport() {
+      if (this.section !== 'design' || this._pageOpen || this.workspace !== 'design') this.nav('design');
+      this.leaveTools?.();
+      if (this.mode !== 'model') { this.toast(this.mode === 'sketch' ? 'Finish the sketch first, then import' : 'Finish (OK) or cancel the open dialog first, then import', 'warn'); return false; }
+      return true;
+    },
+    async importBlobFile(f) {
+      const ext = f.name.split('.').pop().toLowerCase();
+      const format = { stl: 'stl', '3mf': '3mf', step: 'step', stp: 'step' }[ext];
+      if (!format) { this.toast(ext === 'lcad' ? 'That is a LinesCAD project — use Open (Ctrl+O)' : 'Import takes 3MF, STL or STEP files', 'error'); return; }
+      if (f.size > 60e6) { this.toast('That file is too large to import (60 MB limit)', 'error'); return; }
+      if (!this.readyToImport()) return;
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (this.mode !== 'model') return;
+      const id = newId('b');
+      this.doc.blobs = this.doc.blobs || {};
+      const orig = this.hist[this.hIdx];
+      this.doc.blobs[id] = { format, name: f.name, data: b64FromBytes(bytes) };
+      this.hideWelcome();
+      this.startFeature('import', { blob: id, name: f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Import' }, orig);
+      if (this.mode !== 'dialog') { delete this.doc.blobs[id]; return; }
+      if (format !== 'step') this.toast('Meshes (3MF / STL) import as faceted solids — fine to cut, join and export; fillets on them may fail' + (f.size > 1e6 ? '. A detailed mesh like this one takes a minute or two to convert.' : ''), 'warn');
+    },
+    // drag a 3MF / STL / STEP file onto the window to import it
+    installFileDrop() {
+      const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+      window.addEventListener('dragover', (e) => { if (!files(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.body.classList.add('file-drag'); });
+      window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('file-drag'); });
+      window.addEventListener('drop', (e) => {
+        if (!files(e)) return;
+        e.preventDefault(); document.body.classList.remove('file-drag');
+        const f = e.dataTransfer.files[0]; if (f) this.importBlobFile(f);
+      });
     },
 
     // ======================================================== image

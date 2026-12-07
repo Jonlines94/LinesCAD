@@ -81,6 +81,7 @@ export function installShell(App) {
 
     initShell() {
       if ($('#nav')) return;
+      this.installFileDrop?.();
       document.body.classList.add('has-nav');
       const nav = el('nav', { id: 'nav', 'aria-label': 'Sections' });
       const page = el('section', { id: 'page', hidden: true });
@@ -190,7 +191,8 @@ export function installShell(App) {
         this.card('new', 'New 3D design', 'Parts for 3D printing and making', () => this.newProject('design')),
         this.card('network', 'New network or homelab', 'Devices, cables, servers and racks', () => this.newProject('network')),
         this.card('bolt', 'New electrical panel', 'Switchboards and control cabinets', () => this.newProject('power')),
-        this.card('open', 'Open…', 'A .lcad project from disk', () => this.open()));
+        this.card('open', 'Open…', 'A .lcad project from disk', () => this.open()),
+        this.card('import', 'Import a 3D file', '3MF, STL or STEP — or drag it onto the window', () => this.importFile()));
       const cur = this.projectSummary();
       if (cur.any) start.prepend(this.card('versions', `Continue: ${this.docName || 'Untitled'}`, cur.text, () => this.continueProject(), { cls: 'accent' }));
       const S = academyStats();

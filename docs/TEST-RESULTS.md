@@ -1,4 +1,17 @@
-# Test results — 0.21.0 (2026-12-07)
+# Test results — 0.21.1 (2026-12-07)
+
+## 0.21.1 import fix
+
+- `npm test`: all 15 suites passed again (644 `ok` checks).
+- Browser (Create & Learn mode): the ribbon Import button is visible; importing a 20 × 20 × 10 mm
+  3MF through it gives 4000 mm³ with the right bounds; dropping the same 3MF on the Home page
+  switches to the Design Studio and opens the import dialog. No page errors.
+- Packaged `app.asar` (Electron, xvfb): Home → *Import a 3D file* → the 3MF imports (4000 mm³).
+  No page or console errors.
+- `LinesCAD-0.21.1-portable.exe`: 115 788 647 bytes, f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2-256 `f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2`. **Not run on Windows.**
+
+The 0.21.0 results below still apply to everything else.
+
 
 ## Automated tests (`npm test`, Node 22, Linux)
 

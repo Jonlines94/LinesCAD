@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.21.1 — import fix
+
+- The Import button (3MF, STL, STEP) was hidden in Create & Learn mode, and the old welcome
+  screen's import action went when Home replaced it, so beginners had no way to import. It now
+  shows in both modes.
+- Home has an **Import a 3D file** card.
+- Drag a 3MF, STL or STEP file onto the window to import it, from any section.
+- Import from a page or the Engineering Lab switches to the Design Studio first. If a sketch or
+  dialog is open, it now says to finish that first instead of doing nothing.
+
 ## 0.21.0 — platform update
 
 **New app shell**

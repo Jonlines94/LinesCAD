@@ -1,8 +1,8 @@
 {
-  "version": "0.21.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.0-portable.exe",
-  "sha256": "c76aeca495152f7784adc79d6e504386ab8ebc38f0d4167eb8ad090004cfa1b0",
-  "size": 115790540,
+  "version": "0.21.1",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.1-portable.exe",
+  "sha256": "f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2",
+  "size": 115788647,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Platform update: new Home and 8-section navigation with Create & Learn / Professional modes; electrical switchboards and control panels up to 1000 V with generators and solar, live simulation, a 3D cabinet and 19 Panel Academy missions; 23 calculators; a Product Library with supplier import and compare; project details, whole-project parts list, backups and file upgrade; 11 guided 3D design lessons; optional AI design assistant (your own Anthropic API key, changes previewed before applying)."
+  "notes": "Import is easier to find: the Import button (3MF, STL, STEP) now shows in Create & Learn mode too, Home has an 'Import a 3D file' card, and you can drag a 3MF, STL or STEP file onto the window."
 }
