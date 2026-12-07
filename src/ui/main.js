@@ -947,7 +947,7 @@ class App {
     if (this.mode !== 'sketch') {
       const ws = this.workspace === 'electronics';
       const wb = el('button', { class: 'ws', title: 'Switch workspace' }, el('span', { class: 'ic', html: icon(ws ? 'electronics' : 'design', 20) }), el('span', { text: ws ? 'ELECTRONICS' : 'DESIGN' }), el('span', { class: 'caret', text: '▾' }));
-      wb.addEventListener('click', () => { const b = wb.getBoundingClientRect(); this.contextMenu(b.left, b.bottom + 4, [['Design — 3D parts', () => this.setWorkspace('design')], ['Electronics — network designer', () => this.setWorkspace('electronics', 'network')], ['Electronics — circuit designer', () => this.setWorkspace('electronics', 'circuit')]]); });
+      wb.addEventListener('click', () => { const b = wb.getBoundingClientRect(); this.contextMenu(b.left, b.bottom + 4, [['Design — 3D parts', () => this.setWorkspace('design')], ['Electronics — network designer', () => this.setWorkspace('electronics', 'network')], ['Electronics — circuit designer', () => this.setWorkspace('electronics', 'circuit')], ['Electronics — power & control panels', () => this.setWorkspace('electronics', 'power')]]); });
       r.append(el('div', { class: 'rg wsg' }, wb));
     }
 

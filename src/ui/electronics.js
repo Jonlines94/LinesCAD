@@ -15,6 +15,7 @@ import {
   circuitIssues, spiceNetlist, nearestE, batteryLife,
 } from './circmodel.js';
 import { installLab } from './labui.js';
+import { installPower } from './powerui.js';
 import { labIssues, isComputer, osOf, apps as labApps, OSES, isOn } from './homelab.js';
 import { labAutoAddress, labNetIssues } from './labnet.js';
 import { houseIssues } from './housemodel.js';
@@ -96,7 +97,8 @@ export class Electronics {
     const t = (name, label, tool, title, ic) => btn(ic || name, label, () => this.setTool(tool), { on: this.tool === tool && !this.place, title });
     r.append(
       group('Electronics', btn('network', 'Network', () => this.setTab('network'), { on: net, title: 'Network designer: routers, switches, Wi-Fi, devices, cabling and IP plan' }),
-        btn('circuit', 'Circuit', () => this.setTab('circuit'), { on: !net, title: 'Circuit designer: schematic with a live DC simulation' })),
+        btn('circuit', 'Circuit', () => this.setTab('circuit'), { on: !net, title: 'Circuit designer: schematic with a live DC simulation' }),
+        btn('bolt', 'Power', () => this.setTab('power'), { title: 'Power & control panels (P): switchboards and control cabinets up to 1000 V — mains, generators and solar' })),
     );
     if (net) {
       r.append(
@@ -1294,3 +1296,4 @@ function cleanWire(w) {
 }
 
 installLab(Electronics);
+installPower(Electronics);

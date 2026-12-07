@@ -853,7 +853,7 @@ M.vfd = {
   logic(C) {
     const s = C.s, d1 = C.vd(C.T('DI1')) - C.vd(C.T('COM')) > 12, d2 = C.vd(C.T('DI2')) - C.vd(C.T('COM')) > 12;
     const was = `${s.run}|${s.ready}`;
-    s.run = d1 ? 1 : d2 ? -1 : 0; s.ready = !!s.pw;
+    s.run = d1 ? 1 : d2 ? -1 : C.p.kp ? 1 : 0; s.ready = !!s.pw; // DI1 forward, DI2 reverse, or the keypad RUN key
     return was !== `${s.run}|${s.ready}`;
   },
   dyn(C, dt) {

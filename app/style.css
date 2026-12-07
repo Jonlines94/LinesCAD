@@ -964,3 +964,69 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .lab-desk-icons { flex-wrap: wrap; align-content: flex-start; }
 .desk-on .lab-tool { min-width: 0; min-height: 0; border-radius: 4px; resize: none; }
 .lab-tool-form label button { justify-self: start; }
+
+/* ---------------------------------------------------------------- power & control panels */
+#elec.pw-on > :not(.pw-root) { display: none !important; }
+.pw-root { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.pw-root[hidden] { display: none; }
+.pw-lib { width: 268px; }
+.pw-tree { padding: 2px 6px 14px; }
+.pw-fold { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 6px; border: 0; background: transparent; color: var(--fg); font-weight: 600; font-size: 12.5px; text-align: left; cursor: pointer; border-radius: 6px; }
+.pw-fold:hover { background: var(--bg3); }
+.pw-fold .car { display: inline-block; width: 10px; color: var(--fg3); transition: transform .12s; }
+.pw-fold.open .car { transform: rotate(90deg); }
+.pw-fold small { margin-left: auto; color: var(--fg3); font-weight: 400; font-size: 11px; }
+.pw-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 6px; border: 1px solid transparent; background: transparent; color: var(--fg); font-size: 12px; text-align: left; cursor: pointer; border-radius: 6px; }
+.pw-item:hover { background: var(--bg3); border-color: var(--line); }
+.pw-item.on { border-color: var(--accent); background: #2f8cff1c; }
+.pw-item .ic { flex: none; width: 26px; height: 26px; display: grid; place-items: center; }
+.pw-item .lb { line-height: 1.2; }
+.pw-svg .pw-op { cursor: pointer; }
+.pw-svg .pw-op:hover { filter: brightness(1.12) drop-shadow(0 0 1.5px #2f8cff); }
+.pw-svg .pw-term { cursor: crosshair; }
+.pw-svg .pw-term:hover circle:nth-child(2), .pw-svg .pw-term.hot circle:nth-child(2) { stroke: #2f8cff; stroke-width: 1.2; }
+.pw-svg .pw-wire { cursor: pointer; }
+.pw-svg .pw-wire:hover > path:nth-child(3) { filter: brightness(1.25); }
+.pw-svg .nolab .pw-tl { display: none; }
+.pw-svg .pw-part.back { pointer-events: visiblePainted; }
+.pw-flow { animation: pw-flow linear infinite; }
+@keyframes pw-flow { to { stroke-dashoffset: -30; } }
+.pw-status { position: absolute; left: 12px; top: 10px; display: flex; gap: 10px; flex-wrap: wrap; background: var(--overlay); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 11.5px; color: var(--fg2); pointer-events: none; z-index: 2; }
+.pw-status .on { color: #2e9d44; font-weight: 700; }
+.pw-status .warn { color: var(--warn-fg); font-weight: 700; }
+.pw-props .pw-live table tr.err td { color: var(--err-fg); }
+.pw-props .pw-live table tr.ok td:last-child { color: var(--ok-fg); font-weight: 600; }
+.pw-props textarea.pw-code { width: calc(100% - 24px); margin: 4px 12px; font: 12px/1.45 Consolas, monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 6px; padding: 6px; resize: vertical; }
+.pw-wl li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 5px; cursor: pointer; }
+.pw-wl li:hover { background: var(--bg3); }
+.pw-wl li i { width: 12px; height: 6px; border-radius: 3px; flex: none; border: 1px solid #0003; }
+.pw-wl li small { margin-left: auto; color: var(--fg3); }
+.pw-legend { display: grid; grid-template-columns: 1fr; gap: 3px; margin: 4px 12px; font-size: 11.5px; color: var(--fg2); }
+.pw-legend span { display: flex; align-items: center; gap: 7px; }
+.pw-legend i { width: 22px; height: 6px; border-radius: 3px; border: 1px solid #0003; }
+.pw-env { padding: 10px 12px; min-width: 270px; }
+.pw-env-t { font-weight: 700; margin-bottom: 6px; }
+.pw-env-row { display: grid; grid-template-columns: 46px 1fr 56px; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+.pw-env-row select { grid-column: span 2; }
+.pw-env .note { font-size: 11px; color: var(--fg3); margin: 6px 0 0; max-width: 260px; }
+.pw-meter { position: absolute; right: 14px; top: 14px; z-index: 5; width: 250px; }
+.pw-meter[hidden] { display: none; }
+.pw-m-body { background: linear-gradient(#f2c21b, #d9a800); border-radius: 18px; padding: 10px; box-shadow: 0 10px 28px #0005, inset 0 2px 0 #fff6; border: 1px solid #8a6a00; }
+.pw-m-body.ir, .pw-m-body.loop, .pw-m-body.rcd { background: linear-gradient(#e0473c, #b4271d); border-color: #6d1510; }
+.pw-m-body.rot, .pw-m-body.clamp { background: linear-gradient(#3a3f45, #1d2024); border-color: #000; }
+.pw-m-top { display: flex; gap: 6px; }
+.pw-m-top select { flex: 1; font: inherit; font-size: 12px; border-radius: 6px; border: 1px solid #0005; padding: 3px; background: #fffd; }
+.pw-m-top .x { border: 0; background: #0003; color: #fff; border-radius: 6px; cursor: pointer; width: 26px; }
+.pw-m-lcd { margin: 8px 0; background: linear-gradient(#c8dcb4, #a6c290); border-radius: 8px; border: 3px solid #1d2024; padding: 8px 10px; color: #17220f; font-family: Consolas, monospace; box-shadow: inset 0 2px 6px #0004; }
+.pw-m-lcd b { display: block; font-size: 30px; line-height: 1.05; text-align: right; letter-spacing: 1px; }
+.pw-m-lcd small { display: block; font-size: 11px; font-family: "Segoe UI", Arial, sans-serif; min-height: 28px; }
+.pw-m-lcd.good small { color: #15601f; font-weight: 700; } .pw-m-lcd.bad small { color: #9a120a; font-weight: 700; }
+.pw-m-btns { display: flex; gap: 5px; align-items: center; color: #fff; font-size: 11px; }
+.pw-m-btns button { border: 1px solid #0006; border-radius: 6px; background: #fff; padding: 3px 8px; cursor: pointer; font-weight: 700; }
+.pw-m-btns button.on { background: #1d2024; color: #fff; }
+.pw-m-btns button.test { margin-left: auto; background: #1f9d45; color: #fff; padding: 6px 16px; border-radius: 16px; }
+.pw-m-btns button:disabled { opacity: .5; }
+.pw-m-btns select { border-radius: 5px; font-size: 11px; }
+.pw-m-probes { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; font-size: 11px; color: #1d2024; font-weight: 600; }
+.pw-m-body.ir .pw-m-probes, .pw-m-body.loop .pw-m-probes, .pw-m-body.rcd .pw-m-probes, .pw-m-body.rot .pw-m-probes, .pw-m-body.clamp .pw-m-probes { color: #fff; }
+.pw-m-probes .p0::before { content: '●'; color: #e0302a; margin-right: 4px; } .pw-m-probes .p1::before { content: '●'; color: #111; margin-right: 4px; } .pw-m-probes .p2::before { content: '●'; color: #2366c9; margin-right: 4px; }
