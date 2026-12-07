@@ -15,7 +15,7 @@ const QCOL = ['#d94a3a', '#e8833a', '#e7c23c', '#8ccf4d', '#2fae5a'];
 const WALL_T = 100, OUT_T = 250, SKIRT = 60;
 
 // a text label that keeps its size on screen
-function label(text, { size = 26, col = '#1d2530', bg = 'rgba(255,255,255,.88)', h = 0.017 } = {}) {
+function label(text, { size = 26, col = '#1d2530', bg = 'rgba(255,255,255,.88)', h = 0.023 } = {}) {
   const c = document.createElement('canvas'), x = c.getContext('2d');
   x.font = `600 ${size}px system-ui, "Segoe UI", sans-serif`;
   const lines = String(text).split('\n'), w = Math.ceil(Math.max(...lines.map((l) => x.measureText(l).width)) + 20), H = Math.ceil(size * 1.3 * lines.length + 10);
@@ -167,7 +167,7 @@ export class House3D {
       m.rotation.x = -Math.PI / 2; m.position.y = out ? base + 4 : base - 180; m.receiveShadow = true;
       m.userData = { room: r.id, floor: f.id }; this.root.add(m); this.picks.push(m);
       if (this.labels && (current || this.floorMode === 'explode')) {
-        const [lx, ly] = roomLabelAt(r), s = label(r.name, { size: 22, col: '#45505e', bg: 'rgba(255,255,255,.55)', h: 0.016 });
+        const [lx, ly] = roomLabelAt(r), s = label(r.name, { size: 22, col: '#45505e', bg: 'rgba(255,255,255,.6)', h: 0.021 });
         s.position.set(lx, base + 30, ly); this.root.add(s);
       }
     }
