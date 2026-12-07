@@ -199,6 +199,7 @@ function coil(C, a, b, spec, va = 8) {
 function coilLogic(C, a, b, spec, s, dt) {
   const { v, dc } = coilOf(spec);
   const vac = cabs(csub(C.v(a), C.v(b))), vdc = Math.abs(C.vd(a) - C.vd(b));
+  if (s.spec !== spec) { if (s.spec !== undefined) { s.burnt = false; s.hot = 0; } s.spec = spec; } // a new coil was fitted
   let eff = dc ? vdc + vac * 0.2 : vac + vdc * 0.0;
   s.buzz = dc ? vac > 0.5 * v && vdc < 0.5 * v : vdc > 0.3 * v && vac < 0.5 * v;
   if (s.burnt) eff = 0;
@@ -1463,3 +1464,56 @@ export function powerIssues(doc, sim) {
   return out;
 }
 export { fmtA };
+
+// ================================================================ operating devices and test instruments
+// (shared by the UI, the missions and the tests). operatePart returns a message for the user, if any.
+const BRK = ['mcb', 'rcbo', 'rcd', 'mccb', 'mpcb', 'isolator'];
+export function operatePart(S, p, op, down = true) {
+  const s = S.state(p.id); let msg = null, lvl = 'info';
+  if (op === 'press') { S.press(p.id, down); return null; }
+  if (!down) return null;
+  if (op === 'toggle') {
+    if (BRK.includes(p.type)) {
+      if (s.trip && !s.destroyed) { s.trip = false; s.why = ''; p.on = false; msg = `${p.name} reset — switch it on again once the fault is cleared`; }
+      else if (s.destroyed) { msg = `${p.name} is destroyed (fault above its breaking capacity) — replace it`; lvl = 'error'; }
+      else if (p.lock) { msg = `${p.name} is locked off — remove the lock in its properties first`; lvl = 'warn'; }
+      else p.on = !p.on;
+    } else if (p.type === 'fuse' || p.type === 'tb') {
+      p.on = p.on === false; if (p.on && s.blown?.some?.((x) => x)) { s.blown = []; s.fz = []; msg = `${p.name}: fuse replaced`; }
+    } else if (['supply', 'offinv', 'switch1'].includes(p.type)) p.on = p.on === false ? true : p.type === 'switch1' ? !p.on : false;
+    else if (['limitsw', 'prox'].includes(p.type)) p.act = !p.act;
+    else if (p.type === 'impulse') s.on = !s.on;
+  }
+  else if (op === 'reset') { if (s.trip) { s.trip = false; s.cool = 0; msg = `${p.name} reset`; } }
+  else if (op === 'test') {
+    if (p.type === 'mccb') { if (p.on) { s.trip = true; s.why = 'push-to-trip test'; p.on = false; msg = `${p.name} tripped by its test button`; } }
+    else if (p.on) { s.test = true; S.step(0.06); s.test = false; }
+  }
+  else if (op === 'estop') { p.down = !p.down; msg = p.down ? `${p.name} pressed — latched in. Twist to release.` : `${p.name} released`; }
+  else if (op === 'cycle') { if (p.type === 'selector') p.at = ((+p.at || 0) + 1) % (+p.pos === 3 ? 3 : 2); else if (p.type === 'changeover') p.pos = [1, 0, 2, 0][([1, 0, 2, 0].indexOf(+p.pos) + 1) % 4] ?? 0; }
+  else if (op === 'pot') p.pos = ((+p.pos || 0) + 25) % 125;
+  else if (op === 'override') p.override = { auto: 'on', on: 'off', off: 'auto' }[p.override] || 'auto';
+  else if (op === 'run') p.kp = 1;
+  else if (op === 'stop') { p.kp = 0; if (s.fault) { s.fault = null; s.oc = 0; s.ol = 0; msg = `${p.name}: fault reset`; } }
+  else if (op === 'genstart') { s.manual = true; }
+  else if (op === 'genstop') { s.manual = false; if (s.fault) s.fault = null; }
+  else if (op === 'genbrk') { s.brk = !s.brk; if (s.brk) { s.fault = null; if (s.bs) s.bs.trip = false; } }
+  S.step(0.001);
+  return msg ? { msg, lvl } : null;
+}
+// keys are `${partId}|${terminal}`; returns the reading the tester shows
+export function instrument(S, inst, keys, o = {}) {
+  const [a, b, c] = keys, r = { inst };
+  if (!a || !b) return r;
+  const mag = (k) => Math.max(cabs(S.V(k)), Math.abs(S.Vd(k)));
+  if (inst === 'volt') { const m = S.measure(a, b); Object.assign(r, { ac: m.ac, dc: m.dc }); }
+  else if (inst === 'ohm') {
+    const live = Math.max(mag(a), mag(b));
+    if (live > 25) Object.assign(r, { warn: `LIVE ${live.toFixed(0)} V — isolate before a resistance test!` });
+    else { const x = S.resistance(a, b); Object.assign(r, { ohms: x.ohms, elec: x.elec }); }
+  } else if (inst === 'ir') { const x = S.insulation(a, b); Object.assign(r, x.live ? { warn: `Circuit is LIVE (${x.v.toFixed(0)} V) — the tester refuses. Isolate and prove dead first.` } : { mohm: x.mohm, elec: x.elec, spd: x.spd }); }
+  else if (inst === 'loop') { const x = S.loop(a, b); Object.assign(r, x.dead ? { warn: 'No voltage — a loop test needs the circuit live' } : { z: x.z, ipf: x.ipf, v: x.v }); }
+  else if (inst === 'rcd') { const mult = o.mult ?? 1, x = S.rcdTest(a, b, o.idn || 30, mult); Object.assign(r, x.dead ? { warn: 'No voltage — an RCD test needs the circuit live' } : { ms: x.ms, part: x.part, mult }); }
+  else if (inst === 'rot') { if (!c) return r; const x = S.rotation(a, b, c); Object.assign(r, x.dead ? { warn: 'One or more probes on a dead conductor' } : { seq: x.seq, ok: x.ok }); }
+  return r;
+}

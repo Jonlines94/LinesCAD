@@ -6,7 +6,7 @@
 import { el, isTrackpadPan } from './forms.js';
 import { icon } from './icons.js';
 import { PTYPES, CATALOG, catalogTree, countTree, makePart, sizeOf, termsOf, termPos, WIRE_MM2, WIRE_IZ, WIRE_COLS, M as MOD, coilOf, PV_MODULES } from './powerparts.js';
-import { PowerSim, powerIssues, plcCompile } from './powersim.js';
+import { PowerSim, powerIssues, plcCompile, operatePart, instrument } from './powersim.js';
 import { ART_DEFS, partSvg, termsSvg, wireSvg, wireRoute, autoColour, isControlTerm, live, fmtAmp, wireHex } from './powerart.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -528,38 +528,12 @@ export class PowerUI {
   // ------------------------------------------------------------ operating devices
   operate(id, op, down) {
     const p = this.byId(id); if (!p) return;
-    const S = this.sim, s = S.state(id);
-    if (op === 'press') { S.press(id, down); this.render(); return; }
-    if (!down) return;
-    const BRK = ['mcb', 'rcbo', 'rcd', 'mccb', 'mpcb', 'isolator'];
-    if (op === 'toggle') {
-      if (BRK.includes(p.type)) {
-        if (s.trip && !s.destroyed) { s.trip = false; s.why = ''; p.on = false; this.app.toast(`${p.name} reset — switch it on again once the fault is cleared`); }
-        else if (s.destroyed) { this.app.toast(`${p.name} is destroyed (fault above its breaking capacity) — replace it`, 'error'); }
-        else if (p.lock) this.app.toast(`${p.name} is locked off — remove the lock in its properties first`, 'warn');
-        else p.on = !p.on;
-      } else if (p.type === 'fuse' || p.type === 'tb') {
-        p.on = p.on === false; if (p.on && s.blown?.some?.((x) => x)) { s.blown = []; s.fz = []; this.app.toast(`${p.name}: fuse replaced`); }
-      } else if (['supply', 'offinv', 'switch1'].includes(p.type)) p.on = p.on === false ? true : p.type === 'switch1' ? !p.on : false;
-      else if (['limitsw', 'prox'].includes(p.type)) p.act = !p.act;
-      else if (p.type === 'impulse') s.on = !s.on;
-    }
-    else if (op === 'reset') { if (s.trip) { s.trip = false; s.cool = 0; this.app.toast(`${p.name} reset`); } }
-    else if (op === 'test') {
-      if (p.type === 'mccb') { if (p.on) { s.trip = true; s.why = 'push-to-trip test'; p.on = false; this.app.toast(`${p.name} tripped by its test button`); } }
-      else if (p.on) { s.test = true; setTimeout(() => { s.test = false; }, 400); }
-    }
-    else if (op === 'estop') { p.down = !p.down; this.app.toast(p.down ? `${p.name} pressed — latched in. Twist to release.` : `${p.name} released`); }
-    else if (op === 'cycle') { if (p.type === 'selector') p.at = ((+p.at || 0) + 1) % (+p.pos === 3 ? 3 : 2); else if (p.type === 'changeover') p.pos = [1, 0, 2, 0][([1, 0, 2, 0].indexOf(+p.pos) + 1) % 4] ?? 0; }
-    else if (op === 'pot') p.pos = ((+p.pos || 0) + 25) % 125;
-    else if (op === 'override') p.override = { auto: 'on', on: 'off', off: 'auto' }[p.override] || 'auto';
-    else if (op === 'run') p.kp = 1;
-    else if (op === 'stop') { p.kp = 0; if (s.fault) { s.fault = null; s.oc = 0; s.ol = 0; this.app.toast(`${p.name}: fault reset`); } }
-    else if (op === 'genstart') { s.manual = true; }
-    else if (op === 'genstop') { s.manual = false; if (s.fault) { s.fault = null; } }
-    else if (op === 'genbrk') { s.brk = !s.brk; if (s.brk) { s.fault = null; if (s.bs) s.bs.trip = false; } }
-    this.sim.step(0.001); this.render(); this._dirtyProps = true;
-    this.mis?.onOperate?.(p, op);
+    const r = operatePart(this.sim, p, op, down);
+    if (r) this.app.toast(r.msg, r.lvl === 'info' ? undefined : r.lvl);
+    this.render();
+    if (op === 'press' || !down) { if (op === 'press') this.mis?.onOperate?.(p, op, down); return; }
+    this._dirtyProps = true;
+    this.mis?.onOperate?.(p, op, down);
   }
 
   // ------------------------------------------------------------ properties
@@ -713,17 +687,10 @@ export class PowerUI {
     this.renderMeter(); this.render();
   }
   runTest() {
-    const S = this.sim, [a, b, c] = this.probes, r = (this.reading = { inst: this.inst });
+    const [a, b] = this.probes;
     if (!a || (!b && this.inst !== 'clamp')) return;
-    if (this.inst === 'volt') { const m = S.measure(a, b); Object.assign(r, { ac: m.ac, dc: m.dc }); }
-    else if (this.inst === 'ohm') {
-      const live = Math.max(Math.hypot(...S.V(a)), Math.hypot(...S.V(b)), Math.abs(S.Vd(a)), Math.abs(S.Vd(b)));
-      if (live > 25) Object.assign(r, { warn: `LIVE ${live.toFixed(0)} V — isolate before a resistance test!` });
-      else { const x = S.resistance(a, b); Object.assign(r, { ohms: x.ohms, elec: x.elec }); }
-    } else if (this.inst === 'ir') { const x = S.insulation(a, b); Object.assign(r, x.live ? { warn: `Circuit is LIVE (${x.v.toFixed(0)} V) — the tester refuses. Isolate and prove dead first.` } : { mohm: x.mohm, elec: x.elec, spd: x.spd }); }
-    else if (this.inst === 'loop') { const x = S.loop(a, b); Object.assign(r, x.dead ? { warn: 'No voltage — a loop test needs the circuit live' } : { z: x.z, ipf: x.ipf, v: x.v }); }
-    else if (this.inst === 'rcd') { const x = S.rcdTest(a, b, this.rcdIdn || 30, this.rcdMult); Object.assign(r, x.dead ? { warn: 'No voltage — an RCD test needs the circuit live' } : { ms: x.ms, part: x.part, mult: this.rcdMult }); this.refresh(); }
-    else if (this.inst === 'rot') { const x = S.rotation(a, b, c); Object.assign(r, x.dead ? { warn: 'One or more probes on a dead conductor' } : { seq: x.seq, ok: x.ok }); }
+    const r = (this.reading = instrument(this.sim, this.inst, this.probes, { idn: this.rcdIdn || 30, mult: this.rcdMult }));
+    if (this.inst === 'rcd') this.refresh();
     this.mis?.onTest?.(r, this.probes.slice());
   }
   renderMeter(soft) {
