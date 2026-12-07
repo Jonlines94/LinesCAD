@@ -1,8 +1,8 @@
 {
-  "version": "0.17.0",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.17.0-portable.exe",
-  "sha256": "7d9000195151233ee3a9295a97c60bb1569a3d888fea5cea065cb41c403f88f6",
-  "size": 115527637,
+  "version": "0.19.0",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.19.0-portable.exe",
+  "sha256": "8f34209aec9d3ea3719d13a8bcfd3f10d3295c16b0f7ab34c9d82046a552e9d3",
+  "size": 115548354,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Missions now teach step by step: each step explains why, with \"Show me how\" for the clicks and commands, plus words to know. New House plan: draw your rooms and floors, drag equipment into each room, see cable runs and estimated Wi-Fi coverage. Lab browser tabs and realistic desktop PCs in 3D."
+  "notes": "Homelab: sit at a computer in 3D and use its own browser and terminal; draw rooms of any shape wall by wall with exact lengths; see the whole house in 3D with every device at its mounting height and the cable runs; tidy numbered cable management in 2D and 3D; about 25 new parts (switches, mesh Wi-Fi, NAS, cameras, doorbell, NVR, smart home & AV)."
 }
