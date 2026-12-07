@@ -1,11 +1,11 @@
 {
   "name": "linescad",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "LinesCAD \u2014 Fusion-style parametric CAD for 3D printing (Lines Dev Ltd)",
   "main": "main.js",
   "scripts": {
     "bundle": "node scripts/bundle.mjs",
-    "test": "node test/core.test.mjs && node test/electronics.test.mjs && node test/homelab.test.mjs && node test/missions.test.mjs && node test/house.test.mjs && node test/cabling.test.mjs && node test/scan.test.mjs",
+    "test": "node test/core.test.mjs && node test/electronics.test.mjs && node test/homelab.test.mjs && node test/missions.test.mjs && node test/house.test.mjs && node test/cabling.test.mjs && node test/scan.test.mjs && node test/jobs.test.mjs",
     "start": "node scripts/bundle.mjs --dev && electron .",
     "dist": "node scripts/bundle.mjs && electron-builder --win portable",
     "dist:signed": "node scripts/check-signing.mjs && npm run dist"

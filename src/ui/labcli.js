@@ -361,6 +361,7 @@ export class LabShell {
     if (!C) return `Failed to resolve "${tgt}".\nWARNING: No targets were specified, so 0 hosts scanned.`;
     const r = scan(this.net, S, cidr, this.H);
     if (!r.ok) return `nmap: ${r.why}`;
+    this.ev({ type: 'scan', cidr, found: r.rows.map((x) => x.key) });
     const name = { 22: 'ssh', 53: 'domain', 80: 'http', 443: 'https', 554: 'rtsp', 8000: 'http-alt', 631: 'ipp', 9100: 'jetdirect', 445: 'microsoft-ds', 3389: 'ms-wbt-server', 8006: 'wpl-analytics', 8080: 'http-proxy', 8123: 'polipo', 5000: 'upnp', 9443: 'tungsten-https', 1883: 'mqtt', 8008: 'http' };
     const out = [`Starting Nmap 7.94 ( simulated ) — ${r.count} address${r.count > 1 ? 'es' : ''}`];
     for (const x of r.rows) {
@@ -381,6 +382,7 @@ export class LabShell {
     if (!C) return `arp-scan: ${tgt}: invalid target`;
     const rows = segment(this.net, S, this.H).filter((x) => x.ip && C.has(x.ip));
     const dup = new Map(); for (const x of rows) dup.set(x.ip, (dup.get(x.ip) || 0) + 1);
+    this.ev({ type: 'scan', cidr, found: rows.map((x) => x.key), l2: true });
     return [`Interface: ${this.nic}, type: EN10MB, MAC: ${macOfH(S)}, IPv4: ${S.ip || '(none)'}`, `Starting arp-scan 1.10.0 (simulated) with ${2 ** (32 - C.pre)} hosts`,
       ...rows.map((x) => `${pad(x.ip, 16)}${pad(macOfH(x), 19)}${vendorOf(x.dev, x.wl)}${dup.get(x.ip) > 1 ? ' (DUP: 2)' : ''}`), '',
       `Ending arp-scan: ${2 ** (32 - C.pre)} hosts scanned. ${rows.length} responded`,
@@ -395,6 +397,7 @@ export class LabShell {
     const f = argv.filter((a, i) => i > 0 && !skip.has(i) && !a.startsWith('-')).join(' ');
     const t0 = (this._capT = (this._capT || 0) + 37);
     const pk = capture(this.net, S, t0, t0 + 300, this.H).filter((p) => matchFilter(p, f)).slice(0, n);
+    this.ev({ type: 'capture', found: [...new Set(pk.map((p) => p.from))] });
     const ts = (t) => { const s = 36000 + t; return `${String(Math.floor(s / 3600) % 24).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${(s % 60).toFixed(6).padStart(9, '0')}`; };
     return [`tcpdump: verbose output suppressed, use -v for full protocol decode`, `listening on ${this.nic}, link-type EN10MB (Ethernet), snapshot length 262144 bytes`,
       ...pk.map((p) => `${ts(p.t)} ${p.proto} ${p.src} > ${p.dst}: ${p.info}`), `${pk.length} packets captured`,

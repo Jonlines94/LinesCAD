@@ -44,6 +44,7 @@ export function installTools(E) {
     if (T.key !== key) { T.scan = {}; T.cap = { pk: [], t: 0, filter: '' }; T.find = {}; }
     T.key = key; T.which = which; T.box.hidden = false;
     if (this._desk?.id) { this._desk.front = 'tool'; this._desk.rect = null; this.deskTick(); }
+    if (which === 'find') { const S = this.toolHost(); if (S?.up) this.labEvent?.({ type: 'find', from: S.key, found: discover(this.net, S).map((c) => c.key) }); }
     this.toolRender();
   };
   P.closeTool = function () { const T = this._tool; if (!T) return; T.box.hidden = true; clearInterval(T.cap.timer); T.cap.timer = null; };
@@ -53,7 +54,7 @@ export function installTools(E) {
   P.toolRender = function () {
     const T = this._tool; if (!T || T.box.hidden) return;
     const S = this.toolHost();
-    T.head.replaceChildren(...Object.entries(TOOLS).map(([k, [g, l]]) => btn(`${g} ${l}`, () => { T.which = k; this.toolRender(); }, 'lab-tool-tab' + (T.which === k ? ' on' : ''))),
+    T.head.replaceChildren(...Object.entries(TOOLS).map(([k, [g, l]]) => btn(`${g} ${l}`, () => { T.which = k; if (k === 'find') { const S2 = this.toolHost(); if (S2?.up) this.labEvent?.({ type: 'find', from: S2.key, found: discover(this.net, S2).map((c) => c.key) }); } this.toolRender(); }, 'lab-tool-tab' + (T.which === k ? ' on' : ''))),
       el('span', { class: 'lab-tool-who', text: S ? `on ${S.name}${S.ip ? ` · ${S.ip}/${S.prefix}` : ' · no IP'}` : '' }),
       btn('✕', () => this.closeTool(), 'lab-x', 'Close'));
     T.body.replaceChildren();
@@ -69,7 +70,7 @@ export function installTools(E) {
     const go = () => {
       if (!parseCidr(st.range)) { this.app.toast('Type a range like 192.168.1.0/24', 'error'); return; }
       st.busy = true; st.res = null; this.toolRender();
-      clearTimeout(st.timer); st.timer = setTimeout(() => { st.busy = false; st.res = scan(this.net, this.toolHost(), st.range); this.toolRender(); }, 700);
+      clearTimeout(st.timer); st.timer = setTimeout(() => { st.busy = false; const S2 = this.toolHost(); st.res = scan(this.net, S2, st.range); this.labEvent?.({ type: 'scan', from: S2?.key, cidr: st.range, found: st.res.ok ? st.res.rows.map((x) => x.key) : [] }); this.toolRender(); }, 700);
     };
     range.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     const box = el('div', { class: 'lab-tool-col' }, el('div', { class: 'lab-tool-bar' }, el('span', { text: 'IP range' }), range, btn(st.busy ? 'Scanning…' : '▶ Start', go, 'primary'), btn('This subnet', () => { st.range = subnetOf(S); this.toolRender(); }, '', 'The subnet this computer is on')));
@@ -102,7 +103,7 @@ export function installTools(E) {
       if (st.pk.length > 2000) st.pk.splice(0, st.pk.length - 2000);
       if (T2.which === 'cap') this.capRows();
     };
-    const toggle = () => { if (st.timer) { clearInterval(st.timer); st.timer = null; } else { st.timer = setInterval(tick, 1000); for (let i = 0; i < 3; i++) tick(); } this.toolRender(); };
+    const toggle = () => { if (st.timer) { clearInterval(st.timer); st.timer = null; } else { st.timer = setInterval(tick, 1000); for (let i = 0; i < 3; i++) tick(); this.labEvent?.({ type: 'capture', from: S.key, found: [...new Set(st.pk.map((p) => p.from))] }); } this.toolRender(); };
     const f = input(st.filter, 'Display filter: arp · dhcp · onvif · mdns · ip.addr == 192.168.1.64');
     f.addEventListener('input', () => { st.filter = f.value; this.capRows(); });
     const list = el('div', { class: 'lab-tool-scroll' }), detail = el('div', { class: 'lab-tool-detail' });
@@ -133,7 +134,7 @@ export function installTools(E) {
   // ---------------------------------------------------------------- Device Finder
   P.tool_find = function (S, T) {
     const st = T.find, list = discover(this.net, S);
-    const box = el('div', { class: 'lab-tool-col' }, el('div', { class: 'lab-tool-bar' }, btn('⟳ Refresh', () => this.toolRender(), 'primary'), el('span', { class: 'lab-tool-note', text: `${list.length} camera${list.length === 1 ? '' : 's'} / NVR${list.length === 1 ? '' : 's'} found on this segment (layer-2 multicast — works across subnets)` })));
+    const box = el('div', { class: 'lab-tool-col' }, el('div', { class: 'lab-tool-bar' }, btn('⟳ Refresh', () => { this.labEvent?.({ type: 'find', from: S.key, found: discover(this.net, S).map((c) => c.key) }); this.toolRender(); }, 'primary'), el('span', { class: 'lab-tool-note', text: `${list.length} camera${list.length === 1 ? '' : 's'} / NVR${list.length === 1 ? '' : 's'} found on this segment (layer-2 multicast — works across subnets)` })));
     const t = el('table', { class: 'lab-tool-t' }, el('tr', {}, ...['Status', 'Model', 'IPv4 address', 'Mask', 'Gateway', 'Port', 'MAC address', 'Firmware'].map((h) => el('th', { text: h }))));
     for (const c of list) {
       const tr = el('tr', { class: (st.sel === c.key ? 'sel' : '') + (c.activated ? '' : ' warn') }, el('td', { text: c.activated ? 'Active' : 'Inactive' }), el('td', { text: c.model }), el('td', { text: c.ip + (c.sameNet ? '' : ' ⚠') }), el('td', { text: `/${c.prefix}` }), el('td', { text: c.gw || '0.0.0.0' }), el('td', { text: '8000' }), el('td', { class: 'mono', text: c.mac }), el('td', { text: c.fw }));
@@ -147,7 +148,7 @@ export function installTools(E) {
       if (!c.activated) {
         const a = input('', 'New password', 'password'), b = input('', 'Confirm password', 'password'), note = el('p', { class: 'lab-tool-note', text: 'This camera is not activated. Set a strong admin password (8+ characters, letters and numbers) — note it down for the customer.' });
         a.addEventListener('input', () => { const p = passwordProblem(a.value); note.textContent = a.value ? (p ? `Weak — ${p}` : 'Strong ✓') : note.textContent; note.className = 'lab-tool-note ' + (a.value ? (p ? 'bad' : 'good') : ''); });
-        pane.append(el('label', {}, el('span', { text: 'Admin password' }), a), el('label', {}, el('span', { text: 'Confirm' }), b), note, btn('Activate', () => this.toolDo(() => { if (a.value !== b.value) throw new Error('The passwords do not match'); activate(c.dev, a.value); this.app.toast(`${c.name} activated`); }), 'primary'));
+        pane.append(el('label', {}, el('span', { text: 'Admin password' }), a), el('label', {}, el('span', { text: 'Confirm' }), b), note, btn('Activate', () => this.toolDo(() => { if (a.value !== b.value) throw new Error('The passwords do not match'); activate(c.dev, a.value); this.labEvent?.({ type: 'activate', from: S.key, to: c.key }); this.app.toast(`${c.name} activated`); }), 'primary'));
       } else {
         const f = st.form?.key === c.key ? st.form : (st.form = { key: c.key, dhcp: c.dhcp, ip: c.ip, prefix: c.prefix, gw: c.gw || (S.gw ?? ''), pw: '' });
         const ip = input(f.ip, '192.168.1.64'), pre = input(f.prefix, '24'), gw = input(f.gw, S.gw || '192.168.1.1'), pw = input('', 'Admin password', 'password'), dh = stop(el('input', { type: 'checkbox', checked: f.dhcp || null }));

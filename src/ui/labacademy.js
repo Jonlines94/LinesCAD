@@ -14,7 +14,8 @@ import { MISSIONS, missionById, evalMission, startMission, loadProgress, savePro
 const stop = (inp) => { inp.addEventListener('keydown', (e) => e.stopPropagation()); return inp; };
 const btn = (text, onClick, cls = '', title = '') => { const b = el('button', { class: cls, text, title }); b.addEventListener('click', (e) => { e.stopPropagation(); onClick(e); }); return b; };
 const sel = (opts, value, onChange) => { const s = el('select', {}); for (const [k, l] of opts) s.append(el('option', { value: k, text: l, selected: String(k) === String(value ?? '') ? true : null })); s.addEventListener('change', () => onChange(s.value)); return stop(s); };
-const LEVEL = ['', 'Beginner', 'Intermediate', 'Advanced'];
+const LEVEL = ['', 'Beginner', 'Intermediate', 'Advanced', 'Professional'];
+const JOB_LEVEL = ['', 'Apprentice', 'Installer', 'Senior installer', 'Professional'];
 const ROOM_NAME = { bedroom: 'bedroom', living: 'living room', office: 'office', cupboard: 'cupboard', loft: 'loft', garage: 'garage' };
 const bar = (f, cls = '') => el('div', { class: 'aw-bar ' + cls }, el('div', { style: `width:${Math.max(0, Math.min(100, f * 100)).toFixed(1)}%` }));
 
@@ -79,7 +80,7 @@ export function installAcademy(E) {
     st = st || (net.mission ? evalMission(net, this._labLog || []) : null);
     if (st && M.view !== 'list') {
       const m = st.m;
-      B.append(el('div', { class: 'lab-mis-crumb' }, btn('‹ All missions', () => { M.view = 'list'; this.misRender(); }, 'lab-link'), el('span', { class: `lab-pill ${m.kind}`, text: m.kind === 'fix' ? 'Break / fix' : m.kind === 'challenge' ? `Challenge · ${LEVEL[m.level]}` : LEVEL[m.level] })));
+      B.append(el('div', { class: 'lab-mis-crumb' }, btn('‹ All missions', () => { M.view = 'list'; this.misRender(); }, 'lab-link'), el('span', { class: `lab-pill ${m.kind}`, text: m.kind === 'fix' ? 'Break / fix' : m.kind === 'challenge' ? `Challenge · ${LEVEL[m.level]}` : m.kind === 'job' ? `On site · ${JOB_LEVEL[m.level]}` : LEVEL[m.level] })));
       B.append(el('h3', { text: m.title }), el('p', { class: 'lab-mis-brief', text: m.brief }));
       if (m.intro) {
         // the intro is open until the first step is done, then folds away (click to read again)
@@ -131,16 +132,16 @@ export function installAcademy(E) {
       return;
     }
     // list
-    B.append(el('p', { class: 'lab-mis-brief', text: 'Learn by building: each mission sets up a lab in the drawing and checks your work live. Use the properties panel, the terminal and the browser just like real kit.' }));
+    B.append(el('p', { class: 'lab-mis-brief', text: 'Learn by building: each mission sets up a lab in the drawing and checks your work live. Use the properties panel, the terminal and the browser just like real kit. Installer jobs put you on site at a customer\'s house or office, from your first call-out to a full new-build.' }));
     if (net.mission) B.append(el('div', { class: 'el-actions' }, btn(`Continue: ${missionById(net.mission.id)?.title}`, () => { M.view = 'mission'; this.misRender(); }, 'primary')));
-    const groups = [['Lessons', MISSIONS.filter((m) => m.kind === 'lesson')], ['Break / fix', MISSIONS.filter((m) => m.kind === 'fix')], ['Budget challenges (3D rack)', MISSIONS.filter((m) => m.kind === 'challenge')]];
+    const groups = [['Lessons', MISSIONS.filter((m) => m.kind === 'lesson')], ['Break / fix', MISSIONS.filter((m) => m.kind === 'fix')], ['Budget challenges (3D rack)', MISSIONS.filter((m) => m.kind === 'challenge')], ...[1, 2, 3, 4].map((lv) => [`Installer jobs — ${JOB_LEVEL[lv]}`, MISSIONS.filter((m) => m.kind === 'job' && m.level === lv)])];
     const starsOf = loadProgress().stars || {};
     for (const [title, list] of groups) {
       B.append(el('h4', { text: title }));
       for (const m of list) {
         const it = el('button', { class: 'lab-mis-item' + (done[m.id] ? ' done' : '') + (net.mission?.id === m.id ? ' on' : '') },
           el('span', { class: 'st', text: done[m.id] ? '✓' : '' }),
-          el('span', { class: 'tt' }, el('b', { text: m.title }), el('small', { text: m.budget ? `${LEVEL[m.level]} · £${m.budget} budget · ${ROOM_NAME[m.room] || ''}` : `${LEVEL[m.level]} · ${m.goals.length} goals` })),
+          el('span', { class: 'tt' }, el('b', { text: m.title }), el('small', { text: m.budget ? `${LEVEL[m.level]} · £${m.budget} budget · ${ROOM_NAME[m.room] || ''}` : `${m.kind === 'job' ? 'On site' : LEVEL[m.level]} · ${m.goals.length} steps` })),
           m.stretch ? el('span', { class: 'xp stars', text: '★'.repeat(starsOf[m.id] || 0) + '☆'.repeat(3 - (starsOf[m.id] || 0)) }) : el('span', { class: 'xp', text: `${m.xp} XP` }));
         it.addEventListener('click', () => this.startMission(m.id));
         B.append(it);
@@ -450,14 +451,14 @@ const PAGES = {
     const pw = () => stop(el('input', { type: 'password', placeholder: 'Password' }));
     if (needsActivation(d)) {
       const a = pw(), b = stop(el('input', { type: 'password', placeholder: 'Confirm password' })), hint = el('p', { class: 'wnote', text: 'At least 8 characters, letters and numbers. Write it down — the customer will need it, and a forgotten camera password means a factory reset.' });
-      const go = () => this.webDo(() => { if (a.value !== b.value) throw new Error('The passwords do not match'); activate(d, a.value); (W.camAuth ||= new Set()).add(d.id); });
+      const go = () => this.webDo(() => { if (a.value !== b.value) throw new Error('The passwords do not match'); activate(d, a.value); (W.camAuth ||= new Set()).add(d.id); this.labEvent({ type: 'activate', from: W.client, to: T.key }); });
       b.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
       a.addEventListener('input', () => { const p = passwordProblem(a.value); hint.textContent = a.value ? (p ? `Weak — ${p}` : 'Strong password ✓') : hint.textContent; hint.className = 'wnote ' + (a.value ? (p ? 'bad' : 'good') : ''); });
       root.append(card('Activation', el('p', { text: 'This device is not activated. Create the admin password to activate it.' }), el('label', { class: 'wf' }, el('span', { text: 'User name' }), el('input', { type: 'text', value: 'admin', disabled: true })), el('label', { class: 'wf' }, el('span', { text: 'Password' }), a), el('label', { class: 'wf' }, el('span', { text: 'Confirm' }), b), hint, el('div', { class: 'wbar' }, btn('Activate', go, 'wbtn primary'))));
       return root;
     }
     if (!(W.camAuth ||= new Set()).has(d.id)) {
-      const a = pw(), go = () => { if (!checkPassword(d, a.value)) { this.app.toast('Wrong user name or password', 'error'); return; } W.camAuth.add(d.id); this.webRender(); };
+      const a = pw(), go = () => { if (!checkPassword(d, a.value)) { this.app.toast('Wrong user name or password', 'error'); return; } W.camAuth.add(d.id); this.labEvent({ type: 'camlogin', from: W.client, to: T.key }); this.webRender(); };
       a.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
       root.append(card('Sign in', el('div', { class: 'wlogin' }, el('input', { type: 'text', value: 'admin', disabled: true }), a, btn('Login', go, 'wbtn primary'))));
       return root;

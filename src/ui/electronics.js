@@ -901,6 +901,7 @@ export class Electronics {
     this.app.modal('Cables', box, [{ label: 'Close', primary: true }]);
   }
   showIssues() {
+    this.labEvent?.({ type: 'check' });
     const iss = this.tab === 'network' ? this.allIssues() : [...(this.simResult().warnings || []), ...circuitIssues(this.circ)];
     this.sel.clear(); this.refresh();
     const n = iss.filter((i) => i.level !== 'info').length;
@@ -1005,6 +1006,7 @@ export class Electronics {
         this.traceA = null;
         if (!path) { this.trace = null; this.app.toast(`No forwarding path from ${A.name} to ${B.name}`, 'error'); this.render(); return; }
         this.trace = path;
+        this.labEvent?.({ type: 'trace', from: A.id, to: B.id });
         const names = path.devs.map((id) => this.net.devices.find((d) => d.id === id).name);
         const bn = isFinite(path.bottleneck) ? ` · ${fmtSpeed(path.bottleneck)}b/s max` : '';
         const bad = path.notes.some((n) => /no |cannot|not |does not|different VLAN/.test(n));

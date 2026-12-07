@@ -75,7 +75,7 @@ const SOLVE = {
   'fix-full'(net) { for (const x of L.hardware(dev(net, 'nas')).disks) if (x.type === 'hdd') x.gb = 4000; },
 };
 
-for (const m of M.MISSIONS) {
+for (const m of M.MISSIONS.filter((x) => x.kind !== 'job')) { // installer jobs: test/jobs.test.mjs
   const net = { devices: [], links: [] }, log = [];
   M.startMission(net, m.id);
   let st = M.evalMission(net, log);

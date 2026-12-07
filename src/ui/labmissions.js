@@ -7,12 +7,13 @@ import { OSES, APPS, apps, osOf, isOn, addWorkload, storage, resources, upsLoad,
 import { hosts, reach, resolve, labAutoAddress, labNetIssues, parseForwards } from './labnet.js';
 import { labTotals, isComputer, CPUS, RACKS } from './homelab.js';
 import { steady, bootPlan, envOf } from './labthermal.js';
+import { JOBS } from './labjobs.js';
 
 // ================================================================ builder
 let k = 0;
 const id = (p) => `${p}${Date.now().toString(36)}${(k++).toString(36)}`;
 export function builder(net) {
-  net.devices = []; net.links = []; delete net.rack; delete net.mission;
+  net.devices = []; net.links = []; delete net.rack; delete net.mission; delete net.house;
   const D = (type, name, x, y, extra = {}) => { const d = { id: id('d'), type, name, x, y, ...extra }; if (spec(d).l3 && !d.ip) { d.ip = spec(d).ip; d.prefix = 24; } net.devices.push(d); return d; };
   const L = (a, b, extra = {}) => {
     const media = extra.media || ((spec(a).wan || spec(b).wan) ? 'os2' : (!a.ports && !spec(a).ports) || (!spec(b).ports) ? 'wifi' : 'cat6');
@@ -445,7 +446,7 @@ const CHALLENGES = [
     learn: 'In a closed space the air temperature climbs with every watt: an efficient lab is also a cooler, quieter and longer-on-battery lab.',
   },
 ];
-MISSIONS.push(...CHALLENGES);
+MISSIONS.push(...CHALLENGES, ...JOBS);
 export const missionById = (id) => MISSIONS.find((m) => m.id === id);
 
 // state of the active mission: [{text, ok}] + complete
@@ -474,7 +475,7 @@ export function startMission(net, id) {
 
 // ================================================================ progress (per viewer)
 const KEY = 'linescad.labProgress';
-export const LEVELS = [[0, 'Newcomer'], [300, 'Tinkerer'], [700, 'Homelabber'], [1200, 'Sysadmin'], [1800, 'Architect']];
+export const LEVELS = [[0, 'Newcomer'], [300, 'Tinkerer'], [700, 'Homelabber'], [1200, 'Sysadmin'], [1800, 'Installer'], [2700, 'Senior installer'], [3800, 'Lead engineer'], [5000, 'Architect']];
 export function loadProgress() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return {}; } }
 export function saveProgress(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage off: progress lasts for this session only */ } }
 // a challenge's XP grows with its best star rating (1★ 60 %, 2★ 80 %, 3★ 100 %)
