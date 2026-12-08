@@ -43,7 +43,7 @@ function dolPanel(b, o = {}) {
   const { P, W } = b;
   const c = b.cab('ENC1', 0, 0, 600, 600);
   const sup = P('supply', 'SUP', -480, -250, o.sup || {});
-  const [q0, q1, f1] = b.row(c.rails[0], -236, [['isolator', 'Q0', { poles: 4, In: 63 }], ['mpcb', 'Q1', { range: '4-6.3', ie: 5 }, 4], ['mcb', 'F1', { curve: 'C', In: 2, poles: 1 }, 4]]);
+  const [q0, q1, f1] = b.row(c.rails[0], -220, [['isolator', 'Q0', { poles: 4, In: 63 }], ['mpcb', 'Q1', { range: '4-6.3', ie: 5 }, 4], ['mcb', 'F1', { curve: 'C', In: 2, poles: 1 }, 4]]);
   const k1 = P('contactor', 'K1', 40, c.rails[0], { amps: 9, coil: '230 V AC' });
   const f2 = P('olr', 'F2', 40, c.rails[0] + 60, { range: '4-6', ie: 4.6, ...(o.olr || {}) });
   const x1 = P('tstrip', 'X1', 140, c.rails[1], { ways: 6 });
@@ -346,7 +346,7 @@ M.push({
   setup() {
     const b = builder(), c = b.cu('CU1', 0, 0, 480, 260);
     const sup = b.P('supply', 'SUP', -520, -60, { phases: 1 });
-    const [q0, r1, f1, f2, r2, f3, f4] = b.row(c.rail - 30, -216, [['isolator', 'Q0', { poles: 2, In: 100 }], ['rcd', 'RCD1', { In: 63 }, 6], ['mcb', 'F1', { In: 6 }], ['mcb', 'F2', { In: 20 }], ['rcd', 'RCD2', { In: 63 }, 6], ['mcb', 'F3', { In: 6 }], ['mcb', 'F4', { In: 20 }]]);
+    const [q0, r1, f1, f2, r2, f3, f4] = b.row(c.rail, -216, [['isolator', 'Q0', { poles: 2, In: 100 }], ['rcd', 'RCD1', { In: 63 }, 6], ['mcb', 'F1', { In: 6 }], ['mcb', 'F2', { In: 20 }], ['rcd', 'RCD2', { In: 63 }, 6], ['mcb', 'F3', { In: 6 }], ['mcb', 'F4', { In: 20 }]]);
     const n1 = b.P('nbar', 'NB1', -110, 90, {}), n2 = b.P('nbar', 'NB2', 60, 90, {}), eb = b.P('ebar', 'EB1', 170, -110, {});
     const e1 = b.P('lights', 'E1', 420, -200, { n: 8, w: 8, cable: 1.5, len: 15, what: 'Lights upstairs' }), s1 = b.P('socket', 'SKT1', 420, -70, { kw: 1.5, cable: 2.5, len: 18 });
     const e2 = b.P('lights', 'E2', 420, 70, { n: 8, w: 8, cable: 1.5, len: 12 }), s2 = b.P('socket', 'SKT2', 420, 200, { kw: 1.5, cable: 2.5, len: 14 });

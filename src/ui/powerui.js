@@ -6,6 +6,7 @@
 import { el, isTrackpadPan } from './forms.js';
 import { icon } from './icons.js';
 import { PTYPES, CATALOG, catalogTree, countTree, makePart, sizeOf, termsOf, termPos, WIRE_MM2, WIRE_IZ, WIRE_COLS, M as MOD, coilOf, PV_MODULES } from './powerparts.js';
+import { isDin, mountProblem, freeSlot, railNear, onRail } from './panelmount.js';
 import { PowerSim, powerIssues, plcCompile, operatePart, instrument } from './powersim.js';
 import { installPowerMissions } from './powermisui.js';
 import { installCabinet3D } from './cab3d.js';
@@ -206,7 +207,7 @@ export class PowerUI {
 
   renderHint() {
     let h;
-    if (this.place) h = `Click to place ${this.place.entry.label} · DIN devices snap onto rails · Shift keeps placing · Esc cancels`;
+    if (this.place) h = `Click to place ${this.place.entry.label} · DIN devices only clip onto DIN rails (red = will not fit) · Shift keeps placing · Esc cancels`;
     else if (this.wiring) h = 'Click the terminal to wire to · Esc cancels';
     else if (this.tool === 'wire') h = 'Click a terminal to start a wire';
     else if (this.tool === 'meter') h = INSTRUMENTS[this.inst].hint;
@@ -270,8 +271,8 @@ export class PowerUI {
     return Ea ? path : path.reverse();
   }
   // snapping: DIN parts onto rails at half-module pitch; overload relays plug under contactors; combs onto breaker tops
-  snapPart(p, x, y) {
-    const T = PTYPES[p.type], { w } = sizeOf(p), others = this.doc.parts.filter((q) => q !== p && !this.sel.has(q.id));
+  snapPart(p, x, y, skip = this.drag?.kind === 'move' ? this.drag.ids : new Set()) {
+    const T = PTYPES[p.type], { w } = sizeOf(p), others = this.doc.parts.filter((q) => q !== p && !skip.has(q.id));
     if (p.type === 'olr') { const c = others.find((q) => q.type === 'contactor' && Math.abs(q.x - x) < 25 && y - q.y > 25 && y - q.y < 100); if (c) return [c.x, c.y + 60]; }
     if (p.type === 'comb') {
       const tops = []; for (const q of others) if (['mcb', 'rcbo', 'rcd', 'isolator', 'fuse', 'spd'].includes(q.type)) for (const [n, tx, ty] of termsOf(q)) if (ty < 0 && !/N/.test(n)) tops.push([q.x + tx, q.y + ty]);
@@ -280,8 +281,9 @@ export class PowerUI {
       if (best) return [best[1], best[2]];
     }
     if (T.mount === 'din') {
-      const rail = others.find((q) => q.type === 'rail' && Math.abs(q.y - y) < 30 && x > q.x - q.len / 2 - 10 && x < q.x + q.len / 2 + 10);
-      if (rail) { const x0 = rail.x - rail.len / 2; return [x0 + Math.round((x - w / 2 - x0) / (MOD / 4)) * (MOD / 4) + w / 2, rail.y]; }
+      // DIN devices only clip onto a rail: the nearest free slot on the rail under the pointer
+      const rail = railNear(others, p, x, y);
+      if (rail) { const sx = freeSlot(others, rail, p, x); if (sx !== null) return [sx, rail.y]; const x0 = rail.x - rail.len / 2; return [x0 + Math.round((x - w / 2 - x0) / (MOD / 4)) * (MOD / 4) + w / 2, rail.y]; }
     }
     const g = p.type === 'encl' ? 10 : 2.5;
     return [Math.round(x / g) * g, Math.round(y / g) * g];
@@ -315,7 +317,9 @@ export class PowerUI {
     }
     if (this.place && this.mouse) {
       const p = { ...makePart(this.place.entry, 0, 0), id: 'ghost', name: '…' }; const [x, y] = this.snapPart(p, this.mouse[0], this.mouse[1]); p.x = x; p.y = y;
-      over += `<g opacity=".6" pointer-events="none" transform="translate(${x} ${y})">${partSvg(p, {}, { real, T })}</g>`;
+      const bad = mountProblem(doc.parts, p), { w: gw, h: gh } = sizeOf(p);
+      over += `<g opacity=".6" pointer-events="none" transform="translate(${x} ${y})">${partSvg(p, {}, { real, T })}${bad ? `<rect x="${-gw / 2 - 1}" y="${-gh / 2 - 1}" width="${gw + 2}" height="${gh + 2}" fill="#e0302a" fill-opacity=".25" stroke="#e0302a" stroke-width="1.2" stroke-dasharray="3 2"/>` : ''}</g>`;
+      this._ghostBad = bad;
     }
     if (this.tool === 'meter') this.probes.forEach((k, i) => { const [pid, tn] = k.split('|'); const q = this.byId(pid); const pos = q && termPos(q, tn); if (pos) over += `<g pointer-events="none"><circle cx="${pos[0]}" cy="${pos[1]}" r="4" fill="none" stroke="${['#e0302a', '#1d1f22', '#2366c9'][i]}" stroke-width="1.6"/><path d="M${pos[0]} ${pos[1]} l12 -18" stroke="${['#e0302a', '#1d1f22', '#2366c9'][i]}" stroke-width="2.4" stroke-linecap="round"/><text x="${pos[0] + 14}" y="${pos[1] - 19}" font-size="5" font-weight="800" fill="${['#e0302a', '#1d1f22', '#2366c9'][i]}">${['A', 'B', 'C'][i]}</text></g>`; });
     if (this.clampWire) { const w = doc.wires.find((x) => x.id === this.clampWire), pts = w && this.wirePts(w, doc.wires.indexOf(w)); if (pts) { const m = pts[Math.floor(pts.length / 2) - 1], n = pts[Math.floor(pts.length / 2)]; const cx = (m[0] + n[0]) / 2, cy = (m[1] + n[1]) / 2; over += `<g pointer-events="none"><circle cx="${cx}" cy="${cy}" r="9" fill="none" stroke="#f2c21b" stroke-width="3"/><circle cx="${cx}" cy="${cy}" r="9" fill="none" stroke="#222" stroke-width=".6"/></g>`; } }
@@ -378,7 +382,7 @@ export class PowerUI {
       if (e.shiftKey) { if (this.sel.has(id)) this.sel.delete(id); else this.sel.add(id); }
       else if (!this.sel.has(id)) this.sel = new Set([id]);
       // dragging an enclosure carries everything inside it
-      const ids = new Set(this.sel); if (p.type === 'encl') for (const q of this.doc.parts) if (Math.abs(q.x - p.x) < p.ew / 2 && Math.abs(q.y - p.y) < p.eh / 2) ids.add(q.id);
+      const ids = this.carried(this.sel, p);
       this.drag = { kind: 'move', id, ids, start: w, orig: new Map([...ids].map((k) => { const q = this.byId(k); return [k, q ? [q.x, q.y] : null]; })), moved: false };
       this.svg.setPointerCapture(e.pointerId); this.render(); this.renderProps(); this.app.renderRibbon(); return;
     }
@@ -409,7 +413,7 @@ export class PowerUI {
     const d = this.drag; this.drag = null;
     try { this.svg.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
     if (d?.kind === 'op') { this.operate(d.id, d.op, false); return; }
-    if (d?.kind === 'move') { if (d.moved) this.commit(); return; }
+    if (d?.kind === 'move') { if (d.moved && !this.revertIfLoose(d.orig)) this.commit(); return; }
     if (d?.kind === 'pan' && d.click && this.sel.size) { this.sel.clear(); this.render(); this.renderProps(); this.app.renderRibbon(); return; }
     if (this.band) {
       const v = this.view, b = this.band, x0 = (Math.min(b.a[0], b.b[0]) - v.x) / v.k, x1 = (Math.max(b.a[0], b.b[0]) - v.x) / v.k, y0 = (Math.min(b.a[1], b.b[1]) - v.y) / v.k, y1 = (Math.max(b.a[1], b.b[1]) - v.y) / v.k;
@@ -449,8 +453,9 @@ export class PowerUI {
     if (e.ctrlKey || e.metaKey) return false;
     if (e.key.startsWith('Arrow') && this.sel.size) {
       const st = e.shiftKey ? 1 : MOD / 2, dx = { ArrowLeft: -st, ArrowRight: st }[e.key] || 0, dy = { ArrowUp: -st, ArrowDown: st }[e.key] || 0;
-      for (const id of this.sel) { const p = this.byId(id); if (p) { p.x += dx; p.y += dy; } }
-      this.commit(); return true;
+      const orig = new Map([...this.carried(this.sel)].map((id) => { const p = this.byId(id); return [id, p ? [p.x, p.y] : null]; }));
+      for (const [id, o] of orig) { const p = this.byId(id); if (p && o) { p.x += dx; p.y += dy; } }
+      if (!this.revertIfLoose(orig)) this.commit(); return true;
     }
     if (e.key === 'F6' || k === 'f') { this.fit(); return true; }
     if (e.key === 'F5') { e.preventDefault(); this.setLive(!this.liveOn); return true; }
@@ -470,6 +475,29 @@ export class PowerUI {
 
   // ------------------------------------------------------------ edits
   nextName(prefix) { const used = new Set(this.doc.parts.map((p) => p.name)); for (let i = 1; ; i++) if (!used.has(`${prefix}${i}`)) return `${prefix}${i}`; }
+  // what moves with a selection: everything in a moved enclosure, the devices clipped on a moved rail,
+  // the overload relay under a moved contactor
+  carried(sel, lead) {
+    const ids = new Set(sel), parts = this.doc.parts;
+    for (const id of [...ids]) {
+      const p = this.byId(id); if (!p) continue;
+      if (p.type === 'encl') for (const q of parts) if (Math.abs(q.x - p.x) < p.ew / 2 && Math.abs(q.y - p.y) < p.eh / 2) ids.add(q.id);
+      if (p.type === 'rail') for (const q of onRail(parts, p)) ids.add(q.id);
+    }
+    for (const id of [...ids]) { const p = this.byId(id); if (p?.type === 'contactor') for (const q of parts) if (q.type === 'olr' && Math.abs(q.x - p.x) < 1 && Math.abs(q.y - p.y - 60) < 1) ids.add(q.id); }
+    if (lead) ids.add(lead.id);
+    return ids;
+  }
+  // after a move: DIN devices must still be on a rail with room; otherwise put everything back
+  revertIfLoose(orig) {
+    const parts = this.doc.parts;
+    for (const [id] of orig) {
+      const p = this.byId(id); if (!p || !isDin(p)) continue;
+      const why = mountProblem(parts, p);
+      if (why) { for (const [k, o] of orig) { const q = this.byId(k); if (q && o) { q.x = o[0]; q.y = o[1]; } } this.app.toast(why, 'warn'); this.render(); return true; }
+    }
+    return false;
+  }
   addPart(entry, x, y, extra = {}) {
     const p = makePart(entry, x, y); p.id = nid('p'); p.name = this.nextName(PTYPES[p.type].prefix); Object.assign(p, extra);
     const [sx, sy] = this.snapPart(p, x, y); p.x = sx; p.y = sy;
@@ -489,8 +517,11 @@ export class PowerUI {
   }
   placeAt(w, keep) {
     const p = this.addPart(this.place.entry, w[0], w[1]);
+    const why = mountProblem(this.doc.parts, p);
+    if (why) { this.doc.parts.splice(this.doc.parts.indexOf(p), 1); this.app.toast(why, 'warn'); this.render(); return null; }
     if (!keep) { this.place = null; this.renderLib(); }
     this.sel = new Set([p.id]); this.commit(); this.app.renderRibbon();
+    return p;
   }
   newWireCol(p, t) {
     if (this.wireCol !== 'auto') return this.wireCol;
@@ -525,7 +556,19 @@ export class PowerUI {
   }
   duplicate() {
     const map = new Map(), out = new Set();
-    for (const id of this.sel) { const p = this.byId(id); if (!p) continue; const q = clone(p); q.id = nid('p'); q.name = this.nextName(PTYPES[q.type].prefix); q.y += sizeOf(p).h + 20; this.doc.parts.push(q); map.set(p.id, q.id); out.add(q.id); }
+    let full = null;
+    for (const id of this.sel) {
+      const p = this.byId(id); if (!p) continue; const q = clone(p); q.id = nid('p'); q.name = this.nextName(PTYPES[q.type].prefix);
+      if (isDin(p)) {
+        // a DIN copy goes in the next free space on the same rail (riders cannot be copied on their own)
+        const rail = railNear(this.doc.parts, p, p.x, p.y, 1), sx = rail && !['olr', 'comb'].includes(p.type) ? freeSlot(this.doc.parts, rail, q, p.x + sizeOf(p).w) : null;
+        if (sx === null) { full = `No room on the DIN rail for a copy of ${p.name}`; continue; }
+        q.x = sx;
+      } else q.y += sizeOf(p).h + 20;
+      this.doc.parts.push(q); map.set(p.id, q.id); out.add(q.id);
+    }
+    if (full) this.app.toast(full, 'warn');
+    if (!out.size) return;
     for (const w of [...this.doc.wires]) if (map.has(w.a.p) && map.has(w.b.p)) { const q = clone(w); q.id = nid('w'); q.a.p = map.get(w.a.p); q.b.p = map.get(w.b.p); this.doc.wires.push(q); }
     this.sel = out; this.commit();
   }
@@ -798,9 +841,9 @@ export function examplePanel() {
   P('duct', 'D4', -245, 0, { dir: 'vertical', len: 500, size: 40 }); P('duct', 'D5', 245, 0, { dir: 'vertical', len: 500, size: 40 });
   P('rail', 'RL1', 0, -120, { len: 420 }); P('rail', 'RL2', 0, 110, { len: 420 });
   const sup = P('supply', 'SUP1', -480, -250, {});
-  const q0 = P('isolator', 'Q0', -200, -120, { poles: 4, In: 63 });
-  const q1 = P('mpcb', 'Q1', -130, -120, { range: '4-6.3', ie: 5 });
-  const f1 = P('mcb', 'F1', -80, -120, { curve: 'C', In: 2, poles: 1 });
+  const q0 = P('isolator', 'Q0', -170, -120, { poles: 4, In: 63 });
+  const q1 = P('mpcb', 'Q1', -105, -120, { range: '4-6.3', ie: 5 });
+  const f1 = P('mcb', 'F1', -65, -120, { curve: 'C', In: 2, poles: 1 });
   const k1 = P('contactor', 'K1', 40, -120, { amps: 9, coil: '230 V AC' });
   const f2 = P('olr', 'F2', 40, -60, { range: '4-6', ie: 4.6 });
   const x1 = P('tstrip', 'X1', 120, 110, { ways: 6 });

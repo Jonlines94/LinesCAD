@@ -39,7 +39,8 @@ panel to resize it (double-click the edge to reset).
   and batteries), protection (MCB, RCD, RCBO, MCCB, fuses, motor breakers, overload relays),
   control (contactors, relays, timers, push buttons, E-stops), loads and meters. Live simulation
   with trips, fault finding and a test-instrument mode; 3D cabinet view with a working door and
-  clickable devices; **Missions** for 19 guided tasks (~2 h).
+  clickable devices, and a Build mode to fit parts in 3D (DIN devices only clip onto DIN rails,
+  in 2D and 3D); **Missions** for 19 guided tasks (~2 h).
 - **Calculators** (23): tiles, paint, flooring, plasterboard, stud walls, concrete, cutting list,
   budget, beam deflection, bolt torque, bearing life, ISO 286 fits, motor gearing, thermal
   expansion, cable size, voltage drop, Ohm's law, LED resistor, subnets, VLAN plans, PoE budget,

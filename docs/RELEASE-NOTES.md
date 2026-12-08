@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.21.3 — build cabinets in 3D, DIN devices only on DIN rails
+
+- **3D cabinet: Build mode.** Open Power → 3D cabinet → 🔧 Build. Pick a part in the tree on the
+  left and click in the cabinet to fit it. Start with an enclosure (it comes with DIN rails and
+  duct); an empty view says how. While you place a DIN device the rails light green and a ghost
+  shows where it will go (red = will not fit, with the reason). Plate devices go on clear mounting
+  plate (not over a rail or another device); door devices go on the door once it is closed; field
+  devices (supplies, loads) stay in the 2D drawing. Drag a device to move it (onto another rail
+  too), click to select, Delete removes. 👆 Operate brings back the old click-to-operate view.
+- **DIN devices only clip onto DIN rails**, in 2D and 3D: on a rail, wholly within its length, never
+  overlapping another device. Placing snaps to the nearest free space on the rail under the
+  pointer; off a rail, hanging off the end, on top of another device or on a full rail is refused
+  with a message, and a move or arrow-key nudge that leaves a rail is put back. An overload relay
+  still plugs in under a contactor, and a comb busbar still sits on breaker tops.
+- Ctrl+D copies a DIN device into the next free space on its rail. Dragging a rail carries the
+  devices clipped to it; dragging a contactor carries its overload relay.
+- 3D outlines: yellow round the selection, red round any DIN device not on a rail (older drawings).
+- Fixed panels that broke the rule: the split-load mission's devices sat 30 mm below their rail,
+  and the isolator in the motor-starter missions and the example panel hung off the rail end.
+- Test `test/panelmount.test.mjs` (every mission panel and the example, slots, full rails, riders).
+
 ## 0.21.2 — every mission checked by every method
 
 All Homelab lessons, fixes, challenges and installer jobs, the 19 Panel Academy missions and the

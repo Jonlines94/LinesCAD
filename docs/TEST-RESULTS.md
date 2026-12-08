@@ -1,5 +1,22 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.3 3D cabinet building
+
+- `npm test`: all suites pass, including the new `panelmount.test.mjs` (all 19 mission panels and
+  the example panel have every DIN device on a rail; slots, overlap, overhang, full rail, riders).
+- Browser (Chromium, Playwright, real mouse and keyboard), 25 checks, all pass: empty 3D view →
+  Build → MCB refused before a cabinet → cabinet fitted (4 rails, 7 ducts) → MCB on a rail (green
+  ghost, rails lit) → MCB between rails refused (red ghost) → second MCB slides in beside the first
+  → rail filled to 24 × 18 mm with no overlaps, then "rail is full" → contactor on rail 2 →
+  busbar over a rail refused, on clear plate fitted → push button refused with the door open,
+  fitted with it closed → drag along a rail, off a rail (put back), onto the other rail → Delete →
+  Operate mode. 2D: MCB off a rail refused, near a rail clipped on, Ctrl+D onto the rail, arrow
+  off the rail refused, dragging a rail carries its devices.
+- All 19 Panel Academy missions still pass through the UI.
+- Packaged `app.asar` (Electron, xvfb): Build mode fits a 600 × 800 cabinet (4 rails) and an MCB on a
+  rail; an MCB between rails is refused. No page errors.
+- `LinesCAD-0.21.3-portable.exe`: 115794857 bytes, SHA-256 `6df78fffb3584d9eee9632ccab38e774a7a1965d463fd19dd9da3a54b91094db`. **Not run on Windows.**
+
 ## 0.21.2 mission audit
 
 - `npm test`: all 16 suites passed (664 `ok` checks), including the new `methods` suite.

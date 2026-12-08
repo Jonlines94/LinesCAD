@@ -1,8 +1,8 @@
 {
-  "version": "0.21.2",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.2-portable.exe",
-  "sha256": "eff66bc53df6950382f62800c4a9a5da69c0b7776fde570c60545e8b17fe8c69",
-  "size": 115790541,
+  "version": "0.21.3",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.3-portable.exe",
+  "sha256": "6df78fffb3584d9eee9632ccab38e774a7a1965d463fd19dd9da3a54b91094db",
+  "size": 115794857,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Every mission and lesson re-checked by each method its hints give. Typed sizes while drawing (R, click, type 60,40, Enter), Fillet on a double-clicked part, mission panels no longer cover the drawing, docker -p ports, Device Finder gateway and more fixes."
+  "notes": "Build cabinets in 3D: Power → 3D cabinet → Build, pick a part and click to fit it. DIN devices now only clip onto DIN rails (2D and 3D) — no overlaps, no overhangs, full rails refused. Drag devices between rails, Delete removes, Ctrl+D copies onto the rail."
 }
