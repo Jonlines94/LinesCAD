@@ -5,6 +5,7 @@ import { el } from './forms.js';
 import { hosts, labAutoAddress } from './labnet.js';
 import { scan, subnetOf, capture, matchFilter, discover, activate, setCamNet, checkPassword, passwordProblem, parseCidr } from './labscan.js';
 import { webPorts, urlFor } from './labweb.js';
+import { sameNet } from './netmodel.js';
 
 const btn = (text, onClick, cls = '', title = '') => { const b = el('button', { class: cls, text, title }); b.addEventListener('click', (e) => { e.stopPropagation(); onClick(e); }); return b; };
 const stop = (x) => { x.addEventListener('keydown', (e) => e.stopPropagation()); return x; };
@@ -152,12 +153,12 @@ export function installTools(E) {
       } else {
         const f = st.form?.key === c.key ? st.form : (st.form = { key: c.key, dhcp: c.dhcp, ip: c.ip, prefix: c.prefix, gw: c.gw || (S.gw ?? ''), pw: '' });
         const ip = input(f.ip, '192.168.1.64'), pre = input(f.prefix, '24'), gw = input(f.gw, S.gw || '192.168.1.1'), pw = input('', 'Admin password', 'password'), dh = stop(el('input', { type: 'checkbox', checked: f.dhcp || null }));
-        ip.addEventListener('input', () => { f.ip = ip.value; }); pre.addEventListener('input', () => { f.prefix = pre.value; }); gw.addEventListener('input', () => { f.gw = gw.value; }); pw.addEventListener('input', () => { f.pw = pw.value; }); dh.addEventListener('change', () => { f.dhcp = dh.checked; });
+        ip.addEventListener('input', () => { f.ip = ip.value; const pr = +f.prefix || 24; if (S.gw && sameNet(f.ip, S.ip, pr) && !sameNet(f.ip, f.gw, pr)) { f.gw = S.gw; gw.value = S.gw; } }); pre.addEventListener('input', () => { f.prefix = pre.value; }); gw.addEventListener('input', () => { f.gw = gw.value; }); pw.addEventListener('input', () => { f.pw = pw.value; }); dh.addEventListener('change', () => { f.dhcp = dh.checked; });
         const free = () => { const used = new Set(hosts(this.net).map((h) => h.ip)), C = parseCidr(subnetOf(S)); for (let i = 64; i < 250; i++) { const a = [C.base >>> 24, (C.base >> 16) & 255, (C.base >> 8) & 255, (C.base & 255) + i].join('.'); if (!used.has(a)) return a; } return ''; };
         pane.append(el('p', { class: 'lab-tool-note' + (c.sameNet ? '' : ' bad'), text: c.sameNet ? `On this computer's subnet — the web page is http://${c.ip}` : `⚠ ${c.ip} is not in this computer's subnet (${subnetOf(S)}), so the browser cannot reach it. Give it a free address in ${subnetOf(S)} with the router as gateway.` }),
           el('label', {}, el('span', { text: 'DHCP' }), dh), el('label', {}, el('span', { text: 'IPv4 address' }), ip, btn('Suggest', () => { f.ip = free(); f.prefix = S.prefix; f.gw = S.gw || ''; this.toolRender(); }, 'mini', 'A free address in this computer\'s subnet')),
           el('label', {}, el('span', { text: 'Prefix' }), pre), el('label', {}, el('span', { text: 'Gateway' }), gw), el('label', {}, el('span', { text: 'Admin password' }), pw),
-          el('div', { class: 'lab-tool-bar' }, btn('Modify', () => this.toolDo(() => { if (!checkPassword(c.dev, f.pw)) throw new Error('Wrong admin password'); setCamNet(c.dev, f); if (f.dhcp) labAutoAddress(this.net); st.form = null; this.app.toast(`${c.name} is now ${f.dhcp ? 'on DHCP' : `at ${c.dev.ip}`}`); }), 'primary'),
+          el('div', { class: 'lab-tool-bar' }, btn('Modify', () => this.toolDo(() => { if (!checkPassword(c.dev, f.pw)) throw new Error('Wrong admin password'); if (!f.dhcp && f.gw && !sameNet(f.ip, f.gw, +f.prefix || 24)) throw new Error(`Gateway ${f.gw} is not in ${f.ip}/${+f.prefix || 24} — use the router's address on that subnet`); setCamNet(c.dev, f); if (f.dhcp) labAutoAddress(this.net); st.form = null; this.app.toast(`${c.name} is now ${f.dhcp ? 'on DHCP' : `at ${c.dev.ip}`}`); }), 'primary'),
             c.sameNet ? btn('Open in browser', () => this.openBrowser(S.key, `http://${c.ip}`)) : ''));
       }
       box.append(pane);

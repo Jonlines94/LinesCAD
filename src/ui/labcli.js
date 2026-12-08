@@ -5,7 +5,7 @@
 import { spec, validIp, sameNet } from './netmodel.js';
 import {
   OSES, APPS, CPUS, DISKS, apps, osOf, isOn, isComputer, resources, storage, hardware, addWorkload, removeWorkload, canHost,
-  envOs, envPkgs, appByImage, appPorts, osCheck, fmtGB, fmtTB, nextVmid, children,
+  envOs, envPkgs, appByImage, appPorts, webIdx, osCheck, fmtGB, fmtTB, nextVmid, children,
 } from './homelab.js';
 import { hosts, hostByKey, reach, resolve, resolverOf, fam, WEB, labAutoAddress } from './labnet.js';
 import { scan, segment, capture, matchFilter, parseCidr, subnetOf, macOf as macOfH, vendorOf } from './labscan.js';
@@ -643,7 +643,7 @@ export class LabShell {
       const [, sub, port, to, toPort] = argv;
       if (!sub || sub === 'list') return lines.length ? lines.map((l, i) => `${pad(i + 1, 4)}WAN :${l.split(/\s+/)[0]} → ${l.split(/\s+/)[1]}:${l.split(/\s+/)[2] || l.split(/\s+/)[0]}`).join('\n') : '(no port forwards)';
       if (sub === 'add') { if (!/^\d+$/.test(port || '') || !validIp(to)) return 'usage: portfwd add WANPORT LANIP [LANPORT]'; lines.push(`${port} ${to}${toPort ? ` ${toPort}` : ''}`); d.forwards = lines.join('\n'); this.changed(); return ''; }
-      if (sub === 'del') { const n = +port; if (!(n >= 1 && n <= lines.length)) return 'usage: portfwd del N'; lines.splice(n - 1, 1); d.forwards = lines.join('\n'); this.changed(); return ''; }
+      if (sub === 'del') { const n = +port; if (!/^\d+$/.test(port || '')) return 'usage: portfwd del N   (N = the line number in portfwd list)'; if (!(n >= 1 && n <= lines.length)) return `portfwd: there is no forward ${n}${lines.length ? ` — portfwd list shows 1…${lines.length}` : ' — there are no port forwards'}`; lines.splice(n - 1, 1); d.forwards = lines.join('\n'); this.changed(); return ''; }
       return 'usage: portfwd list · portfwd add WANPORT LANIP [LANPORT] · portfwd del N';
     }
     return null;
@@ -826,10 +826,10 @@ export class LabShell {
     }
     if (sub === 'images') return 'REPOSITORY                         TAG       SIZE\n' + [...new Set(mine().map((w) => APPS[w.app]?.image))].map((i) => `${pad(i, 35)}latest    ${200 + (i.length * 37) % 600}MB`).join('\n');
     if (sub === 'pull' || sub === 'run') {
-      const a = argv.slice(2); let name = null, port = null; const env = [];
+      const a = argv.slice(2); let name = null, port = null; const env = [], maps = [];
       for (let i = 0; i < a.length; i++) {
         if (a[i] === '--name') name = a[++i];
-        else if (a[i] === '-p' || a[i] === '--publish') { const pp = a[++i]; port = +String(pp).split(':')[0]; }
+        else if (a[i] === '-p' || a[i] === '--publish') { const pp = String(a[++i] || '').replace(/\/(tcp|udp)$/, '').split(':'); maps.push([+pp[pp.length - 2] || +pp[pp.length - 1], +pp[pp.length - 1]]); }
         else if (a[i] === '-e' || a[i] === '-v' || a[i] === '--restart' || a[i] === '--network') { env.push(a[++i]); }
       }
       const image = a.filter((x, i) => !x.startsWith('-') && !['--name', '-p', '--publish', '-e', '-v', '--restart', '--network'].includes(a[i - 1])).pop();
@@ -840,6 +840,8 @@ export class LabShell {
       if (!reg.ok || !R.ok) return `Unable to find image '${image}:latest' locally\ndocker: Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io: ${reg.ok ? 'i/o timeout' : 'no such host'}\n${WHY}${reg.ok ? R.why : reg.why}`;
       if (!key) return `Unable to find image '${image}:latest' locally\ndocker: Error response from daemon: pull access denied for ${image}, repository does not exist\n${WHY}the simulator knows: ${Object.values(APPS).map((x) => x.image).slice(0, 8).join(', ')}… (see "Add app" in the panel)`;
       if (sub === 'pull') return `latest: Pulling from ${APPS[key].image}\nStatus: Downloaded newer image for ${APPS[key].image}:latest`;
+      // -p host:container — only a moved web / admin port is kept (w.port); the others stay as published by the image
+      { const web = APPS[key].ports[webIdx(APPS[key])]?.[0], m = maps.find(([, c]) => c === web) || (maps.length === 1 && APPS[key].ports.length === 1 ? maps[0] : null); if (m && m[0] !== web) port = m[0]; }
       name = name || key;
       if (find(name)) return `docker: Error response from daemon: Conflict. The container name "/${name}" is already in use.`;
       const want = appPorts({ app: key, port }).map(([p, pr]) => `${p}/${pr}`);
@@ -850,7 +852,7 @@ export class LabShell {
       if (clash) return `docker: Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:${clash.split('/')[0]} failed: port is already allocated\n${WHY}${taken.get(clash)} already uses ${clash} — publish on another port, e.g. -p ${+clash.split('/')[0] + 8000}:${APPS[key].ports[0][0]}`;
       const w = addWorkload(d, { kind: 'docker', app: key, parent, name, port: port || undefined });
       this.changed();
-      return `Unable to find image '${APPS[key].image}:latest' locally\nlatest: Pulling from ${APPS[key].image}\nStatus: Downloaded newer image\n${w.id.padStart(12, '0')}${'0123456789abcdef'.repeat(3).slice(0, 40)}\n${WHY}${APPS[key].label} is up on ${appPorts(w).map(([p]) => p).join(', ')} — try: curl http://${this.host.ip || 'localhost'}:${appPorts(w)[0]?.[0] ?? ''}`;
+      return `Unable to find image '${APPS[key].image}:latest' locally\nlatest: Pulling from ${APPS[key].image}\nStatus: Downloaded newer image\n${w.id.padStart(12, '0')}${'0123456789abcdef'.repeat(3).slice(0, 40)}\n${WHY}${APPS[key].label} is up on ${appPorts(w).map(([p]) => p).join(', ')} — try: curl http://${this.host.ip || 'localhost'}:${appPorts(w)[webIdx(APPS[key])]?.[0] ?? ''}`;
     }
     if (['stop', 'start', 'restart', 'rm', 'kill'].includes(sub)) {
       const out = [];

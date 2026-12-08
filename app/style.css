@@ -853,6 +853,8 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .house-tip { position: absolute; z-index: 3; pointer-events: none; background: #1c2430e6; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
 .el-canvas:has(.house:not([hidden])) .lab-mis { top: 56px; }
 #elec.house-on > .el-lib, #elec.house-on > .el-props { display: none; }
+/* the mission panel would cover the equipment tray (left) — sit it beside the side panel instead */
+#elec.house-on .lab-mis { left: auto; right: 264px; top: 56px; max-height: calc(100% - 70px); }
 
 /* ---------------------------------------------------------------- cable management */
 .el-svg.el-focus [data-kind=link]:not(.hot) { opacity: .13; }

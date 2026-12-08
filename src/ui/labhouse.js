@@ -521,7 +521,7 @@ export class HousePlan {
         const m = mountOf(net, d);
         const hz = el('input', { type: 'number', step: '0.05', min: '0', value: (m.z / 1000).toFixed(2), title: 'Height above the floor (m)' });
         hz.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') hz.blur(); });
-        hz.addEventListener('change', () => { d.hz = Math.max(0, Math.round((+hz.value || 0) * 1000)); this.commit(); this.render(); });
+        hz.addEventListener('change', () => { const v = +hz.value || 0; d.hz = Math.max(0, Math.round(v > 20 ? v : v * 1000)); if (v > 20) this.app?.toast?.(`Read ${v} as millimetres (${(v / 1000).toFixed(2)} m) — the height is in metres`); this.commit(); this.render(); });
         P.append(row('Mounted', sel(Object.entries(MOUNTS).map(([k, x]) => [k, x.label]), m.mount, (v) => { d.mount = v; delete d.hz; this.commit(); this.render(); })),
           row('Height', hz, el('span', { class: 'u', text: 'm' })));
       }

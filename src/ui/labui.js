@@ -230,6 +230,8 @@ export function installLab(E) {
       box.append(inp('RAM', w.ram, (v) => { w.ram = Math.max(0.25, +v || 1); }, 'GB'));
       box.append(inp('Disk', w.disk, (v) => { w.disk = Math.max(2, +v || 8); }, 'GB'));
       box.append(inp('IP address', w.ip, (v) => { w.ip = v || undefined; if (v) w.addr = 'manual'; else delete w.addr; }, `/${w.prefix || d.prefix || 24}${w.addr === 'manual' ? ' · static' : ''}`));
+      box.append(inp('Gateway', w.gw ?? '', (v) => { w.gw = v || undefined; if (v) w.addr = 'manual'; }, w.addr === 'manual' ? '' : 'blank = automatic'));
+      box.append(inp('DNS server', w.dns ?? '', (v) => { w.dns = v || undefined; }, 'blank = from DHCP'));
       box.append(inp('VLAN tag', w.vlan ?? '', (v) => { w.vlan = v ? Math.max(1, Math.round(+v)) : undefined; }));
     } else {
       const a = APPS[w.app];

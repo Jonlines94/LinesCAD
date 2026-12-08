@@ -308,7 +308,7 @@ export class SketchEditor {
   setTool(t) {
     if (this.tool === 'poly' && t !== 'poly') this.endChain();
     this.tool = t;
-    this.pts = [];
+    this.pts = []; if (this.typed) { this.typed = ''; this._showTyped(); }
     this.bulges = {};
     this.cpicks = [];
     this.vp.setPreview(null);
@@ -516,7 +516,7 @@ export class SketchEditor {
     const s = { id: newId(), op: this.hole ? 'cut' : 'add', ...shape };
     for (const k of ['cx', 'cy', 'w', 'h', 'd', 'len', 'angle']) if (k in s) s[k] = Math.round(s[k] * 1000) / 1000;
     this.feature.shapes.push(s);
-    this.pts = [];
+    this.pts = []; if (this.typed) { this.typed = ''; this._showTyped(); }
     this.vp.setPreview(null);
     this.app.sketchChanged({ select: this.tool === 'text' ? s.id : null });
     if (this.tool === 'text') { this.setTool('select'); this.select(s.id, true); }
@@ -809,6 +809,7 @@ export class SketchEditor {
 
   // Esc: cancel current tool input; returns true if something was cancelled
   cancel() {
+    if (this.typed) { this.typed = ''; this._showTyped(); }
     if (this.cpicks.length) { this.cpicks = []; this.vp.setPreview(null); return true; }
     if (this.endChain()) return true;
     if (this.pts.length) { this.pts = []; this.bulges = {}; this.vp.setPreview(null); return true; }
@@ -817,7 +818,41 @@ export class SketchEditor {
     return false;
   }
 
+  // SketchUp-style measurements: after the first click, type a size and press Enter
+  _typedKind() {
+    if (!this.pts.length) return null;
+    return { rect2: 'Size (w,h)', rectc: 'Size (w,h)', circle: 'Radius', polygon: 'Radius', poly: 'Length', path: 'Length' }[this.tool] || null;
+  }
+  _showTyped() {
+    const A = this.app, lab = this._typedKind();
+    if (!this.typed || !lab) { if (this._vcbOn) { A.hideVCB?.(); this._vcbOn = false; } return; }
+    A.showVCB?.(); if (A._vcb) { A._vcb.label.textContent = lab; A._vcb.input.value = this.typed; } this._vcbOn = true;
+    A.setHint?.(`${lab}: ${this.typed} — Enter to apply, Esc to clear`);
+  }
+  applyTyped() {
+    const nums = this.typed.split(/[,;]/).map((x) => x.trim()).filter(Boolean).map(Number);
+    this.typed = ''; this._showTyped();
+    if (!nums.length || nums.some((x) => !Number.isFinite(x)) || nums.some((x) => x <= 0 && this.tool !== 'poly' && this.tool !== 'path')) { this.app.toast('Type a size such as 60,40 (rectangle), 5 (radius) or 25 (line length)', 'warn'); return true; }
+    const t = this.tool, p0 = this.pts[0], last = this.pts[this.pts.length - 1], c = this.cursor || [last[0] + 1, last[1] + 1];
+    const sg = (v) => (v < 0 ? -1 : 1);
+    const dirFrom = (o) => { const dx = c[0] - o[0], dy = c[1] - o[1], L = Math.hypot(dx, dy); return L > 1e-9 ? [dx / L, dy / L] : [1, 0]; };
+    let end;
+    if (t === 'rect2' || t === 'rectc') { const w = nums[0], h = nums[1] ?? nums[0], k = t === 'rectc' ? 0.5 : 1; end = [p0[0] + sg(c[0] - p0[0]) * w * k, p0[1] + sg(c[1] - p0[1]) * h * k]; }
+    else if (t === 'circle' || t === 'polygon') { const d = dirFrom(p0); end = [p0[0] + d[0] * nums[0], p0[1] + d[1] * nums[0]]; }
+    else if (t === 'poly' || t === 'path') { const d = dirFrom(last); end = [last[0] + d[0] * nums[0], last[1] + d[1] * nums[0]]; end = end.map((v) => Math.round(v * 1000) / 1000); this.pts.push(end); this.cursor = end; this._preview(); return true; }
+    else return false;
+    this.pts.push(end); this.cursor = end;
+    this._add(this._draft());
+    return true;
+  }
+
   onKey(e) {
+    if (this._typedKind()) {
+      if (/^[0-9.,;\-]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { this.typed = (this.typed || '') + e.key; this._showTyped(); return true; }
+      if (this.typed && e.key === 'Backspace') { this.typed = this.typed.slice(0, -1); this._showTyped(); return true; }
+      if (this.typed && e.key === 'Escape') { this.typed = ''; this._showTyped(); return true; }
+      if (this.typed && e.key === 'Enter') return this.applyTyped();
+    } else if (this.typed) { this.typed = ''; this._showTyped(); }
     if (e.key === 'Enter' && this.tool === 'poly' && this.pts.length >= 2) { this.endChain(); return true; }
     if (e.key === 'Enter' && this.tool === 'path' && this.pts.length >= 2) { this.finishPath(); return true; }
     if (e.key === 'Enter' && this.tool === 'spline' && this.pts.length >= 2) { this.finishSpline(false); return true; }

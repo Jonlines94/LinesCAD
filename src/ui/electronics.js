@@ -200,10 +200,13 @@ export class Electronics {
   }
   fit() {
     const r = this.svg.getBoundingClientRect(), v = this.view;
-    const W = r.width || 800, H = r.height || 600;
+    let W = r.width || 800; const H = r.height || 600;
+    // keep the drawing clear of the floating mission panel (it sits over the canvas's left edge)
+    const mp = (this.canvasWrap || this.svg.parentElement)?.querySelector(':scope > .lab-mis:not([hidden])')?.getBoundingClientRect();
+    const left = mp && mp.width && mp.right > r.left && W - (mp.right - r.left) > 320 ? mp.right - r.left + 6 : 0; W -= left;
     const b = this.bounds() || [-200, -150, 200, 150];
     const k = Math.min(3, Math.max(0.2, Math.min(W / (b[2] - b[0] + 120), H / (b[3] - b[1] + 120))));
-    v.k = this.tab === 'circuit' && !this.bounds() ? 1.6 : k; v.x = W / 2 - (b[0] + b[2]) / 2 * v.k; v.y = H / 2 - (b[1] + b[3]) / 2 * v.k; v.init = true;
+    v.k = this.tab === 'circuit' && !this.bounds() ? 1.6 : k; v.x = left + W / 2 - (b[0] + b[2]) / 2 * v.k; v.y = H / 2 - (b[1] + b[3]) / 2 * v.k; v.init = true;
     this.render();
   }
 

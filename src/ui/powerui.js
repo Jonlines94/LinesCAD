@@ -223,10 +223,13 @@ export class PowerUI {
     return a;
   }
   fit() {
-    const r = this.svg.getBoundingClientRect(), v = this.view, W = r.width || 900, H = r.height || 600;
+    const r = this.svg.getBoundingClientRect(), v = this.view, H = r.height || 600; let W = r.width || 900;
+    // keep the drawing clear of the floating mission panel on the left
+    const mp = this.svg.parentElement?.querySelector('.pw-mis:not([hidden])')?.getBoundingClientRect();
+    const left = mp && mp.width && mp.right > r.left && W - (mp.right - r.left) > 320 ? mp.right - r.left + 6 : 0; W -= left;
     const b = this.bounds() || [-300, -200, 300, 200];
     v.k = Math.min(4, Math.max(0.15, Math.min(W / (b[2] - b[0] + 80), H / (b[3] - b[1] + 80))));
-    v.x = W / 2 - (b[0] + b[2]) / 2 * v.k; v.y = H / 2 - (b[1] + b[3]) / 2 * v.k; v.init = true;
+    v.x = left + W / 2 - (b[0] + b[2]) / 2 * v.k; v.y = H / 2 - (b[1] + b[3]) / 2 * v.k; v.init = true;
     this.render();
   }
   termDir(p, n) { const t = termsOf(p).find((x) => x[0] === n); return t && t[2] < 0 ? -1 : 1; }

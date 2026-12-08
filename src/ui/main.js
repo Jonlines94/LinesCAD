@@ -1648,6 +1648,7 @@ class App {
 
   finishSketch(toPP) {
     const s = this.session; if (!s || s.kind !== 'sketch') return;
+    if (this.editor?.typed) { this.editor.typed = ''; this.editor._showTyped(); }
     this.editor?.endChain?.(); // lines still being drawn are kept (SketchUp)
     const f = this.editFeature();
     const isNew = s.isNew;
