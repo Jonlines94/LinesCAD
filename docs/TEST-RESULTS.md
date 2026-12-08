@@ -1,4 +1,30 @@
-# Test results — 0.21.1 (2026-12-07)
+# Test results — 0.21.2 (2026-12-08)
+
+## 0.21.2 mission audit
+
+- `npm test`: all 16 suites passed (664 `ok` checks), including the new `methods` suite.
+- Homelab lessons, fixes and installer jobs: every step by typed terminal commands (Node, real
+  LabShell) and by the UI in Chromium (Playwright, real mouse / keyboard): cable drag, properties
+  panel, Auto IP, workload panel and buttons, router services and router web page, Proxmox page,
+  Rack & power, Device Finder (activate, suggest, modify, open in browser, camera sign-in),
+  Net Scan, PacketScope, camera and NVR pages, house plan tray / mounting / cable lengths, link
+  delete, ribbon Check / Trace, the 3D view's seated desktop browser. 42 UI routes pass (21 lesson / fix, 20 job, 1 in 3D); two
+  deliberately partial routes check single steps.
+- Panel Academy: all 19 missions completed in the browser with the wire tool (clicking
+  terminals), wire Delete, properties fields, levers and push buttons, the test instruments,
+  scenario buttons and ribbon Check. (*volt-drop* passes on its own; in one batch run the harness
+  guessed a breaker's state wrongly.)
+- 3D design lessons: all 11 completed in the browser with the real kernel: R + P drag, typed
+  60,40 and 20, Hole tool, circle + Push/Pull through, Fillet / Chamfer on clicked edges and on a
+  double-clicked part, Shell, draw on a face + Push/Pull, Tape guide + Dimension, Pattern,
+  Mirror, Parameters + an extrude distance using the parameter, text sketch cut, Lay flat,
+  Export 3MF (download). Filleting every edge and then chamfering cannot work (kernel limit);
+  the hint now says which order to use.
+- Packaged `app.asar` (Electron, xvfb): starts with the navigation rail; the *Exact sizes* lesson
+  completes by typing 60,40 and 20 (48 000 mm³); an installer job starts. No page or console errors.
+- `LinesCAD-0.21.2-portable.exe`: 115790541 bytes, SHA-256 `eff66bc53df6950382f62800c4a9a5da69c0b7776fde570c60545e8b17fe8c69`. **Not run on Windows.**
+- Not re-run: the budget challenges through the 3D rack (checked by model and typed routes only).
+
 
 ## 0.21.1 import fix
 
@@ -8,7 +34,7 @@
   switches to the Design Studio and opens the import dialog. No page errors.
 - Packaged `app.asar` (Electron, xvfb): Home → *Import a 3D file* → the 3MF imports (4000 mm³).
   No page or console errors.
-- `LinesCAD-0.21.1-portable.exe`: 115 788 647 bytes, f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2-256 `f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2`. **Not run on Windows.**
+- `LinesCAD-0.21.1-portable.exe`: 115 788 647 bytes, SHA-256 `f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2`. **Not run on Windows.**
 
 The 0.21.0 results below still apply to everything else.
 

@@ -125,7 +125,10 @@ export class CameraController {
       const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(centre);
       w = Math.max(w, Math.abs(p.dot(right))); h = Math.max(h, Math.abs(p.dot(up)));
     }
-    const halfH = Math.max(h, w / this.aspect, 1) * 1.25;
+    // padLeft: pixels covered by a floating panel on the left (lesson panel) — frame the part in the rest
+    const W = this.dom.clientWidth || 1, H = this.dom.clientHeight || 1, P = Math.max(0, Math.min(this.padLeft || 0, W / 2));
+    const halfH = Math.max(h, w / ((W - P) / H), 1) * 1.25;
+    if (P) centre.addScaledVector(right, -(P / 2) * (2 * halfH / H));
     this.animateTo({ target: centre.toArray(), halfH }, animate);
   }
 

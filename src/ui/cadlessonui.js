@@ -26,6 +26,7 @@ export function installCadLessons(App) {
     toggleCadLessons(force) {
       const c = this.cadPanel(); const open = force ?? c.box.hidden;
       c.box.hidden = !open; if (open) { c.view = c.run ? 'run' : 'list'; this.cadRender(); }
+      if (this.vp?.cam) this.vp.cam.padLeft = 0; if (open) requestAnimationFrame(() => this.cadMakeRoom());
       this.renderRibbon();
     },
     get cadLessonsOpen() { return !!this._cad && !this._cad.box.hidden; },
@@ -37,6 +38,19 @@ export function installCadLessons(App) {
       }
       const c = this.cadPanel(); c.run = new CadLessonRun(L); c.view = 'run'; c.sig = ''; c.box.hidden = false;
       this.cadEvaluate(true); this.renderRibbon();
+      this.cadMakeRoom();
+    },
+    // the lesson panel floats over the left of the 3D view: pan so the origin (where lessons start
+    // drawing) sits in the middle of the free area to its right instead of under the panel
+    cadMakeRoom() {
+      const c = this._cad, cam = this.vp?.cam; if (!cam?.target) return;
+      if (!c || c.box.hidden) { cam.padLeft = 0; return; }
+      const pr = c.box.getBoundingClientRect(), vr = this.vp.dom.getBoundingClientRect();
+      const cover = Math.min(pr.right - vr.left, vr.width / 2); cam.padLeft = cover > 0 ? cover + 8 : 0;
+      if (!(cover > 0) || !vr.height || this.doc.features.length) return; // with a part, Fit frames it in the free area
+      const upp = (2 * cam.halfH) / vr.height, az = cam.az, d = (cover / 2) * upp;
+      cam.target.set(Math.sin(az) * d, -Math.cos(az) * d, 0); // the origin, moved right of the panel
+      cam.update();
     },
     cadEvent(e) { const c = this._cad; if (!c?.run) return; c.run.record(e); this.cadEvaluate(); },
     cadEvaluate(force) {

@@ -70,8 +70,8 @@ export const CAD_LESSONS = [
     terms: [['Fillet', 'A rounded edge with a radius.'], ['Chamfer', 'A flat bevel cut across an edge.']],
     goals: [
       solid,
-      { text: 'Round some edges with a fillet', why: 'A rounded inside corner spreads load; a rounded outside corner is nicer to hold.', how: ['Click Fillet, pick one or more edges in the view, set the radius (e.g. 3), OK.', 'Double-click a part to select all of it, then Fillet rounds every edge.'], check: (C) => C.has('fillet') },
-      { text: 'Bevel an edge with a chamfer', why: 'A chamfer on the bottom edge stops "elephant\'s foot" spreading on the first printed layers.', how: ['Click Chamfer, pick the bottom edges, set 0.6–1 mm, OK.'], check: (C) => C.has('chamfer') },
+      { text: 'Round some edges with a fillet', why: 'A rounded inside corner spreads load; a rounded outside corner is nicer to hold.', how: ['Click Fillet, pick the top edges in the view, set the radius (e.g. 3), OK. Leave the bottom edges sharp for the chamfer.', 'Or double-click a part to select all of it, then Fillet rounds every edge — then do the chamfer first, as a rounded edge cannot be chamfered.'], check: (C) => C.has('fillet') },
+      { text: 'Bevel an edge with a chamfer', why: 'A chamfer on the bottom edge stops "elephant\'s foot" spreading on the first printed layers.', how: ['Click Chamfer, pick the bottom edges, set 0.6–1 mm, OK.', 'If every edge is already rounded, undo the fillet (Ctrl+Z), chamfer the bottom, then fillet the top.'], check: (C) => C.has('chamfer') },
     ],
     learn: 'Fillet and chamfer sizes must be smaller than the faces next to them, otherwise the kernel cannot fit them.',
   },

@@ -1257,7 +1257,11 @@ class App {
     } else if (type === 'fillet' || type === 'chamfer') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       f.radius = 1;
-      f.edges = this.sel.edges.map((i) => this.edgeRef(i));
+      let ei = this.sel.edges;
+      // a whole part selected (double-click / Ctrl+A) and no edges: round every edge of that part
+      const whole = this.bodySel?.length && md.faceBody && (() => { const B = new Set(this.bodySel), F = new Set(this.sel.faces); return [...md.faceBody].every((b, k) => !B.has(b) || F.has(k)); })();
+      if (!ei.length && whole && md.edgeBody) { const B = new Set(this.bodySel); ei = [...md.edgeBody].map((b, i) => (B.has(b) && !md.edgeInfo?.[i]?.soft && !md.edgeInfo?.[i]?.seam ? i : -1)).filter((i) => i >= 0); }
+      f.edges = ei.map((i) => this.edgeRef(i));
       f.target = 'edges';
       f.chain = true;
     } else if (type === 'shell') {

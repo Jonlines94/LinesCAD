@@ -177,3 +177,10 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 ### v0.21.1 — import reachable again
 - The ribbon Import button had `cmp: true`, so Create & Learn hid it, and Home had replaced the welcome screen's import action. Now always shown; Home card "Import a 3D file"; drag-and-drop anywhere (`installFileDrop`, called from `initShell`; `body.file-drag` overlay). `importFile` → `readyToImport()` (nav to design, `leaveTools`, toast if a sketch/dialog is open) → `importBlobFile(file)` (shared by picker and drop; `.lcad` drops point to Open).
 
+
+### v0.21.2 — missions checked by every method
+- Sketch editor typed sizes (`_typedKind` / `_showTyped` / `applyTyped` in sketch.js): with a first point placed, digits , ; . - go to the measurements box (`app.showVCB`); Enter applies — rect2 `w,h` from the first corner towards the cursor, rectc half that each way, circle / polygon radius, poly / path length along the cursor. Esc clears the typed text only; Enter with nothing typed still finishes the sketch.
+- Fillet / chamfer started with whole parts selected (`bodySel` and every face of those parts in `sel.faces`) and no edges take all that part's non-soft, non-seam edges (`md.edgeBody`).
+- `CameraController.padLeft` (px): `fit()` frames the bounds in the area right of it. The CAD lesson panel sets it (`cadMakeRoom`, also moves an empty view's origin right of the panel); `toggleCadLessons` resets it. Network (`Electronics.fit`) and power (`PowerUI.fit`) fits leave room for their mission panels; `#elec.house-on .lab-mis` sits right, clear of the equipment tray.
+- labtools Device Finder: typing an IP in the PC's subnet sets the gateway field to the PC's gateway; Modify refuses a gateway outside the new subnet. labhouse Height field: values > 20 are taken as mm.
+- `test/methods.test.mjs` (in `npm test`): typed sketch sizes, docker `-p` host ports, `portfwd del` messages, height hints in metres. The browser audits (Playwright, real mouse / keyboard, every lesson / fix / job / panel mission / CAD lesson by its hint routes) live outside the repo.

@@ -1,5 +1,36 @@
 # Release notes
 
+## 0.21.2 — every mission checked by every method
+
+All Homelab lessons, fixes, challenges and installer jobs, the 19 Panel Academy missions and the
+11 3D design lessons were played through again by each route their hints give (terminal,
+properties panel, drawing, web pages, installer tools, ribbon, 3D, house plan, wire tool, test
+instruments, keyboard and mouse in the Design Studio). Fixed what did not work:
+
+**3D design lessons**
+- Typed sizes while drawing: after the first click of a rectangle, type `60,40` and press Enter
+  (circle / polygon: radius; line: length along the cursor). Before, Enter threw the drawing
+  away, so the *Exact sizes* lesson could not be done the way it says.
+- Double-click a part, then Fillet / Chamfer, now does every edge of that part, as the lesson
+  says. Before, it made a failing feature ("Select one or more edges").
+- The lesson panel no longer hides the part: an empty view starts with the origin to the right
+  of the panel, and Fit (including the automatic one) frames the part in the free area.
+- Fillet / chamfer hints no longer lead into a dead end (a rounded edge cannot be chamfered).
+
+**Homelab and installer jobs**
+- `docker run -p 8080:80 …` publishes the app on the host port you give (it was ignored).
+- Device Finder: typing an address in the computer's subnet sets the gateway to match, and
+  Modify refuses a gateway outside the new subnet (*Lost camera address* left the old one).
+- Workloads (VMs / containers) have Gateway and DNS fields in the panel, as the hints say.
+- Fit in the network drawing keeps devices out from under the mission panel; in the house plan
+  the mission panel no longer covers the equipment tray (*Doorbell* job).
+- Doorbell height hints say 1.3 m (the field is in metres); a value over 20 is read as mm.
+- `portfwd del` explains a missing or wrong number; clearer hints for the NAS pool, the
+  second Pi-hole and the router swap.
+
+**Panel Academy**
+- Fit keeps the panel drawing out from under the mission panel.
+
 ## 0.21.1 — import fix
 
 - The Import button (3MF, STL, STEP) was hidden in Create & Learn mode, and the old welcome

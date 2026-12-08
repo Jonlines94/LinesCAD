@@ -1,8 +1,8 @@
 {
-  "version": "0.21.1",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.1-portable.exe",
-  "sha256": "f0cae2e8bf6dd9cde86d6587c7e8a4e1f1f4de059b7cb9351e45743ba8b066c2",
-  "size": 115788647,
+  "version": "0.21.2",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.2-portable.exe",
+  "sha256": "eff66bc53df6950382f62800c4a9a5da69c0b7776fde570c60545e8b17fe8c69",
+  "size": 115790541,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Import is easier to find: the Import button (3MF, STL, STEP) now shows in Create & Learn mode too, Home has an 'Import a 3D file' card, and you can drag a 3MF, STL or STEP file onto the window."
+  "notes": "Every mission and lesson re-checked by each method its hints give. Typed sizes while drawing (R, click, type 60,40, Enter), Fillet on a double-clicked part, mission panels no longer cover the drawing, docker -p ports, Device Finder gateway and more fixes."
 }
