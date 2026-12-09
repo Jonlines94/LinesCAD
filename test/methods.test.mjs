@@ -4,6 +4,7 @@ import * as L from '../src/ui/homelab.js';
 import { LabShell } from '../src/ui/labcli.js';
 import { SketchEditor } from '../src/ui/sketch.js';
 import { JOBS } from '../src/ui/labjobs.js';
+import { installTools } from '../src/ui/tools.js';
 
 let fails = 0;
 const ok = (c, msg) => { console.log(`${c ? '  ok ' : 'FAIL '} ${msg}`); if (!c) fails++; };
@@ -66,6 +67,40 @@ const ok = (c, msg) => { console.log(`${c ? '  ok ' : 'FAIL '} ${msg}`); if (!c)
 // ---- hints quote the units the fields use
 { const bad = []; for (const j of JOBS) for (const g of j.goals) for (const h of g.how || []) if (/\b\d{3,4} ?mm\b/.test(h) && /height|wall|mounted/i.test(h + g.text)) bad.push(`${j.id}: ${h}`);
   ok(!bad.length, `mounting-height hints use metres like the Height field${bad.length ? ' — ' + bad.join(' | ') : ''}`); }
+
+// ---- Design Studio: copy / paste parts, rotate about X / Y / Z (stub app, no DOM)
+{
+  class Stub {}
+  installTools(Stub);
+  const feats = [], toasts = [];
+  const md = { bodies: [{ volume: 32000, bounds: [[-20, -20, 0], [20, 20, 20]] }, { volume: 27000, bounds: [[-95, 65, 0], [-65, 95, 30]] }], faceBody: Int32Array.from([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]), edgeBody: new Int32Array(0) };
+  const a = Object.assign(new Stub(), {
+    mode: 'model', sel: { faces: [], edges: [] }, bodySel: [], doc: { features: feats }, settings: {},
+    vp: { meshData: md, cam: {}, setBodyMotion() {}, setGhostCopies() {}, setMeasure() {}, setLabels() {}, setCursorPoint() {}, dom: { style: {} } },
+    toast: (m) => toasts.push(m), setHint() {}, renderRibbon() {}, showVCB() {}, hideVCB() {}, setVCB() {}, updateHighlight() {}, renderBodies() {}, updateSelHint() {},
+    insertFeature: (f) => feats.push(f), commit() {}, nextName: () => 'Move',
+  });
+  a.copyParts(); ok(/Select the parts/.test(toasts.pop()), 'Ctrl+C with nothing selected explains how to select');
+  a.bodySel = [0]; a.copyParts(); ok(a._clip?.parts.length === 1, 'Ctrl+C keeps the selected part');
+  a.pasteParts();
+  ok(a.mode === 'tool' && a.xf?.kind === 'move' && a.xf.copy && a.xf.step === 1 && a.xf.pts[0].join() === '0,0,0', 'Ctrl+V starts a Move copy anchored at the part\'s bottom centre');
+  ok(a.xfTyped('0,60,0') && feats.at(-1).copies === 1 && feats.at(-1).dy === 60 && feats.at(-1).bodies.join() === '0', 'typed offset places the pasted copy');
+  // the part is found again by shape after the indices change (another part inserted before it)
+  md.bodies.unshift({ volume: 1, bounds: [[0, 0, 0], [1, 1, 1]] }); a.endTool(); a.pasteParts();
+  ok(a.xf?.bodies?.join() === '1', 'paste finds the copied part again after indices change');
+  a.endTool(); md.bodies.splice(1, 1); a.pasteParts(); ok(/changed or was deleted/.test(toasts.pop()), 'paste of a part that is gone says so');
+  // rotate: typed angle about the selected part's centre, axis from the X button
+  md.bodies.shift(); md.bodies.splice(0, 0, { volume: 32000, bounds: [[-20, -20, 0], [20, 20, 20]] });
+  a.endTool(); a.bodySel = [0]; a.sel = { faces: [0, 1, 2, 3, 4, 5], edges: [] }; a.startXform('rotate');
+  a.setAxisLock(0); ok(a.xfTyped('90') && feats.at(-1).axis.join() === '1,0,0' && feats.at(-1).angle === 90 && feats.at(-1).pivot.join() === '0,0,10', 'Rotate: X + typed 90 turns the part about X through its centre');
+  a.startXform('rotate'); a.setAxisLock(1); ok(a.xfTyped('45') && feats.at(-1).axis.join() === '0,1,0', 'Rotate: Y axis');
+  a.startXform('rotate'); a.setAxisLock(null); ok(a.xfTyped('30') && feats.at(-1).axis.join() === '0,0,1', 'Rotate: Auto with no face = Z');
+  // the axis can change after the centre is clicked
+  a.startXform('rotate'); Object.assign(a.xf, { bodies: [0], step: 1, pts: [[0, 0, 10]], axis: [0, 0, 1], axis0: [0, 0, 1] });
+  a.vp.rayPlane = () => null; a.setAxisLock(0); ok(a.xf.axis.join() === '1,0,0', 'Rotate: X after the centre click changes the axis');
+  a.setAxisLock(null); ok(a.xf.axis.join() === '0,0,1', 'Rotate: Auto goes back to the face axis');
+  a.endTool();
+}
 
 if (fails) { console.log(`\n${fails} method check(s) failed`); process.exit(1); }
 console.log('\nmethod checks passed');

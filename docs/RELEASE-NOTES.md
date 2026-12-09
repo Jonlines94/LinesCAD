@@ -1,5 +1,22 @@
 # Release notes
 
+## 0.21.4 — copy and paste parts, rotate about X / Y / Z
+
+- **Ctrl+C / Ctrl+V for parts** in the Design Studio. Select parts (double-click, drag a box or
+  Ctrl+A), Ctrl+C, then Ctrl+V: the copy follows the cursor by its bottom centre and a click places
+  it, or type `x,y,z` for an exact offset. A paste is an ordinary Copy step in the history. The
+  copied part is found again by its shape and place, so a paste still works after other parts are
+  added or deleted; if the part itself changed or was deleted, it says so. Paste works within the
+  same design (not between files).
+- **Rotate about any axis.** While rotating (and moving) there are **Auto / X / Y / Z** buttons next
+  to the measurements box; the arrow keys (→ X, ← Y, ↑ Z, ↓ Auto) do the same. The axis can now be
+  changed after the centre is clicked (before, only the face under the first click decided it, so
+  turning a part about X or Y needed a vertical face). With a part selected you can also just type
+  an angle and press Enter: it turns about the part's own centre and the chosen axis.
+- Ctrl+A then Delete (or Backspace) was checked again: it deletes every part, from the view or
+  after clicking in the history.
+- Shortcut sheet (?) lists Ctrl+C / Ctrl+V, Delete and the rotate axes.
+
 ## 0.21.3 — build cabinets in 3D, DIN devices only on DIN rails
 
 - **3D cabinet: Build mode.** Open Power → 3D cabinet → 🔧 Build. Pick a part in the tree on the

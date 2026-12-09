@@ -485,6 +485,10 @@ g[data-kind="dev"]:hover .el-handle { opacity: 1; }
 .vcb[hidden] { display: none; }
 .vcb input { width: 120px; font: 600 12.5px/1.4 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
 /* live render view */
+.vcb-axes { display: flex; gap: 3px; margin-right: 4px; }
+.vcb-axes button { min-width: 30px; padding: 3px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel, transparent); color: var(--fg); font-weight: 700; font-size: 12px; cursor: pointer; }
+.vcb-axes button.axx { color: #d8322b; } .vcb-axes button.axy { color: #1f9d45; } .vcb-axes button.axz { color: #2366c9; }
+.vcb-axes button.on { background: var(--accent, #2f8cff); color: #fff; border-color: transparent; }
 .render-view .labels, .render-view .vlabel, .render-view .vcb { display: none !important; }
 .rv-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px #0003; font-size: 12.5px; white-space: nowrap; width: max-content; max-width: calc(100% - 32px); flex-wrap: wrap; justify-content: center; }
 .rv-bar .rv-hint { color: var(--fg3); }

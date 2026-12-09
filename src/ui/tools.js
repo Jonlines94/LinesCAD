@@ -326,11 +326,80 @@ export function installTools(App) {
       const copy = `Ctrl toggles copy${x.copy ? ' (ON)' : ''}`;
       const t = {
         move: ['Move: click the point to move from' + pick, `Move: click where it goes · ${arrows} · ${copy} · type a distance or x,y,z`],
-        rotate: ['Rotate: click the centre of rotation' + pick + ' — the protractor lies on the face under it', 'Rotate: click the start of the angle', `Rotate: click the end of the angle · snaps to 15° (Alt: free) · ${copy} · type an angle`],
+        rotate: [`Rotate: click the centre of rotation${pick} · axis ${x.lock == null ? 'follows the face under the cursor' : `locked to ${'XYZ'[x.lock]}`} (buttons or ${arrows})${x.bodies ? ' · or type an angle to turn it about its own centre' : ''}`, `Rotate: click the start of the angle · axis ${'XYZ'[x.lock] || 'from the face'} — change it with the X / Y / Z buttons or arrow keys`, `Rotate: click the end of the angle · snaps to 15° (Alt: free) · X / Y / Z buttons or arrows change the axis · ${copy} · type an angle`],
         scale: ['Scale: click the point that stays put' + pick, 'Scale: click a reference point to drag', 'Scale: click to finish · type a factor (2, 50%) or a length (40mm)'],
       }[x.kind];
       this.setHint(`${t[Math.min(x.step, t.length - 1)]}${x.last ? ' · after a copy: type x5 for 5 copies or /5 to divide' : ''} · Esc cancels`);
       if (this._vcb) this._vcb.label.textContent = { move: 'Distance', rotate: 'Angle', scale: 'Scale' }[x.kind] + (x.last ? ' / copies' : '');
+      this.axisButtons();
+    },
+    // X / Y / Z (and Auto) buttons next to the measurements box while rotating or moving
+    axisButtons() {
+      const x = this.xf, vcb = this._vcb?.box;
+      if (!vcb) return;
+      let bar = vcb.querySelector('.vcb-axes');
+      if (!x || (x.kind !== 'rotate' && x.kind !== 'move')) { bar?.remove(); return; }
+      if (!bar) { bar = el('span', { class: 'vcb-axes' }); vcb.prepend(bar); }
+      bar.innerHTML = '';
+      const opts = [[null, x.kind === 'rotate' ? 'Auto' : 'Free'], [0, 'X'], [1, 'Y'], [2, 'Z']];
+      for (const [v, t] of opts) {
+        const b = el('button', { class: `ax${v == null ? '' : ' ax' + 'xyz'[v]}${x.lock === v ? ' on' : ''}`, text: t, title: v == null ? (x.kind === 'rotate' ? 'Axis from the face under the cursor (flat ground: Z)' : 'No axis lock') : `${x.kind === 'rotate' ? 'Rotate about' : 'Move along'} the ${'XYZ'[v]} axis` });
+        b.addEventListener('pointerdown', (ev) => ev.preventDefault());
+        b.addEventListener('click', (ev) => { ev.stopPropagation(); this.setAxisLock(v); });
+        bar.append(b);
+      }
+    },
+    setAxisLock(v) {
+      const x = this.xf; if (!x) return;
+      x.lock = v;
+      // rotating: the axis can change after the centre is clicked — the angle restarts on the new plane
+      if (x.kind === 'rotate' && x.step >= 1) {
+        x.axis = v == null ? x.axis0 || x.axis : AX[v];
+        if (x.step === 2 && x.ref) { const d = V.sub(x.ref, V.mul(x.axis, V.dot(x.ref, x.axis))); if (V.len(d) > 1e-6) x.ref = V.norm(d); else x.step = 1; }
+        if (x.bodies) this.vp.setBodyMotion(x.bodies, null); this.vp.setGhostCopies(null); x.moved = false; x.angle = 0;
+      }
+      this.toast(v == null ? (x.kind === 'rotate' ? 'Axis: from the face under the cursor' : 'Axis unlocked') : `${x.kind === 'rotate' ? 'Rotating about' : 'Locked to'} the ${AXNAME[v]} axis (${'XYZ'[v]})`);
+      this.xfHint();
+      if (this._lastXfEv) this.xfMove(this._lastXfEv);
+      else if (x.kind === 'rotate' && x.step >= 1) this.xfProtractor(x.pts[0], x.axis, x.ref || null);
+    },
+    // centre (bottom centre for `bottom`) of the bounding box of some parts
+    partsAnchor(parts, bottom) {
+      const md = this.vp.meshData; let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const b of parts) { const bb = md?.bodies?.[b]?.bounds; if (!bb) continue; lo = lo.map((v, i) => Math.min(v, bb[0][i])); hi = hi.map((v, i) => Math.max(v, bb[1][i])); }
+      if (!isFinite(lo[0])) return null;
+      const c = lo.map((v, i) => (v + hi[i]) / 2); if (bottom) c[2] = lo[2];
+      return c.map(r6);
+    },
+    // ---- copy / paste parts (Ctrl+C / Ctrl+V): a paste is a Move copy that follows the cursor
+    copyParts() {
+      if (this.mode !== 'model' && this.mode !== 'tool') return;
+      const md = this.vp.meshData;
+      let parts = this.selParts(true); if (!parts.length) parts = this.selParts(false);
+      if (!md || !parts.length) { this.toast('Select the parts to copy first — double-click a part, drag a box or press Ctrl+A — then Ctrl+C'); return; }
+      this._clip = { parts: parts.map((b) => ({ i: b, sig: this.partSig(b) })) };
+      this.toast(`Copied ${parts.length} part${parts.length > 1 ? 's' : ''} — Ctrl+V pastes a copy you place with a click`);
+    },
+    partSig(b) { const B = this.vp.meshData?.bodies?.[b]; return B ? [B.volume, ...B.bounds.flat()].map((v) => Math.round(v * 1000) / 1000).join(',') : ''; },
+    pasteParts() {
+      if (this.mode !== 'model' && this.mode !== 'tool') return;
+      const md = this.vp.meshData, clip = this._clip;
+      if (!clip) { this.toast('Nothing copied yet — select parts and press Ctrl+C'); return; }
+      // the copied parts are found again by shape and place (indices change when parts are added or deleted)
+      const found = [];
+      for (const c of clip.parts) {
+        let i = md && this.partSig(c.i) === c.sig ? c.i : -1;
+        if (i < 0 && md) i = md.bodies.findIndex((_, k) => this.partSig(k) === c.sig);
+        if (i >= 0 && !found.includes(i)) found.push(i);
+      }
+      if (!found.length) { this.toast('The copied part has changed or was deleted — select it and copy it again', 'warn'); return; }
+      if (this.mode === 'tool') this.endTool();
+      this.startXform('move');
+      const x = this.xf; x.bodies = found; x.copy = true; x.paste = true;
+      x.pts = [this.partsAnchor(found, true)]; x.step = 1;
+      this.selectParts(found);
+      this.xfHint();
+      this.setHint(`Paste: the copy follows the cursor (by its bottom centre) — click to place it · type x,y,z for an exact offset · ${found.length < clip.parts.length ? 'some copied parts no longer exist · ' : ''}Esc cancels`);
     },
     endTool() {
       if (this.mode !== 'tool') return;
@@ -480,7 +549,7 @@ export function installTools(App) {
         }
         const h = this.xfPoint(e, null); if (!h) return;
         x.pts = [h.point]; x.step = 1; x.last = null;
-        if (x.kind === 'rotate') x.axis = V.norm(this.xfAxisAt(e));
+        if (x.kind === 'rotate') { x.axis = V.norm(this.xfAxisAt(e)); x.axis0 = x.axis; }
         this.hover = { face: -1, edge: -1 }; this.updateHighlight();
         this.xfHint(); this.xfMove(e);
         return;
@@ -553,6 +622,11 @@ export function installTools(App) {
         const u = V.mul(V.norm(dir), d);
         this.xfCommit({ dx: u[0], dy: u[1], dz: u[2] }); return true;
       }
+      if (x.kind === 'rotate' && x.step === 0 && v.kind === 'number' && (x.bodies || this.selParts(true).length)) {
+        x.bodies = x.bodies || this.selParts(true);
+        const c = this.partsAnchor(x.bodies, false), ax = x.lock == null ? [0, 0, 1] : AX[x.lock];
+        this.xfCommit({ pivot: c, axis: ax, angle: v.v }); return true;
+      }
       if (x.kind === 'rotate' && x.step === 2 && (v.kind === 'number')) { this.xfCommit({ pivot: x.pts[0].map(r6), axis: x.axis.map(r6), angle: v.v }); return true; }
       if (x.kind === 'scale' && x.step === 2) {
         const L = V.dist(x.pts[0], x.pts[1]);
@@ -568,10 +642,11 @@ export function installTools(App) {
       if (this.xf) {
         const x = this.xf;
         const arrows = { ArrowRight: 0, ArrowLeft: 1, ArrowUp: 2 };
-        if (k in arrows) { x.lock = x.lock === arrows[k] ? null : arrows[k]; this.toast(x.lock == null ? 'Axis unlocked' : `Locked to the ${AXNAME[x.lock]} axis (${'XYZ'[x.lock]})`); if (this._lastXfEv) this.xfMove(this._lastXfEv); return true; }
-        if (k === 'ArrowDown') { x.lock = null; if (this._lastXfEv) this.xfMove(this._lastXfEv); return true; }
+        if (k in arrows) { this.setAxisLock(x.lock === arrows[k] ? null : arrows[k]); return true; }
+        if (k === 'ArrowDown') { this.setAxisLock(null); return true; }
         if (k === 'Control') { x.copy = !x.copy; this.xfHint(); if (this._lastXfEv && x.step) this.xfMove(this._lastXfEv); return true; }
         if (k === 'Escape') {
+          if (x.paste) { this.endTool(); return true; }
           if (x.step > 0) { if (x.bodies) this.vp.setBodyMotion(x.bodies, null); this.vp.setGhostCopies(null); this.vp.setMeasure(null); this.vp.setLabels([]); x.step = 0; x.pts = []; x.moved = false; this.xfHint(); return true; }
           this.endTool(); return true;
         }
@@ -603,7 +678,7 @@ export function installTools(App) {
       this.vp.container.append(this._vcb.box);
       this._vcb.box.hidden = false;
     },
-    hideVCB() { if (this._vcb) this._vcb.box.hidden = true; },
+    hideVCB() { if (this._vcb) { this._vcb.box.hidden = true; this._vcb.box.querySelector('.vcb-axes')?.remove(); } },
     setVCB(t) { if (this._vcb && document.activeElement !== this._vcb.input) this._vcb.input.value = t; },
 
     // ======================================================== Eraser

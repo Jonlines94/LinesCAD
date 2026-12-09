@@ -1,8 +1,8 @@
 {
-  "version": "0.21.3",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.3-portable.exe",
-  "sha256": "6df78fffb3584d9eee9632ccab38e774a7a1965d463fd19dd9da3a54b91094db",
-  "size": 115794857,
+  "version": "0.21.4",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.4-portable.exe",
+  "sha256": "3de1928dc1cf36b902a28c714dc51996e833153136caf811026d19f9acfed1ef",
+  "size": 115797752,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Build cabinets in 3D: Power → 3D cabinet → Build, pick a part and click to fit it. DIN devices now only clip onto DIN rails (2D and 3D) — no overlaps, no overhangs, full rails refused. Drag devices between rails, Delete removes, Ctrl+D copies onto the rail."
+  "notes": "Copy and paste parts with Ctrl+C / Ctrl+V (the copy follows the cursor, click to place). Rotate about X, Y or Z with the new axis buttons or arrow keys, or type an angle to turn a selected part about its centre."
 }

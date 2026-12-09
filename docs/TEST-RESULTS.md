@@ -1,5 +1,21 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.4 copy / paste and rotate axes
+
+- `npm test`: all suites pass (709 ok lines); `methods.test.mjs` adds copy / paste (clipboard,
+  bottom-centre anchor, typed offset, part found again after indices change, deleted part) and
+  rotate (typed angle about X / Y / Auto through the part centre, axis change after the centre click).
+- Browser (Chromium, real mouse and keyboard), 13 checks pass: Ctrl+C with nothing selected
+  explains; double-click → Ctrl+C → Ctrl+V → the copy follows the cursor → click places it;
+  Ctrl+A → Ctrl+C → Ctrl+V → typed 0,0,100 copies both parts; Ctrl+A → Delete removes all;
+  Rotate shows Auto / X / Y / Z; X + typed 90 turns a 40 × 40 × 20 box to 40 × 20 × 40; clicked
+  rotation with ← (Y) pressed after the centre click turns about Y; Move shows the axis buttons.
+  Earlier: Ctrl+A + Delete / Backspace also pass in Create & Learn mode and after clicking the history.
+- CAD lessons by their hint routes: 10 of 11 routes pass; the 11th is the known "fillet every
+  edge by double-click, then chamfer" route (geometry kernel limit, covered by the hints since 0.21.2).
+- Packaged `app.asar` (Electron, xvfb): copy + paste with a typed offset and rotate about X work.
+- `LinesCAD-0.21.4-portable.exe`: 115797752 bytes, SHA-256 `3de1928dc1cf36b902a28c714dc51996e833153136caf811026d19f9acfed1ef`. **Not run on Windows.**
+
 ## 0.21.3 3D cabinet building
 
 - `npm test`: all suites pass, including the new `panelmount.test.mjs` (all 19 mission panels and

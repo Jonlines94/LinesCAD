@@ -18,7 +18,10 @@ panel to resize it (double-click the edge to reset).
 - Draw on the ground or on any flat face with Line (L), Rectangle (R), Circle (C); Push/Pull (P)
   turns areas into solids. Or use Sketch → Extrude / Revolve / Sweep / Loft.
 - Modify with Fillet, Chamfer, Shell, Hole (clearance, counterbore, countersink, heat-set insert,
-  tapped), Thread, Pattern, Mirror, Split, Move / Rotate / Scale.
+  tapped), Thread, Pattern, Mirror, Split, Move / Rotate / Scale (Rotate: Auto / X / Y / Z
+  buttons or arrow keys pick the axis; with a part selected, type an angle and press Enter).
+- Select parts with a double-click, a box or Ctrl+A; Delete removes them; Ctrl+C / Ctrl+V copies
+  and pastes (the copy follows the cursor — click to place it, or type x,y,z).
 - Type sizes: every number box accepts maths and parameters (`width / 2 + 3`, `1in`).
 - Inspect with Tape (T), Dimension (D), Section; check Overhangs; Lay flat on the bed.
 - Export STL, 3MF or STEP, send to your slicer, or render a photo-real image.

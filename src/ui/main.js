@@ -1872,6 +1872,8 @@ class App {
       if (ctrl && k === 'y') { e.preventDefault(); this.redo(); return; }
       if (this.workspace === 'electronics') { if (e.key === '?') this.shortcuts(); else if (this.elec.onKey(e)) e.preventDefault(); return; }
       if (ctrl && k === 'd' && this.mode === 'sketch') { e.preventDefault(); this.editor.duplicate(); return; }
+      if (ctrl && k === 'c' && (this.mode === 'model' || this.mode === 'tool') && !window.getSelection()?.toString()) { e.preventDefault(); this.copyParts(); return; }
+      if (ctrl && k === 'v' && (this.mode === 'model' || this.mode === 'tool')) { e.preventDefault(); this.pasteParts(); return; }
       if (ctrl && k === 'a' && this.mode === 'model') { e.preventDefault(); this.selectAll(); this.setHint(this.partsHint()); return; }
       if (this.mode === 'tool' && e.key === 'Control' && !e.repeat) { this.toolKey(e); return; } // SketchUp: tap Ctrl to copy
       this._ctrlTap = this.mode === 'measure' && e.key === 'Control' && !e.repeat ? performance.now() : false; // tape: a Ctrl tap (released alone) toggles guides
