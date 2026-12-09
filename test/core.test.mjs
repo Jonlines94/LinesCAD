@@ -913,5 +913,25 @@ await test("fillet / chamfer of an inside edge go all round the join (chain), ou
   assert.equal(top.body.faces.length, r0.body.faces.length + 1, "an outside edge is rounded on its own");
 });
 
+await test("pipe: straight, smooth and mitred elbows are hollow with exact volumes", () => {
+  const ring = Math.PI * (103 ** 2 - 101.5 ** 2);
+  const one = (f) => { const r = B.rebuild({ features: [{ id: "p", type: "pipe", od: 206, idia: 203, ...f }] }, { cache: false }); assert.equal(r.results.p.ok, true, r.results.p.error); return r.body; };
+  const near = (a, b, m) => assert.ok(Math.abs(a - b) < b * 1e-4, `${m}: ${a} vs ${b}`);
+  near(vol(one({ kind: "straight", len: 300 })), ring * 300, "straight");
+  const sm = one({ kind: "elbow", angle: 90, radius: 206, segments: 0 });
+  near(vol(sm), ring * Math.PI / 2 * 206, "smooth 90° elbow");
+  const bb = sm.boundingBox.bounds; assert.deepEqual(bb.map((p) => p.map((v) => Math.round(v))), [[-103, -103, 0], [206, 103, 309]], "starts at the origin going up, ends facing +X");
+  // 5 mitred gores: centre line = 2·(N−1)·R·tan(δ/2), δ = 22.5°
+  const seg = one({ kind: "elbow", angle: 90, radius: 206, segments: 5, len0: 50, len1: 50 });
+  near(vol(seg), ring * (8 * 206 * Math.tan(Math.PI / 16) + 100), "5-piece elbow + straights");
+  assert.equal(B.solidsOf(seg).length, 1, "one part");
+  const flat = one({ kind: "elbow", angle: 90, radius: 206, segments: 0, lay: "flat" });
+  assert.ok(Math.abs(flat.boundingBox.bounds[0][2]) < 1e-6 && Math.abs(flat.boundingBox.bounds[1][2] - 206) < 1e-6, "lying flat sits on the bed");
+  const bad = (f, re) => { const r = B.rebuild({ features: [{ id: "p", type: "pipe", od: 206, idia: 203, kind: "elbow", ...f }] }, { cache: false }); assert.match(r.results.p.error, re); };
+  bad({ idia: 210 }, /Inner diameter must be smaller/);
+  bad({ radius: 100 }, /Bend radius must be more than half/);
+  bad({ segments: 2, angle: 180 }, /too few for a 180° bend/);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

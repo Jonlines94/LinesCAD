@@ -1,5 +1,19 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.5 Pipe tool, Eraser in Create & Learn
+
+- `npm test`: all suites pass (710 ok lines). New core test: straight pipe, smooth 90° elbow and
+  5-piece mitred elbow with straight ends match the volumes worked out by hand (ring area × centre
+  line length; mitred centre line = 2·(N−1)·R·tan(δ/2)) to 0.01 %, the elbow is one part, lying
+  flat sits on the bed, and bad inputs (inner ≥ outer, bend radius too small, too few segments)
+  give a message.
+- Browser (Chromium, real mouse and keyboard), 18 checks pass: Pipe button in both modes, dialog
+  fields, default Ø206 / Ø203 5-piece elbow built, edit → smooth + lying flat, inner ≥ outer
+  explained, Straight shows Length only and adds a new part; Eraser, Delete, Box, Cylinder, Sphere
+  visible in Create & Learn; Eraser button and E key start the eraser there.
+- Packaged `app.asar` (Electron, xvfb): the default pipe builds (same volume) and the Eraser shows.
+- `LinesCAD-0.21.5-portable.exe`: 115797310 bytes, SHA-256 `bfbc3e73c1f2e78a8bc1e8e516d3d007e22d793933fef50d69ed0ca6acf10ce7`. **Not run on Windows.**
+
 ## 0.21.4 copy / paste and rotate axes
 
 - `npm test`: all suites pass (709 ok lines); `methods.test.mjs` adds copy / paste (clipboard,

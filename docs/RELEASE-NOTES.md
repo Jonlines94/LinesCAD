@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.21.5 — Pipe tool, Eraser back in Create & Learn
+
+- **Pipe** (ribbon → Create → Pipe, or Ctrl+K "Pipe / elbow"): a straight pipe or an elbow from
+  its **outer Ø** and **inner Ø** (the wall thickness is shown; inner 0 = solid bar). Elbows take a
+  bend angle (up to 180°), a bend radius to the centre line, optional straight lengths at each end,
+  and **Segments**: 0 for a smooth bend, or 2–30 straight pieces with mitred joints like an
+  adjustable sheet-metal duct elbow (5 is common for 90°). Standing (starts on the floor going up,
+  turns towards +X) or lying flat on the bed. It is one step in the history: edit it any time to
+  change the sizes. A new pipe is its own part by default. Example: outer 206, inner 203, 90°,
+  radius 206, 5 segments.
+- **Eraser, Delete, Box, Cylinder and Sphere** are shown in Create & Learn mode again (they were
+  only in Professional mode, so the Eraser looked removed). The E key works in both modes.
+
 ## 0.21.4 — copy and paste parts, rotate about X / Y / Z
 
 - **Ctrl+C / Ctrl+V for parts** in the Design Studio. Select parts (double-click, drag a box or

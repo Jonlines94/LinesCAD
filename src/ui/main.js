@@ -72,8 +72,8 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull', combine: 'Join', explode: 'Explode', delete: 'Delete', erase: 'Erase' };
-const TYPE_ICONS = { sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull', combine: 'combine', explode: 'explode', delete: 'trash', erase: 'eraser' };
+const TYPE_NAMES = { pipe: 'Pipe', sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull', combine: 'Join', explode: 'Explode', delete: 'Delete', erase: 'Erase' };
+const TYPE_ICONS = { pipe: 'pipe', sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull', combine: 'combine', explode: 'explode', delete: 'trash', erase: 'eraser' };
 const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect'], ['new', 'New component']];
 const PICKER_TYPES = { pushpull: 'face', erase: 'edges', fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
 const pickCount = (f, key) => (key === 'joint' ? (f.moving ? 1 : 0) + (f.fixed ? 1 : 0) : key === 'face' || key === 'cylface' ? (f.face ? 1 : 0) : (f[key] || []).length);
@@ -113,6 +113,23 @@ function featureFields(f) {
           ? [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 }]
           : [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }];
       return [...dims, { k: 'position', label: f.shape === 'sphere' ? 'Centre' : 'Base centre', type: 'xyz' }, { k: 'op', label: 'Operation', type: 'seg', options: OPS }];
+    }
+    case 'pipe': {
+      const wall = (parseFloat(f.od) - parseFloat(f.idia)) / 2;
+      return [
+        { k: 'kind', label: 'Shape', type: 'seg', options: [['straight', 'Straight'], ['elbow', 'Elbow']] },
+        { k: 'od', label: 'Outer Ø', type: 'num', unit: 'mm', min: 0.001 },
+        { k: 'idia', label: 'Inner Ø', type: 'num', unit: 'mm', min: 0, help: Number.isFinite(wall) && wall > 0 ? `Wall ${fmt(wall, 3)} mm. 0 = solid bar.` : 'Must be smaller than the outer Ø. 0 = solid bar.' },
+        { k: 'len', label: 'Length', type: 'num', unit: 'mm', min: 0.001, show: (o) => o.kind !== 'elbow' },
+        { k: 'angle', label: 'Bend angle', type: 'num', unit: '°', min: 0.001, max: 180, show: (o) => o.kind === 'elbow' },
+        { k: 'radius', label: 'Bend radius', type: 'num', unit: 'mm', min: 0.001, show: (o) => o.kind === 'elbow', help: 'To the pipe\'s centre line; more than half the outer Ø. Sheet-metal elbows are often 1–1.5 × the diameter.' },
+        { k: 'segments', label: 'Segments', type: 'num', int: true, min: 0, max: 30, show: (o) => o.kind === 'elbow', help: '0 = smooth bend. 2 or more = straight pieces with mitred joints, like an adjustable duct elbow (5 is common for 90°).' },
+        { k: 'len0', label: 'Straight at start', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'elbow' },
+        { k: 'len1', label: 'Straight at end', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'elbow' },
+        { k: 'lay', label: 'Orientation', type: 'seg', options: [['up', 'Standing'], ['flat', 'Lying flat']], help: 'Standing: starts on the floor going up (an elbow turns towards +X). Lying flat: on the bed, starting along +Y.' },
+        { k: 'position', label: 'Start centre', type: 'xyz' },
+        { k: 'op', label: 'Operation', type: 'seg', options: OPS },
+      ];
     }
     case 'mirror': return [{ k: 'plane', label: 'Mirror plane', type: 'seg', options: [['YZ', 'YZ'], ['XZ', 'XZ'], ['XY', 'XY']], help: 'The body is mirrored and joined to itself.' }];
     case 'move': return [
@@ -1000,14 +1017,14 @@ class App {
         btn('move', 'Move', () => this.runAction('move'), { disabled: !free, on: this.xf?.kind === 'move', title: `Move / Copy (${this.keyFor('move') || 'M'}): click a point, click where it goes · Ctrl = copy · arrow keys lock an axis · type a distance, then x5 for an array` }),
         btn('rotate', 'Rotate', () => this.runAction('rotate'), { disabled: !free, on: this.xf?.kind === 'rotate', title: `Rotate (${this.keyFor('rotate') || 'Q'}): click the centre (on a face to rotate in its plane), the start and the end of the angle · snaps to 15° · Ctrl = copy` }),
         btn('scale', 'Scale', () => this.runAction('scale'), { icon: 'scale', disabled: !free, on: this.xf?.kind === 'scale', title: `Scale (${this.keyFor('scale') || 'S'}): click the fixed point, a reference point, then drag · type 2, 50% or a new length` }),
-        btn('eraser', 'Eraser', () => this.runAction('eraser'), { disabled: !free, on: !!this.eraser, cmp: true, title: `Eraser (${this.keyFor('eraser') || '—'}): click a line drawn on a face to remove it (the face heals), or guides and measurements` }),
-        btn('trash', 'Delete', () => this.deleteSelection(), { disabled: busy, cmp: true, title: 'Delete the selected parts (Delete)' })),
+        btn('eraser', 'Eraser', () => this.runAction('eraser'), { disabled: !free, on: !!this.eraser, title: `Eraser (${this.keyFor('eraser') || '—'}): click a line drawn on a face to remove it (the face heals), or guides and measurements` }),
+        btn('trash', 'Delete', () => this.deleteSelection(), { disabled: busy, title: 'Delete the selected parts (Delete)' })),
       group('Create', btn('sketch', 'Sketch', () => this.startSketch(), { disabled: busy, title: `New sketch (${this.keyFor('sketch') || '—'})` }), btn('extrude', 'Extrude', () => this.startFeature('extrude'), { disabled: busy, title: `Extrude (${this.keyFor('extrude') || '—'})` }),
         btn('pushpull', 'Push/Pull', () => (this.mode === 'pushpull' ? this.endPushPull() : this.runAction('pushpull')), { disabled: !free, on: this.mode === 'pushpull', title: `Push/Pull (${this.keyFor('pushpull')}): drag a flat face of the body — or a sketch — to add or remove material. Type a distance for an exact value.` }),
         btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches', cmp: true }),
         btn('sweep', 'Sweep', () => this.startFeature('sweep'), { disabled: busy, title: 'Sweep a profile along a path' }),
         btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a 3MF, STL or STEP file (or drag one onto the window)' }),
-        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy, cmp: true }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy, cmp: true }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy, cmp: true })),
+        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy }), btn('pipe', 'Pipe', () => this.startFeature('pipe'), { disabled: busy, title: 'Pipe or elbow — set the outer and inner diameter' })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: `Fillet (${this.keyFor('fillet') || '—'})` }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy, cmp: true }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
         btn('holefeat', 'Hole', () => this.startFeature('hole'), { disabled: busy, title: 'Hole: clearance, counterbore, countersink, heat-set insert or tapped (H)' }),
         btn('thread', 'Thread', () => this.startFeature('thread'), { disabled: busy, title: 'Modelled ISO metric thread on a shaft or in a hole' }),
@@ -1270,6 +1287,8 @@ class App {
       f.faces = this.sel.faces.map((i) => this.faceRef(i));
     } else if (type === 'primitive') {
       Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, position: [0, 0, 0], op: 'join' });
+    } else if (type === 'pipe') {
+      Object.assign(f, { kind: 'elbow', od: 206, idia: 203, len: 300, angle: 90, radius: 206, segments: 5, len0: 50, len1: 50, lay: 'up', position: [0, 0, 0], op: 'new' });
     } else if (type === 'mirror') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       f.plane = 'YZ';

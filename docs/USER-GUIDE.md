@@ -22,6 +22,8 @@ panel to resize it (double-click the edge to reset).
   buttons or arrow keys pick the axis; with a part selected, type an angle and press Enter).
 - Select parts with a double-click, a box or Ctrl+A; Delete removes them; Ctrl+C / Ctrl+V copies
   and pastes (the copy follows the cursor — click to place it, or type x,y,z).
+- **Pipe** (Create → Pipe): straight pipe or elbow from outer and inner Ø; an elbow can be smooth
+  or made of mitred segments like a sheet-metal duct elbow, with straight ends if wanted.
 - Type sizes: every number box accepts maths and parameters (`width / 2 + 3`, `1in`).
 - Inspect with Tape (T), Dimension (D), Section; check Overhangs; Lay flat on the bed.
 - Export STL, 3MF or STEP, send to your slicer, or render a photo-real image.

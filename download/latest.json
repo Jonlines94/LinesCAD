@@ -1,8 +1,8 @@
 {
-  "version": "0.21.4",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.4-portable.exe",
-  "sha256": "3de1928dc1cf36b902a28c714dc51996e833153136caf811026d19f9acfed1ef",
-  "size": 115797752,
+  "version": "0.21.5",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.5-portable.exe",
+  "sha256": "bfbc3e73c1f2e78a8bc1e8e516d3d007e22d793933fef50d69ed0ca6acf10ce7",
+  "size": 115797310,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Copy and paste parts with Ctrl+C / Ctrl+V (the copy follows the cursor, click to place). Rotate about X, Y or Z with the new axis buttons or arrow keys, or type an angle to turn a selected part about its centre."
+  "notes": "Pipe tool: straight pipes and elbows (smooth or mitred segments) from outer and inner diameter. Eraser, Delete, Box, Cylinder and Sphere shown in Create & Learn again."
 }

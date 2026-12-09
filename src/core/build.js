@@ -721,6 +721,72 @@ export function createBuilder(R, { oc } = {}) {
   // own: (push/pull, op 'auto') new material belongs to the one component it overlaps most;
   // otherwise an explicit Join merges every component it touches.
   // keep: extra edges to keep as seams (the outline of pulled sketch areas)
+  // Pipe / duct: straight tube or elbow (smooth, or mitred gores like sheet-metal duct).
+  // Built standing: the start face is centred on `position`, running up +Z; an elbow turns
+  // towards +X about a centre R to the side. "Lying" turns it so the bend lies flat on the bed.
+  function pipeInfo(f) {
+    const od = num(f.od, 206), id = num(f.idia, 203);
+    if (!(od > 0)) throw new Error('Outer diameter must be greater than zero');
+    if (!(id >= 0) || id >= od) throw new Error('Inner diameter must be smaller than the outer diameter (0 = solid bar)');
+    const ro = od / 2, ri = id / 2;
+    if (f.kind !== 'elbow') {
+      const L = num(f.len, 300);
+      if (!(L > 0)) throw new Error('Length must be greater than zero');
+      return { ro, ri, L };
+    }
+    const A = num(f.angle, 90), Rb = num(f.radius, od), L0 = num(f.len0, 0), L1 = num(f.len1, 0);
+    const N = Math.round(num(f.segments, 0));
+    if (!(A > 0 && A <= 180)) throw new Error('Bend angle must be between 0 and 180°');
+    if (!(Rb > ro + 1e-6)) throw new Error(`Bend radius must be more than half the outer diameter (over ${+(ro).toFixed(2)} mm), measured to the pipe's centre line`);
+    if (L0 < 0 || L1 < 0) throw new Error('Straight lengths cannot be negative');
+    if (N !== 0 && (N < 2 || N > 30)) throw new Error('Segments: 0 for a smooth bend, or 2 to 30 pieces');
+    if (N && A / (N - 1) > 90 + 1e-9) throw new Error(`${N} pieces is too few for a ${A}° bend: each joint can turn at most 90°. Use ${Math.ceil(A / 90) + 1} or more`);
+    return { ro, ri, A, Rb, L0, L1, N };
+  }
+  function tube(ro, ri, len, p, d) {
+    let t = R.makeCylinder(ro, len, p, d);
+    if (ri > 0) t = t.cut(R.makeCylinder(ri, len + 2, V.sub(p, d), d));
+    return t;
+  }
+  function makePipe(f) {
+    const g = pipeInfo(f);
+    let s;
+    if (f.kind !== 'elbow') s = tube(g.ro, g.ri, g.L, [0, 0, 0], [0, 0, 1]);
+    else {
+      const { ro, ri, A, Rb, L0, L1, N } = g;
+      const rad = (a) => a * Math.PI / 180;
+      const C = [Rb, 0, L0];                                   // bend centre
+      const dirAt = (a) => [Math.sin(rad(a)), 0, Math.cos(rad(a))];        // pipe direction
+      const ptAt = (a) => [Rb - Rb * Math.cos(rad(a)), 0, L0 + Rb * Math.sin(rad(a))]; // centre line
+      const parts = [];
+      if (L0 > 0) parts.push(tube(ro, ri, L0, [0, 0, 0], [0, 0, 1]));
+      if (!N) {
+        let d = R.drawCircle(ro);
+        if (ri > 0) d = d.cut(R.drawCircle(ri));
+        let el = d.sketchOnPlane(new Plane([0, 0, L0], [1, 0, 0], [0, 0, 1])).revolve([0, 1, 0], { origin: C, angle: A });
+        parts.push(el);
+      } else {
+        const dl = A / (N - 1), big = (Rb + ro) * 3, half = Rb * Math.tan(rad(dl / 2)) + 2 * ro;
+        const ray = (a) => [C[0] - big * Math.cos(rad(a)), C[2] + big * Math.sin(rad(a))]; // (x, z)
+        for (let k = 0; k < N; k++) {
+          const a = k * dl, a0 = Math.max(0, a - dl / 2), a1 = Math.min(A, a + dl / 2);
+          const d = dirAt(a), p = ptAt(a);
+          const piece = tube(ro, ri, 2 * half, V.sub(p, V.mul(d, half)), d);
+          // wedge between the two mitre planes (radial planes through the bend axis)
+          const w = R.draw([C[0], C[2]]).lineTo(ray(a0)).lineTo(ray((a0 + a1) / 2)).lineTo(ray(a1)).close()
+            .sketchOnPlane(new Plane([0, big, 0], [1, 0, 0], [0, -1, 0])).extrude(2 * big);
+          parts.push(piece.intersect(w));
+        }
+      }
+      if (L1 > 0) parts.push(tube(ro, ri, L1, ptAt(A), dirAt(A)));
+      s = parts[0];
+      for (let i = 1; i < parts.length; i++) s = s.fuse(parts[i]);
+    }
+    if (f.lay === 'flat') s = s.rotate(-90, [0, 0, 0], [1, 0, 0]).translate([0, 0, g.ro]);
+    const p = (f.position || [0, 0, 0]).map((x) => num(x));
+    return s.translate(p);
+  }
+
   function combine(body, solid, op, own, keep) {
     if (op === 'new') return body ? compound([...solidsOf(body), ...solidsOf(solid)]) : solid;
     if (op === 'cut' && !body) throw new Error('Nothing to cut — create a body first');
@@ -1226,6 +1292,8 @@ export function createBuilder(R, { oc } = {}) {
         solid = R.makeSphere(num(f.dia, 20) / 2).translate(p);
       } else throw new Error('Unknown primitive');
       body = combine(body, solid, f.op || 'join');
+    } else if (f.type === 'pipe') {
+      body = combine(body, makePipe(f), f.op || 'new');
     } else if (f.type === 'mirror') {
       if (!body) throw new Error('No body to mirror');
       const sp = STD_PLANES[f.plane] || STD_PLANES.YZ;
