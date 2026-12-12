@@ -10,7 +10,7 @@
   `test/jobs.test.mjs` (starts unsolved 0/7, solved by the steps its hints give).
 - Browser (Chromium): the new parts place, the Internet line properties show Line / Status and the
   CGNAT note, Check lists the future-proof items, no console errors.
-- EXE: see below. **Not run on Windows.**
+- `LinesCAD-0.21.6-portable.exe`: 115802858 bytes, SHA-256 `7b46bc3c29b7e774d75edb70b6ac76405795ee60eeace0c6455a3559b0748d86`; the packaged renderer contains the new parts. **Not run on Windows.**
 
 ## 0.21.5 Pipe tool, Eraser in Create & Learn
 
