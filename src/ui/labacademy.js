@@ -1,7 +1,7 @@
 // Homelab Academy: the missions panel (lessons + break/fix, live objectives, hints, XP and levels)
 // and the simulated web browser with the web interfaces of the lab's software.
 import { el } from './forms.js';
-import { spec } from './netmodel.js';
+import { spec, activeWan } from './netmodel.js';
 import {
   OSES, APPS, CPUS, apps, children, osOf, isOn, isComputer, addWorkload, removeWorkload, canHost, resources, storage, hardware,
   fmtGB, fmtTB, appPorts, envOs,
@@ -384,8 +384,9 @@ const PAGES = {
   router(r, W) {
     const d = r.target.dev, net = this.net, H = hosts(net);
     const root = el('div', { class: 'wrouter' }, appHead(`${spec(d).label} — ${d.name}`, 'Administration', 'rt'));
-    const wan = net.devices.find((x) => spec(x).wan);
-    root.append(card('Status', kv([['Internet', wan ? `Connected · ${wan.isp ?? spec(wan).isp} Mb/s` : 'No WAN'], ['WAN address', net.wanIp || '81.2.69.142'], ['LAN', `${d.ip}/${d.prefix || 24}`], ...((d.vlans || []).map((f) => [`VLAN ${f.vlan}`, `${f.ip}/${f.prefix || 24}`]))])));
+    const aw = activeWan(net, d.id), wan = aw.dev;
+    const lines = aw.lines.map((w) => `${w.d.name}: ${w.up ? (w.d === wan ? 'in use' : 'standby') : 'down'}`).join(' · ');
+    root.append(card('Status', kv([['Internet', wan ? `Connected via ${wan.name}${aw.backup ? ' (backup — main line down)' : ''} · ${wan.isp ?? spec(wan).isp} Mb/s` : aw.down ? `Down — ${aw.down.name} has no service` : 'No WAN'], ...(aw.lines.length > 1 ? [['Lines', lines]] : []), ['WAN address', wan && spec(wan).cgnat ? '100.72.18.44 (shared — CGNAT)' : net.wanIp || '81.2.69.142'], ['LAN', `${d.ip}/${d.prefix || 24}`], ...((d.vlans || []).map((f) => [`VLAN ${f.vlan}`, `${f.ip}/${f.prefix || 24}`]))])));
     const leases = H.filter((h) => h.ip && h.gw && (h.gw === d.ip || (d.vlans || []).some((f) => f.ip === h.gw)));
     const t = el('table', { class: 'wtable' }, el('tr', {}, el('th', { text: 'Host' }), el('th', { text: 'IP' }), el('th', { text: 'VLAN' })));
     for (const h of leases) t.append(el('tr', {}, el('td', { text: h.host }), el('td', { text: h.ip }), el('td', { text: String(h.vlan) })));
@@ -396,6 +397,7 @@ const PAGES = {
     root.append(card('Settings', el('label', { class: 'wf' }, el('span', { text: 'DHCP DNS server' }), dns), ta('vl', 'VLAN interfaces', '20 192.168.20.1/24'), ta('fwd', 'Port forwarding', '443 192.168.1.20'), ta('fw', 'Firewall rules (first match)', 'block 192.168.20.0/24 any'),
       el('div', { class: 'wbar' }, btn('Save & apply', () => this.webDo(() => { d.dns = f.dns.trim() || undefined; d.fw = f.fw; d.forwards = f.fwd; d.vlans = f.vl.split('\n').map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 2 && +p[0] > 1).map(([v, ip]) => ({ vlan: +v, ip: ip.split('/')[0], prefix: +(ip.split('/')[1] || 24) })); }), 'wbtn primary'))));
     const fw = parseForwards(d.forwards);
+    if (fw.length && wan && spec(wan).cgnat) root.append(card('Port forwarding will not work', el('div', { class: 'wrow' }, el('span', { text: `${wan.name} shares one public IPv4 address with other customers (CGNAT), so nothing outside can reach these forwards. Use a VPN overlay or tunnel, or IPv6.` }))));
     if (fw.length) root.append(card('Open to the Internet', ...fw.map((x) => el('div', { class: 'wrow' }, el('span', { text: `:${x.port} → ${x.to}:${x.toPort}` }), [22, 3389, 445, 8006, 3306, 5432].includes(x.toPort) ? el('small', { class: 'bad', text: 'dangerous' }) : null))));
     return root;
   },

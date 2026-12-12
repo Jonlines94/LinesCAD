@@ -8,7 +8,7 @@ import { el, isTrackpadPan } from './forms.js';
 import { icon } from './icons.js';
 import {
   G, NET_TYPES, MEDIA, spec, rj45, sfpN, portName, portKind, portSpeed, portsUsed, devPorts, freePort, linkSpeed,
-  spanningTree, netIssues, autoAddress, tracePath, netBom, intToIp, maskOf, fmtSpeed, cableMax,
+  spanningTree, netIssues, autoAddress, tracePath, netBom, intToIp, maskOf, fmtSpeed, cableMax, isOnt, futureProof, wanPrio,
 } from './netmodel.js';
 import {
   parseSI, fmtSI, LED_COL, MODELS, BATTERIES, PARTS, partPins, rotP, pinPos, key, onSeg, netlist, operatingPoint, LiveSim,
@@ -596,7 +596,7 @@ export class Electronics {
   specLine(d) {
     const t = spec(d), bits = [];
     if (rj45(d)) bits.push(`${rj45(d)} × ${fmtSpeed(t.speed || 1000)}b/s RJ45${t.wanPort ? ` (port ${t.wanPort} = WAN)` : ''}`);
-    if (sfpN(d) && !t.wan) bits.push(`${sfpN(d)} × ${d.type === 'modem' ? 'PON fibre' : `${fmtSpeed(t.sfpSpeed)}b/s SFP${t.sfpSpeed >= 10000 ? '+' : ''}`}`);
+    if (sfpN(d) && !t.wan) bits.push(`${sfpN(d)} × ${isOnt(d) ? 'PON fibre' : `${fmtSpeed(t.sfpSpeed)}b/s SFP${t.sfpSpeed >= 10000 ? '+' : ''}`}`);
     if (t.ap) bits.push(`${t.ap} radio (~${t.wifiMbps} Mb/s real throughput)`);
     else if (t.wlan) bits.push('Wi-Fi client');
     if (t.poe) bits.push(`PoE+ ${d.poeBudget ?? t.poe.budget} W budget`);
@@ -640,7 +640,10 @@ export class Electronics {
             if (!t.l3) P.append(field('Gateway', d.gw, (v) => { d.gw = v.trim(); if (d.gw) d.addr = 'manual'; }), field('DNS server', d.dns, (v) => { d.dns = v.trim() || undefined; }, { ph: 'blank = from DHCP' }));
             P.append(field('VLAN', d.vlan ?? 1, (v) => { d.vlan = Math.max(1, Math.min(4094, Math.round(+v) || 1)); }, { unit: 'access VLAN' }));
           }
-          if (t.wan) P.append(field('Plan speed', d.isp ?? t.isp, (v) => { d.isp = Math.max(1, +v || t.isp); }, { unit: 'Mb/s' }));
+          if (t.wan) P.append(field('Plan speed', d.isp ?? t.isp, (v) => { d.isp = Math.max(1, +v || t.isp); }, { unit: t.sat || t.backup ? 'Mb/s · typical, varies' : 'Mb/s' }));
+          if (t.wan) P.append(field('Line', String(wanPrio(d)), (v) => { d.wanPrio = +v; }, { options: [['1', 'Main line'], ['2', 'Backup line (used when the main one fails)']] }),
+            field('Status', d.down ? 'down' : 'up', (v) => { if (v === 'down') d.down = true; else delete d.down; }, { options: [['up', 'Working'], ['down', 'Down — simulate an outage']] }));
+          if (t.cgnat) P.append(el('div', { class: 'help', text: 'Shared public IPv4 (CGNAT): devices on this line can reach the Internet, but port forwards on your router cannot be reached from outside. Use a VPN overlay or tunnel, or IPv6, for remote access.' }));
           if (t.managed || d.type === 'uswitch' || d.type === 'patch' || d.type === 'patch10') P.append(field('RJ45 ports', rj45(d), (v) => { d.ports = Math.max(4, Math.min(48, Math.round(+v) || t.ports)); }, { options: [5, 8, 16, 24, 48].map((n) => [n, `${n} × ${fmtSpeed(t.speed || 1000)}b/s${n === t.ports ? ' (default)' : ''}`]), rerender: true }));
           if (t.poe) P.append(field('PoE budget', d.poeBudget ?? t.poe.budget, (v) => { d.poeBudget = Math.max(0, +v || 0); }, { unit: `W · max ${t.poe.perPort} W/port (802.3${t.poe.std})` }));
           if (t.pd) P.append(field('Power', d.powered || 'poe', (v) => { d.powered = v; }, { options: [['poe', `PoE 802.3${t.pd.std} (${t.pd.w} W)`], ['adapter', 'Own power adapter']] }));
@@ -663,7 +666,7 @@ export class Electronics {
           const fix = () => { for (const [end, pk] of [['a', 'pa'], ['b', 'pb']]) { const d = end === 'a' ? a : b, o = end === 'a' ? b : a; if (l[pk] && portKind(d, l[pk]) !== (MEDIA[l.media]?.kind === 'fibre' ? 'sfp' : 'rj45') && !spec(d).wan && d.type !== 'modem') { delete l[pk]; } } this.assignPorts(l); };
           P.append(field('Type', l.media, (v) => { l.media = v; if (v === 'wifi') { delete l.pa; delete l.pb; } else fix(); }, { options: Object.entries(MEDIA).map(([k, m]) => [k, `${m.label} — ${m.note}`]), rerender: true }));
           if (l.media !== 'wifi') {
-            const portOpts = (d) => [['', '—'], ...Array.from({ length: devPorts(d) }, (_, i) => i + 1).map((n) => [n, `${portName(d, n)} (${portKind(d, n) === 'sfp' ? (d.type === 'modem' ? 'PON' : 'SFP') : 'RJ45'} ${fmtSpeed(portSpeed(d, n))})`])];
+            const portOpts = (d) => [['', '—'], ...Array.from({ length: devPorts(d) }, (_, i) => i + 1).map((n) => [n, `${portName(d, n)} (${portKind(d, n) === 'sfp' ? (isOnt(d) ? 'PON' : 'SFP') : 'RJ45'} ${fmtSpeed(portSpeed(d, n))})`])];
             if (devPorts(a)) P.append(field(`Port on ${a?.name}`, l.pa ?? '', (v) => { l.pa = Math.round(+v) || undefined; }, { options: portOpts(a) }));
             if (devPorts(b)) P.append(field(`Port on ${b?.name}`, l.pb ?? '', (v) => { l.pb = Math.round(+v) || undefined; }, { options: portOpts(b) }));
             P.append(field('Length', l.len ?? '', (v) => { l.len = v === '' ? undefined : Math.max(0, +v || 0); }, { unit: 'm' }), field('VLAN', l.vlan ?? 1, (v) => { l.vlan = Math.max(1, Math.round(+v) || 1); }, { unit: 'untagged' }));
@@ -731,7 +734,7 @@ export class Electronics {
     if (net) this.netSummary(P); else this.circSummary(P);
   }
 
-  allIssues() { const n = this.net; return [...netIssues(n), ...labIssues(n), ...labNetIssues(n), ...houseIssues(n)]; }
+  allIssues() { const n = this.net; return [...netIssues(n), ...labIssues(n), ...labNetIssues(n), ...houseIssues(n), ...futureProof(n)]; }
   issueList(P, issues) {
     P.append(el('h4', { text: issues.length ? `Checks (${issues.filter((i) => i.level !== 'info').length} issues)` : 'Checks' }));
     if (!issues.length) { P.append(el('p', { class: 'note ok', text: '✓ No problems found' })); return; }

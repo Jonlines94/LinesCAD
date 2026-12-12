@@ -126,6 +126,7 @@ const MOUNT_DEF = {
   ap: ['ceiling'], ap7: ['ceiling'], domecam: ['ceiling'], apout: ['wall', 2500], camera: ['wall', 2400], ptzcam: ['wall', 2700], doorbell: ['wall', 1300],
   tv: ['wall', 1100], thermostat: ['wall', 1500], wallport: ['wall', 300], alarm: ['wall', 1600], evcharger: ['wall', 1100], solar: ['wall', 1300], voip: ['desk'],
   ups: ['floor'], upsdc: ['shelf'], server: ['floor'], rackserver: ['floor'], storage4u: ['floor'], aitower: ['floor'], nas6: ['floor'], printer3d: ['desk'],
+  satdish: ['wall', 4500], cellwan: ['shelf', 1600], ont10g: ['shelf', 1000], router7: ['shelf', 1000], mgig8: ['shelf', 1000],
   router: ['shelf', 1000], modem: ['shelf', 1000], mesh: ['shelf', 1000], hub: ['shelf', 1000], speaker: ['shelf', 1000], console: ['shelf'], streamer: ['shelf'], soundbar: ['shelf'],
   switch8m: ['shelf', 1000], poe8: ['shelf', 1000], uswitch: ['shelf', 1000], nas: ['shelf', 1000], nas2: ['shelf', 1000], plug: ['wall', 300],
 };
@@ -145,7 +146,7 @@ export function placeOf(net, d) {
   return { x: +d.hx, y: +d.hy, z: m.z, mount: m.mount, floor: d.hf || h.floors?.[0]?.id };
 }
 export function roomOfDev(net, d) { const p = placeOf(net, d); return p ? roomAt(net.house, p.floor, p.x, p.y) : null; }
-export const placeable = (d) => !spec(d).wan || d.type === 'modem';
+export const placeable = (d) => !spec(d).wan || d.type === 'modem' || !!spec(d).ont || !!spec(d).physical;
 
 // ------------------------------------------------------------------ cables
 // Cables follow the walls (so along x then y, not straight through rooms), go up a floor height

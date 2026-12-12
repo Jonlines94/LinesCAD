@@ -10,7 +10,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { lookMaterials, environment, railTexture, LabComposer } from './rack3dlook.js';
 import { el, isTrackpadPan } from './forms.js';
-import { spec, MEDIA, devPorts, rj45, sfpN, NET_TYPES } from './netmodel.js';
+import { spec, MEDIA, devPorts, rj45, sfpN, NET_TYPES, isOnt } from './netmodel.js';
 import { devGeom, devArt } from './elecart.js';
 import { RACKS, rackSize, rackUnits, rackable, rackIssues, autoRack, devDims, isComputer, hardware, UPS_MODELS, CPUS, OSES, osOf } from './homelab.js';
 import { labAutoAddress } from './labnet.js';
@@ -761,7 +761,7 @@ export class Rack3D {
     const kA = pa <= rj45(A) ? 'rj45' : 'sfp', kB = pb <= rj45(B) ? 'rj45' : 'sfp';
     let media = kA === 'sfp' && kB === 'sfp' ? 'fibre' : (spec(A).speed || 1000) >= 10000 && (spec(B).speed || 1000) >= 10000 ? 'cat6a' : 'cat6';
     if ((kA === 'sfp') !== (kB === 'sfp')) media = 'cat6a'; // SFP+ to RJ45 module
-    if (A.type === 'modem' && pa > rj45(A)) media = 'os2';
+    if (isOnt(A) && pa > rj45(A)) media = 'os2';
     const l = { id: `l${Date.now().toString(36)}`, a, b, media, pa, pb, len: this.L.small ? 0.5 : 1 };
     net.links.push(l); labAutoAddress(net); E.sel = new Set([l.id]); E.commit();
     E.app.toast(`Patched ${A.name} port ${pa} → ${B.name} port ${pb}`, 'info');

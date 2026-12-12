@@ -1,5 +1,17 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.6 Satellite / backup lines and future-proof check
+
+- `npm test`: all suites pass, including the new `test/wan.test.mjs` (part flags; line order;
+  PC online through the dish with more latency than fibre; dish down → failover to 4G marked as
+  backup; outage shown as information; both lines down → offline; a plain router with two lines is
+  flagged and goes offline with the dish down; CGNAT port-forward warning, none on fibre; traceroute
+  shows the satellite hop; future-proof suggestions) and the new job `job-rural` in
+  `test/jobs.test.mjs` (starts unsolved 0/7, solved by the steps its hints give).
+- Browser (Chromium): the new parts place, the Internet line properties show Line / Status and the
+  CGNAT note, Check lists the future-proof items, no console errors.
+- EXE: see below. **Not run on Windows.**
+
 ## 0.21.5 Pipe tool, Eraser in Create & Learn
 
 - `npm test`: all suites pass (710 ok lines). New core test: straight pipe, smooth 90° elbow and

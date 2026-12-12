@@ -17,7 +17,7 @@ const RACK = new Set(['switch', 'poeswitch', 'uswitch', 'firewall', 'patch', 'se
 const PLATE = new Set(['rack1u', 'storage4u', 'pdu', 'pdu10', 'blank', 'blank10', 'cablemgmt', 'fantray', 'fan10']);
 const LIGHT = new Set(['uswitch', 'switch25', 'switch8m', 'poe8', 'wallport']);
 // look-alikes drawn with another type's art
-const ALIAS = { pi4: 'pi', ap7: 'ap', mesh: 'ap', apout: 'ap', nuc: 'minipc', thin: 'minipc', nas2: 'nas', nas6: 'nas', domecam: 'camera', ptzcam: 'camera', doorbell: 'camera', mediaconv: 'modem', speaker: 'iot', thermostat: 'iot', plug: 'iot', console: 'printer', streamer: 'pikvm', soundbar: 'tv', hub: 'pikvm', alarm: 'printer', evcharger: 'printer', solar: 'printer', printer3d: 'printer' };
+const ALIAS = { satdish: 'modem', cellwan: 'modem', ont10g: 'modem', router7: 'router', mgig8: 'switch8m', pi4: 'pi', ap7: 'ap', mesh: 'ap', apout: 'ap', nuc: 'minipc', thin: 'minipc', nas2: 'nas', nas6: 'nas', domecam: 'camera', ptzcam: 'camera', doorbell: 'camera', mediaconv: 'modem', speaker: 'iot', thermostat: 'iot', plug: 'iot', console: 'printer', streamer: 'pikvm', soundbar: 'tv', hub: 'pikvm', alarm: 'printer', evcharger: 'printer', solar: 'printer', printer3d: 'printer' };
 const isPatch = (d) => d.type === 'patch' || d.type === 'patch10';
 const SRV = new Set(['server', 'rackserver']);
 

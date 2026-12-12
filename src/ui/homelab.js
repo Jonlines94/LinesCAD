@@ -83,6 +83,8 @@ const APPLIANCE = {
   mobile: [0, 0, 0], printer: [6, 40, 150], camera: [0, 0, 70], voip: [0, 0, 70], tv: [60, 120, 450], iot: [1, 2, 20],
   switch16: [12, 20, 280, 1, 230], switch8m: [4, 7, 45, 0, 0, 1], poe8: [6, 12, 90, 0, 0, 1], sfp10: [10, 18, 230, 1, 200], mesh: [6, 12, 110],
   apout: [0, 0, 170], wallport: [0, 0, 8], mediaconv: [2, 4, 40, 0, 0, 1],
+  // Internet & backup (typical figures — a LEO dish draws far more than a fibre box)
+  satdish: [50, 100, 300], cellwan: [4, 10, 180, 0, 0, 1], ont10g: [7, 12, 0, 0, 0, 1], router7: [10, 22, 320, 0, 0, 1], mgig8: [12, 28, 380, 0, 0, 1],
   domecam: [0, 0, 90], ptzcam: [0, 0, 250], doorbell: [0, 0, 120], nvr: [12, 25, 220, 0, 0, 1], alarm: [3, 5, 250],
   console: [3, 200, 450], streamer: [2, 6, 130], soundbar: [10, 60, 400], speaker: [2, 8, 90], hub: [2, 3, 70], thermostat: [1, 2, 200],
   plug: [0.5, 1, 15], evcharger: [3, 5, 800], solar: [10, 20, 1200], printer3d: [10, 350, 600],
@@ -125,6 +127,7 @@ export const DIMS = {
   blank: [440, 44, 20], blank10: [222, 44, 15], cablemgmt: [440, 44, 60], fantray: [440, 44, 120], fan10: [222, 44, 60], ap: [160, 30, 160], camera: [80, 80, 140], voip: [200, 90, 180],
   printer: [400, 250, 380], tv: [960, 560, 60], mobile: [75, 160, 8], iot: [60, 60, 30], internet: [0, 0, 0],
   switch16: [440, 44, 230], switch8m: [200, 28, 120], poe8: [250, 30, 150], sfp10: [440, 44, 200], mesh: [110, 180, 110], apout: [180, 60, 180],
+  satdish: [594, 40, 383], cellwan: [190, 40, 130], ont10g: [160, 40, 120], router7: [260, 50, 180], mgig8: [280, 44, 200],
   wallport: [86, 86, 30], mediaconv: [95, 26, 70], nuc: [117, 54, 112], thin: [130, 35, 130], nas2: [108, 166, 232], nas6: [281, 166, 233],
   domecam: [110, 85, 110], ptzcam: [160, 250, 160], doorbell: [45, 135, 25], nvr: [260, 45, 220], alarm: [250, 300, 80],
   console: [390, 100, 260], streamer: [100, 30, 100], soundbar: [900, 70, 100], speaker: [100, 150, 100], hub: [90, 30, 90], thermostat: [85, 85, 25],
@@ -174,6 +177,14 @@ export const LAB_TYPES = {
   apout: { label: 'Outdoor access point (PoE)', cat: 'Homelab network', color: '#6a5bd6', glyph: 'ap', ports: 1, speed: 1000, ap: 'Wi-Fi 6 outdoor', wifiMbps: 600, pd: { w: 13, std: 'at' }, maxClients: 30 },
   wallport: { label: 'Wall data point (2 × RJ45)', cat: 'Homelab network', color: '#8a96a3', glyph: 'patch', ports: 2, speed: 10000, passive: true, noIp: true },
   mediaconv: { label: 'Fibre media converter (SFP → RJ45)', cat: 'Homelab network', color: '#4c7de8', glyph: 'modem', ports: 1, speed: 1000, sfp: 1, sfpSpeed: 1000, noIp: true },
+  // Internet lines and future-proof kit. `wanMs` = latency the line adds; `cgnat` = shares a public IPv4
+  // address with other customers, so port forwards cannot be reached from outside; `backup` = a
+  // second line by default; `failover` = a router that moves to the next line when one fails.
+  satdish: { label: 'Satellite dish — LEO (Starlink-type)', cat: 'Internet & backup', color: '#3f6fb5', glyph: 'satellite', ports: 1, speed: 1000, noIp: true, wan: true, physical: true, isp: 200, wanMs: 20, cgnat: true, sat: true },
+  cellwan: { label: '4G / 5G router — backup line', cat: 'Internet & backup', color: '#4c7de8', glyph: 'antenna', ports: 1, speed: 1000, noIp: true, wan: true, physical: true, isp: 100, wanMs: 22, cgnat: true, backup: true },
+  ont10g: { label: 'XGS-PON ONT (10G fibre)', cat: 'Internet & backup', color: '#4c7de8', glyph: 'modem', ports: 1, speed: 10000, sfp: 1, sfpSpeed: 10000, noIp: true, sfpName: 'PON', ont: true },
+  router7: { label: 'Dual-WAN router (Wi-Fi 7, 10G, failover)', cat: 'Internet & backup', color: '#2f80ed', glyph: 'router', ports: 5, speed: 2500, sfp: 1, sfpSpeed: 10000, l3: true, ap: 'Wi-Fi 7', wifiMbps: 1500, ip: '192.168.1.1', wanPort: 5, nat: true, failover: true },
+  mgig8: { label: '8-port 10G multi-gig switch', cat: 'Homelab network', color: '#25615a', glyph: 'switch', ports: 8, speed: 10000, managed: true },
   // more machines
   nuc: { label: 'Mini PC (Core i9, 2 × 2.5G)', cat: 'Homelab servers', color: '#475569', glyph: 'minipc', ports: 2, speed: 2500, static: true },
   thin: { label: 'Thin client (used, J4125)', cat: 'Homelab servers', color: '#4b5563', glyph: 'minipc', ports: 1, speed: 1000, static: true },

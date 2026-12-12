@@ -62,7 +62,7 @@ export const COOLING = {
 // appliances: [fans, board °C/W] — most small network gear is fanless
 const APPL_COOL = {
   switch: [[], 1.0], poeswitch: [[[40, 38, 2], [40, 38, 2]], 0.5], firewall: [[], 1.2], uswitch: [[], 3], switch10: [[], 3],
-  router: [[], 2.5], modem: [[], 3], ups: [[[60, 30, 1]], 1], rackserver: [[], 1],
+  router: [[], 2.5], modem: [[], 3], router7: [[], 2], ont10g: [[], 2.5], cellwan: [[], 3], satdish: [[], 0.4], mgig8: [[[40, 30, 1]], 0.8], ups: [[[60, 30, 1]], 1], rackserver: [[], 1],
   switch48: [[[40, 40, 2], [40, 40, 2], [40, 40, 2]], 0.4], aggsw: [[[40, 32, 1.5]], 0.8], switch25: [[], 3], poe10: [[[40, 32, 1.5]], 1.2],
   switch16: [[[40, 30, 1]], 1], sfp10: [[[40, 34, 1.5]], 0.8], poe8: [[], 1.5], switch8m: [[], 3], nvr: [[[60, 28, 1]], 1],
   console: [[[120, 32, 2]], 0.2], printer3d: [[[40, 38, 2]], 0.08], soundbar: [[], 0.4], solar: [[[80, 30, 1]], 1], evcharger: [[], 2], tv: [[], 0.2],

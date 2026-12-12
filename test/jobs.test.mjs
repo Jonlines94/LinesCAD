@@ -72,6 +72,17 @@ const SOLVE = {
     ok(S.checkPassword(dev(net, 'Cam front'), 'Customer2024'), 'the camera password works');
     camSet(dev(net, 'Cam front'), '', '192.168.0.64', '192.168.0.1'); camSet(dev(net, 'Cam back'), '', '192.168.0.65', '192.168.0.1');
   },
+  'job-rural'(net, log) {
+    const old = dev(net, 'Router'), dish = dev(net, 'Dish'), lte = dev(net, '4G router');
+    link(net, dish, old); V.labAutoAddress(net);
+    ok(/Reply from|bytes from/.test(shell(net, log, 'Office PC').exec('ping 1.1.1.1')), 'rural: online through the dish');
+    retype(net, old, 'router7');
+    for (const l of net.links.filter((x) => x.a === old.id || x.b === old.id)) { const o = l.a === old.id ? dev(net, net.devices.find((d) => d.id === l.b).name) : net.devices.find((d) => d.id === l.a); const k = l.a === old.id ? 'pa' : 'pb'; l[k] = N.freePort(net, old, l.media, o, l); }
+    link(net, lte, old); V.labAutoAddress(net);
+    dish.down = true; ok(/Reply from|bytes from/.test(shell(net, log, 'Office PC').exec('ping 1.1.1.1')), 'rural: dish down → still online over 4G'); delete dish.down;
+    old.forwards = '';
+    L.addWorkload(dev(net, 'pi'), { kind: 'docker', app: 'tailscale' });
+  },
   'job-garden'(net) {
     const sw = dev(net, 'Switch'), gs = dev(net, 'Garden switch'); unlink(net, between(net, sw, gs)[0]);
     const mc = add(net, 'mediaconv', 'Media converter'); link(net, sw, mc, 'fibre', 150); link(net, mc, gs, 'cat6', 2); V.labAutoAddress(net);

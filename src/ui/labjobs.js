@@ -2,7 +2,7 @@
 // designing, commissioning and handing over a whole system. Same shape as the lessons in
 // labmissions.js (setup, goals with why / how / check, optional and event goals), kind 'job'.
 // Simulated: the network model answers the checks; nothing real is configured.
-import { spec, tracePath, linkSpeed, netIssues, sameNet, validIp } from './netmodel.js';
+import { spec, tracePath, linkSpeed, netIssues, sameNet, validIp, wanLines } from './netmodel.js';
 import { reach, parseForwards, labAutoAddress } from './labnet.js';
 import { apps, addWorkload, upsLoad } from './homelab.js';
 import { houseOf, addRoom, roomOfDev, mountOf, bestSignal, roomLabelAt, cableRun, houseIssues, ROOM_KINDS } from './housemodel.js';
@@ -36,6 +36,9 @@ const signalIn = (C, r) => { const p = roomLabelAt(r); return bestSignal(C.net, 
 const indoor = (C) => (C.net.house?.rooms || []).filter((r) => !ROOM_KINDS[r.kind]?.outside && r.kind !== 'cupboard');
 const fwdTo = (C, ip) => parseForwards(rtr(C).forwards).filter((f) => f.to === ip);
 const lensOk = (C) => !has(C, /house plan needs about/);
+// Internet line in use from a host, and whether it stays online with one line marked down
+const lineOf = (C, name) => { const h = hostN(C, name); const r = h && reach(C.net, h, '1.1.1.1', {}, C.H); return r?.ok ? r.wan : null; };
+const survives = (C, name, down) => { if (!down) return false; const was = down.down; down.down = true; try { return !!lineOf(C, name); } finally { if (was) down.down = was; else delete down.down; } };
 
 // ================================================================ site builders
 function site(B, { lan = '192.168.1', sw = 'switch', wired = true } = {}) {
@@ -310,6 +313,32 @@ export const JOBS = [
       { text: 'The Garden PC reaches the Internet', why: 'Prove the whole path.', how: ['Auto IP, then ping 1.1.1.1 from the Garden PC'], check: (C) => online(C, 'Garden PC') },
     ],
     learn: 'Between buildings and past 100 m: fibre, with SFP ports or media converters at each end.',
+  },
+  {
+    id: 'job-rural', kind: 'job', level: 3, xp: 220, title: 'Farmhouse: satellite with a 4G backup',
+    brief: 'A farmhouse with no fibre. The customer has a new satellite dish (LEO, Starlink-type) and an old 4G router, works from home, and needs the Internet to stay up. Remote camera viewing was "set up" with a port forward that has never worked. Make it reliable.',
+    intro: 'Low-earth-orbit satellite gives fibre-like speeds where there is no cable, with a little more latency and the odd drop when something blocks the sky. A second line on a dual-WAN router covers those drops automatically. Both satellite and mobile lines share a public IPv4 address with other customers (CGNAT), so port forwards cannot work — remote access has to start from inside, with an overlay VPN such as Tailscale.',
+    terms: [['LEO satellite', 'Satellites in low orbit (~550 km): far lower latency than old geostationary satellite.'], ['Dual WAN / failover', 'A router with two Internet lines that moves traffic to the backup when the main line fails.'], ['CGNAT', 'Carrier-grade NAT: many customers share one public IPv4 address, so nothing outside can open a connection to you.'], ['Overlay VPN', 'A VPN (e.g. Tailscale) that connects outwards from your network, so it works without port forwards.']],
+    setup(net) {
+      const B = builder(net);
+      const dish = B.D('satdish', 'Dish', -200, -380), lte = B.D('cellwan', '4G router', 200, -380);
+      const rt = B.D('router', 'Router', 0, -170, { ip: '192.168.1.1', prefix: 24 }), sw = B.D('poeswitch', 'Switch', 0, -40);
+      B.L(rt, sw); pc(B, sw);
+      const c = camera(B, sw, 'domecam', 'Yard camera', 200, 110, { pw: 'Install2026a' });
+      const pi = B.D('pi', 'pi', 420, 110, { os: 'rpios', pkgs: ['docker'], hw: { cpu: 'bcm2712', ram: 4, disks: [{ type: 'sd', gb: 64 }] } }); B.L(sw, pi, { len: 2 });
+      import_auto(net); c.addr = 'manual'; rt.forwards = `554 ${c.ip}`;
+      void dish; void lte;
+    },
+    goals: [
+      { text: 'The office PC is online through the dish', why: 'The dish is the main line: cable it to the router\'s WAN port.', how: ['Drag from the Dish to the Router (it takes the WAN port)', 'Office PC terminal: ping 1.1.1.1 — about 50 ms, a bit more than fibre'], check: (C) => lineOf(C, 'Office PC')?.type === 'satdish' },
+      { text: 'Swap in a dual-WAN router', why: 'An ordinary router has one WAN port: a second line would just sit idle.', how: ['Library → Internet & backup → Dual-WAN router (Wi-Fi 7, 10G, failover)', 'Name it Router, move the switch and the dish cables to it, delete the old router', 'Auto IP'], check: (C) => !!spec(rtr(C)).failover },
+      { text: 'Connect the 4G router as the backup line', why: 'Two lines from different networks (space and mobile) rarely fail together.', how: ['Drag from the 4G router to the dual-WAN router', 'Its Line setting is Backup by default'], check: (C) => wanLines(C.net).filter((w) => tracePath(C.net, rtr(C).id, w.d.id)).length >= 2 },
+      { text: 'Still online with the dish down', why: 'Prove the failover before you leave: simulate the outage.', how: ['Select the Dish → Status: Down — simulate an outage', 'Office PC: ping 1.1.1.1 — it now goes out over 4G', 'Set the Dish back to Working'], check: (C) => survives(C, 'Office PC', C.dev('Dish')) },
+      { text: 'Remove the camera port forward', why: 'Behind CGNAT it never reached the camera — and a forwarded camera login is a security risk anyway.', how: ['Router terminal: portfwd list · portfwd del 1', 'Or the router admin page → Port forwarding'], check: (C) => !fwdTo(C, C.dev('Yard camera').ip).length },
+      { text: 'Remote access with Tailscale on the Pi', why: 'Tailscale connects outwards, so it works through CGNAT. The phone joins the tailnet and sees the camera as if it were at home.', how: ['Select pi → Add → Docker app → Tailscale', 'Or pi terminal: docker run -d --name tailscale tailscale/tailscale'], check: (C) => apps(C.dev('pi')).some((w) => w.app === 'tailscale' && w.running !== false) },
+      { text: 'Both lines back to Working', why: 'Leave the site with the main line in use.', how: ['Dish → Status: Working'], check: (C) => wanLines(C.net).every((w) => w.up) && lineOf(C, 'Office PC')?.type === 'satdish' },
+    ],
+    learn: 'Satellite + mobile backup on a dual-WAN router keeps a rural site online. Behind CGNAT, use an outbound VPN (Tailscale), not port forwards.',
   },
   {
     id: 'job-survey', kind: 'job', level: 3, xp: 240, title: 'Wi-Fi survey: every room good',

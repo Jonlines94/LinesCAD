@@ -29,13 +29,16 @@ function netProducts() {
     if (t.poe) specs.push(['PoE budget', String(t.poe.budget), 'W'], ['PoE standard', `802.3${t.poe.std}`, '']);
     if (t.pd) specs.push(['Powered by PoE', `802.3${t.pd.std}, ${t.pd.w} W`, '']);
     if (t.managed) specs.push(['Managed', 'yes', '']);
+    if (t.wan && t.isp) specs.push(['Typical speed (varies)', String(t.isp), 'Mb/s'], ['Typical added latency', String(t.wanMs ?? 12), 'ms']);
+    if (t.cgnat) specs.push(['Public IPv4', 'shared (CGNAT) — no inbound port forwards', '']);
+    if (t.failover) specs.push(['Dual WAN', 'fails over to the next line', '']);
     if (t.wlan || t.ap) specs.push(['Wi-Fi', t.wlan || 'yes', '']);
     if (d.hw?.cpu && CPUS[d.hw.cpu]) specs.push(['CPU', CPUS[d.hw.cpu].label, '']);
     if (d.hw?.ram) specs.push(['RAM', String(d.hw.ram), 'GB']);
     if (d.hw?.disks?.length) specs.push(['Storage', d.hw.disks.map((k) => `${DISKS[k.type]?.label || k.type} ${k.gb} GB`).join(', '), '']);
     out.push(base({
       id: `net:${type}`, provider: 'builtin-net', name: t.label, cat: ['Network & IT', t.cat || 'Other'],
-      desc: 'Generic device used by the network designer, homelab simulator and 3D rack.',
+      desc: t.sat ? 'Generic low-earth-orbit satellite dish (Starlink-type). Speed, latency and power are typical estimates and vary with location, plan and a clear view of the sky.' : t.wan && t.backup ? 'Generic mobile-network router used as a backup Internet line. Speed depends on signal and plan.' : 'Generic device used by the network designer, homelab simulator and 3D rack.',
       specs, priceGBP: price, powerW: pw ? +(+pw.typ).toFixed(1) : null, powerMaxW: pw ? +(+pw.max).toFixed(1) : null,
       rackU: u, dims: dims ? dims.map((x) => Math.round(x)) : null, place: { kind: 'net', type },
     }));

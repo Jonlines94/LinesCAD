@@ -146,10 +146,10 @@ export class LabShell {
     const hops = [];
     if (R.via) hops.push([R.via.name, R.via.ip]);
     else if (R.target?.internet && this.host.gw) { const g = this.H.find((h) => h.ip === this.host.gw); hops.push([g?.host || this.host.gw, this.host.gw]); }
-    if (R.target?.internet) { hops.push(['isp-gw', '100.64.0.1'], ['core1.isp.net', '62.252.0.1']); }
+    if (R.target?.internet) { if (R.wan && spec(R.wan).sat) hops.push(['sat-gw (via satellite)', '100.64.0.1'], ['pop1.sat.net', '149.19.108.1']); else if (R.wan && spec(R.wan).wan && spec(R.wan).cgnat) hops.push(['cgnat-gw (mobile)', '100.64.0.1'], ['core1.mobile.net', '62.252.0.1']); else hops.push(['isp-gw', '100.64.0.1'], ['core1.isp.net', '62.252.0.1']); }
     if (R.ok) hops.push([R.target.name, L.ip]);
     let ms = 0.4;
-    hops.forEach(([n, ip], i) => { ms += i === 1 && R.target?.internet ? 6 : 0.3; const t = (x) => `${(ms * x).toFixed(3)} ms`; out.push(win ? `  ${i + 1}    ${Math.max(1, Math.round(ms))} ms    ${Math.max(1, Math.round(ms))} ms    ${Math.max(1, Math.round(ms))} ms  ${n} [${ip}]` : ` ${i + 1}  ${n} (${ip})  ${t(1)}  ${t(1.05)}  ${t(0.97)}`); });
+    hops.forEach(([n, ip], i) => { ms += i === 1 && R.target?.internet ? (R.wan && spec(R.wan).wanMs > 12 ? spec(R.wan).wanMs : 6) : 0.3; const t = (x) => `${(ms * x).toFixed(3)} ms`; out.push(win ? `  ${i + 1}    ${Math.max(1, Math.round(ms))} ms    ${Math.max(1, Math.round(ms))} ms    ${Math.max(1, Math.round(ms))} ms  ${n} [${ip}]` : ` ${i + 1}  ${n} (${ip})  ${t(1)}  ${t(1.05)}  ${t(0.97)}`); });
     if (!R.ok) { out.push(win ? `  ${hops.length + 1}     *        *        *     Request timed out.` : ` ${hops.length + 1}  * * *`); out.push(WHY + R.why); }
     else out.push(`${WHY}switched path: ${R.hops.join(' → ')}`);
     return out.join('\n');

@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.21.6 — satellite and 4G backup lines, failover, future-proof check
+
+- **New parts** (Library → Internet & backup): *Satellite dish — LEO (Starlink-type)*, a generic
+  low-orbit satellite line; *4G / 5G router — backup line*; *XGS-PON ONT (10G fibre)*; *Dual-WAN
+  router (Wi-Fi 7, 10G, failover)*; and an *8-port 10G multi-gig switch*. Speeds, latency and power
+  (the dish ≈ 50–100 W) are typical estimates — real figures vary with location, plan, sky view and
+  signal.
+- **Several Internet lines**: each line has a **Line** setting (Main / Backup) and a **Status**
+  (Working / Down — simulate an outage). A router with failover moves traffic to the next working
+  line; an ordinary router with one WAN port does not, and Check says so. Traces, ping and
+  traceroute go through the line in use (satellite hops and its extra latency included).
+- **CGNAT**: satellite and mobile lines share a public IPv4 address. Port forwards behind them are
+  flagged as unreachable (Check and the router admin page), and the router page shows the shared
+  WAN address. Use an outbound VPN such as Tailscale instead.
+- **Future-proof suggestions** in Check (information only): a backup line for a single-line site,
+  a dual-WAN router, a VPN overlay or IPv6 when every line is CGNAT, Cat6a instead of Cat5e, long
+  Cat6 runs for 10G, fast access points on slow ports, switches nearly full, a 1 G router WAN port,
+  and a UPS for the router (and the dish).
+- **Installer job** "Farmhouse: satellite with a 4G backup" (level 3): cable the dish, swap in a
+  dual-WAN router, add the 4G backup, prove the failover, remove the useless port forward and set
+  up Tailscale for remote camera viewing.
+
 ## 0.21.5 — Pipe tool, Eraser back in Create & Learn
 
 - **Pipe** (ribbon → Create → Pipe, or Ctrl+K "Pipe / elbow"): a straight pipe or an elbow from

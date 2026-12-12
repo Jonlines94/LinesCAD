@@ -6,6 +6,8 @@
 export const G = {
   cloud: 'M7 18h10a4 4 0 00.6-7.95A6 6 0 006.2 9.5 4.3 4.3 0 007 18z',
   modem: 'M4 14h16v5H4z M7 16.5h.01 M10 16.5h.01 M8 14l-2-6 M16 14l2-6',
+  satellite: 'M4.5 9.5a9 9 0 0010 10z M9.5 14.5l4-4 M14 6a4 4 0 014 4 M14.5 2.5a7.5 7.5 0 017 7 M7 20l-3 1 1-3',
+  antenna: 'M12 21V10 M8 21h8 M12 8.5h.01 M9.2 5.7a4 4 0 015.6 0 M6.4 2.9a8 8 0 0111.2 0',
   router: 'M4 13h16v6H4z M7 16h.01 M10 16h.01 M12 13V9 M8.5 7.5a5 5 0 017 0 M6.3 5.3a8 8 0 0111.4 0',
   firewall: 'M3 6h18v12H3z M3 10h18 M3 14h18 M9 6v4 M15 10v4 M9 14v4',
   switch: 'M3 9h18v7H3z M6 12.5h2 M10 12.5h2 M14 12.5h2 M18 12.5h.01 M7 6l-3 3 M17 6l3 3 M7 19l-3-3 M17 19l3-3',
@@ -73,6 +75,36 @@ const SPEEDS = [10, 100, 1000, 2500, 5000, 10000];
 export const fmtSpeed = (m) => (m >= 1000 ? `${m / 1000 % 1 ? (m / 1000).toFixed(1) : m / 1000} G` : `${m} M`);
 
 export const spec = (d) => NET_TYPES[d.type] || NET_TYPES.pc;
+// fibre / cable / DSL box between the line and the router (its RJ45 goes to the router's WAN port)
+export const isOnt = (d) => !!d && (d.type === 'modem' || !!spec(d).ont);
+// Internet lines (any `wan` device): main lines first, backups after; `d.down` = simulated outage.
+// A line counts as up when it is not marked down and (for powered kit) not switched off.
+export const wanPrio = (d) => +d.wanPrio || (spec(d).backup ? 2 : 1);
+export function wanLines(net) {
+  return net.devices.filter((d) => spec(d).wan).map((d, i) => ({ d, i, up: !d.down && d.on !== false }))
+    .sort((a, b) => wanPrio(a.d) - wanPrio(b.d) || a.i - b.i);
+}
+// the line traffic from `fromId` actually uses: the first working one it has a path to
+// (a dual-WAN router fails over to the next; a plain router only ever uses its first line)
+export function activeWan(net, fromId) {
+  const lines = wanLines(net);
+  for (const [k, w] of lines.entries()) {
+    if (!w.up) continue;
+    const p = fromId ? tracePath(net, fromId, w.d.id) : null;
+    if (fromId && !p) continue;
+    if (k > 0 && fromId) {
+      // only a router with failover moves to a later line when an earlier one is down
+      const earlier = lines.slice(0, k).filter((x) => x.d.id !== w.d.id);
+      const rtrs = (p ? p.devs : []).map((id) => net.devices.find((d) => d.id === id)).filter((d) => d && spec(d).nat);
+      if (earlier.length && !rtrs.some((r) => spec(r).failover)) {
+        const blockedBy = earlier.find((x) => tracePath(net, fromId, x.d.id));
+        if (blockedBy) return { dev: null, down: blockedBy.d, lines };
+      }
+    }
+    return { dev: w.d, backup: lines.slice(0, k).some((x) => !x.up), path: p, lines };
+  }
+  return { dev: null, down: lines.find((x) => !x.up)?.d || null, lines };
+}
 export const rj45 = (d) => (d.ports ?? spec(d).ports ?? 0);
 export const sfpN = (d) => spec(d).sfp || 0;
 export const portKind = (d, n) => (n <= rj45(d) ? 'rj45' : 'sfp');
@@ -94,7 +126,7 @@ export function freePort(net, d, media, other, except) {
   const taken = new Set(net.links.filter((x) => x !== except && x.media !== 'wifi').flatMap((x) => [x.a === d.id ? x.pa : null, x.b === d.id ? x.pb : null]).filter(Boolean));
   const fib = MEDIA[media]?.kind === 'fibre';
   const t = spec(d);
-  const wanSide = other && (spec(other).wan || other.type === 'modem');
+  const wanSide = other && (spec(other).wan || isOnt(other));
   if (!fib && t.wanPort && wanSide && !taken.has(t.wanPort)) return t.wanPort;
   const from = fib ? rj45(d) + 1 : 1, to = fib ? rj45(d) + sfpN(d) : rj45(d);
   for (let p = from; p <= to; p++) if (!taken.has(p) && !(t.wanPort === p && !wanSide)) return p;
@@ -244,6 +276,16 @@ export function netIssues(net) {
     const cut = net.devices.filter((d) => !reach.has(d.id) && net.links.some((l) => l.a === d.id || l.b === d.id));
     if (cut.length) out.push({ level: 'warn', msg: `${cut.length} device${cut.length > 1 ? 's' : ''} cannot reach the Internet`, ids: cut.map((d) => d.id) });
     if (!net.devices.some((d) => spec(d).nat) && reach.size > 1) out.push({ level: 'warn', msg: 'No router or firewall between the Internet and the LAN (no NAT / firewall)', ids: wan.map((w) => w.id) });
+    const lines = wanLines(net);
+    for (const r of net.devices.filter((d) => spec(d).nat)) {
+      const mine = lines.filter((w) => { const p = tracePath(net, r.id, w.d.id); return p && !p.devs.slice(1, -1).some((id) => spec(byId.get(id)).nat); });
+      if (mine.length > 1 && !spec(r).failover) out.push({ level: 'warn', msg: `${r.name} has ${mine.length} Internet lines but only one WAN — the ${mine.slice(1).map((w) => w.d.name).join(', ')} line sits idle and nothing switches over in an outage. Use a dual-WAN router (failover)`, ids: [r.id, ...mine.map((w) => w.d.id)] });
+    }
+    const dead = lines.filter((w) => !w.up);
+    for (const w of dead) {
+      const other = lines.find((x) => x.up && x.d.id !== w.d.id);
+      out.push({ level: other ? 'info' : 'warn', msg: `${w.d.name} is down (outage)${other ? ` — traffic should fail over to ${other.d.name} if the router supports it` : ' — no other Internet line'}`, ids: [w.d.id] });
+    }
   }
   // uplink contention (info): access switches whose clients can together exceed the uplink
   return out;
@@ -266,7 +308,7 @@ export function autoAddress(net) {
         if (seen.has(m)) continue; seen.add(m);
         const d = byId.get(m); if (!d) continue;
         const t = spec(d);
-        if (t.l3 || t.wan || d.type === 'modem') continue;
+        if (t.l3 || t.wan || isOnt(d)) continue;
         if (c === r.id && spec(r).wanPort && l[(l.a === r.id ? 'pa' : 'pb')] === spec(r).wanPort) continue; // WAN side
         lan.push(d); q.push(m);
       }
@@ -296,7 +338,7 @@ export function tracePath(net, a, b) {
     const s = linkSpeed(net, l);
     if (s.mbps < bott) { bott = s.mbps; at = l; }
     ms += l.media === 'wifi' ? 3 : 0.05 + 12000 / (s.mbps * 1e6) * 1e3; // per hop: Wi-Fi airtime vs. serialisation of a 1500 B frame
-    if (byId.get(l.a)?.type === 'internet' || byId.get(l.b)?.type === 'internet') ms += 12;
+    for (const e of [byId.get(l.a), byId.get(l.b)]) if (e && spec(e).wan) ms += spec(e).wanMs ?? 12; // the line itself: fibre ≈ 12 ms to the exchange and beyond, satellite / mobile more
   }
   const A = byId.get(a), B = byId.get(b);
   const isp = [A, B].find((d) => spec(d).wan);
@@ -339,4 +381,39 @@ export function netBom(net) {
   const sw = net.devices.filter((d) => spec(d).managed || d.type === 'uswitch' || d.type === 'switch25');
   if (sw.length) { const tot = sw.reduce((a, d) => a + rj45(d), 0), used = sw.reduce((a, d) => a + portsUsed(net, d, 'rj45'), 0); rows.push(['Switch copper ports used', `${used} of ${tot}`]); }
   return rows;
+}
+
+// Future-proofing suggestions (level 'info', never errors): things that work today but limit the next
+// upgrade — single Internet line, cable that will not carry 10 G, fast APs on 1 G ports, full switches,
+// a 1 G router WAN port, no battery backup for the line. Rules of thumb, not requirements.
+export function futureProof(net) {
+  const out = [], byId = new Map(net.devices.map((d) => [d.id, d]));
+  const add = (msg, ids = []) => out.push({ level: 'info', future: true, msg: `Future-proof: ${msg}`, ids });
+  const lines = wanLines(net);
+  const routers = net.devices.filter((d) => spec(d).nat);
+  if (lines.length === 1 && routers.length) add(`only one Internet line (${lines[0].d.name}). A backup line — 4G / 5G, or satellite (LEO dish, Starlink-type) — on a dual-WAN router keeps you online in an outage`, [lines[0].d.id]);
+  if (lines.length > 1 && routers.length && !routers.some((r) => spec(r).failover)) add('two Internet lines but no dual-WAN router — nothing switches over automatically', routers.map((r) => r.id));
+  const sat = lines.filter((w) => spec(w.d).cgnat);
+  if (sat.length && lines.every((w) => spec(w.d).cgnat)) add(`every Internet line here (${sat.map((w) => w.d.name).join(', ')}) shares a public IPv4 address (CGNAT): port forwards will not reach you from outside. Plan remote access through a VPN overlay or tunnel (e.g. WireGuard to a cloud server, Tailscale) or IPv6`, sat.map((w) => w.d.id));
+  const c5 = net.links.filter((l) => l.media === 'cat5e');
+  if (c5.length) add(`${c5.length} Cat5e cable${c5.length > 1 ? 's' : ''}: fine for 1–2.5 G, but runs in walls should be Cat6a (10 G to 100 m) — re-pulling cable later costs far more than the cable`, c5.map((l) => l.id));
+  const c6 = net.links.filter((l) => l.media === 'cat6' && +l.len > 55);
+  if (c6.length) add(`${c6.length} Cat6 run${c6.length > 1 ? 's are' : ' is'} over 55 m, so ${c6.length > 1 ? 'they' : 'it'} will not carry 10 G — Cat6a does to 100 m`, c6.map((l) => l.id));
+  for (const a of net.devices.filter((d) => (spec(d).wifiMbps || 0) >= 1000 && !spec(d).nat)) {
+    const up = net.links.find((l) => l.media !== 'wifi' && (l.a === a.id || l.b === a.id));
+    if (up && linkSpeed(net, up).mbps < 2500) add(`${a.name} (${spec(a).ap}) is cabled at ${fmtSpeed(linkSpeed(net, up).mbps)}b/s — its radio can pass more than that; give it a 2.5 G (PoE+) port`, [a.id]);
+  }
+  for (const s of net.devices.filter((d) => (spec(d).managed || /switch/.test(spec(d).glyph || '')) && !spec(d).nat)) {
+    const total = rj45(s) + sfpN(s); if (total < 5) continue;
+    const used = new Set(net.links.filter((l) => l.media !== 'wifi' && (l.a === s.id || l.b === s.id)).map((l) => (l.a === s.id ? l.pa : l.pb))).size;
+    if (used / total > 0.8) add(`${s.name} uses ${used} of ${total} ports — leave about a quarter spare for new kit (cameras, APs, a second server)`, [s.id]);
+  }
+  for (const r of routers) {
+    const t = spec(r);
+    if (!t.wanPort) continue;
+    const wanMbps = portSpeed(r, t.wanPort);
+    if (wanMbps <= 1000) add(`${r.name}'s WAN port is ${fmtSpeed(wanMbps)}b/s — fibre plans above 1 G (2–8 G) are now common; a router with a 2.5 G or 10 G WAN avoids replacing it on upgrade`, [r.id]);
+  }
+  if (lines.length && routers.length && !routers.some((r) => r.ups)) add(`the router has no UPS (battery backup) — a short power cut drops the Internet${lines.some((w) => spec(w.d).sat) ? '; a satellite dish draws roughly 50–100 W, so size the UPS for the dish too' : ''}`, routers.map((r) => r.id));
+  return out;
 }

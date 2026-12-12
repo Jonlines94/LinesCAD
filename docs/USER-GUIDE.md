@@ -37,7 +37,10 @@ panel to resize it (double-click the edge to reset).
 
 - **Network & homelab**: place devices from the library, cable them, auto-address, trace paths,
   run servers, VMs and containers, open simulated web UIs and terminals, sit at a desktop PC in
-  the 3D rack, plan rooms and Wi-Fi coverage, manage cables.
+  the 3D rack, plan rooms and Wi-Fi coverage, manage cables. Internet lines can be fibre, a
+  LEO satellite dish (Starlink-type) or a 4G/5G backup: set each line Main or Backup, mark one
+  Down to test failover on a dual-WAN router, and read the "Future-proof" items in Check
+  (backup line, CGNAT and remote access, Cat6a, multi-gig, UPS). Figures are typical estimates.
 - **Circuits**: breadboard-style or schematic; live simulation of LEDs, transistors, 555 timers,
   relays, motors, with datasheet-limit warnings.
 - **Power & control panels**: supplies up to 1000 V (mains, generators, solar PV with inverters

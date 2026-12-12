@@ -3,7 +3,7 @@
 // name lookups, and it really blocks ad domains); packets follow the cabled path (tracePath), need the
 // same subnet + VLAN or a gateway with an interface on both sides, pass the router's firewall rules,
 // and reach a running service on the port. Internet hosts are a small fixed table.
-import { spec, tracePath, validIp, sameNet, ipToInt, intToIp, maskOf, isPrivate, autoAddress } from './netmodel.js';
+import { spec, tracePath, validIp, sameNet, ipToInt, intToIp, maskOf, isPrivate, autoAddress, activeWan } from './netmodel.js';
 import { OSES, APPS, apps, isComputer, osOf, isOn, appPorts, slug, newId } from './homelab.js';
 
 export const WEB = {
@@ -118,12 +118,12 @@ export function reach(net, S, ip, { port = null, proto = 'tcp' } = {}, H = hosts
   }
   if (local || isPrivate(ip)) return fail(local ? 'Destination Host Unreachable (no device has that address)' : 'Request timed out (no device has that address)');
   // Internet
-  const inet = net.devices.find((d) => spec(d).wan);
-  if (!inet) return fail('Network is unreachable (no Internet connection in the drawing)');
+  if (!net.devices.some((d) => spec(d).wan)) return fail('Network is unreachable (no Internet connection in the drawing)');
   if (!G) return fail('Network is unreachable (no gateway)');
   const gdev = G.dev;
-  const p = tracePath(net, gdev.id, inet.id);
-  if (!p) return fail(`${G.name} has no path to the Internet`);
+  const aw = activeWan(net, gdev.id);
+  if (!aw.dev) return fail(aw.down ? `Network is unreachable — the Internet line (${aw.down.name}) is down${aw.lines.length > 1 ? `${aw.lines.some((w) => w.up) ? ' and the router does not fail over to the backup line' : ' and so is every other line'}` : ''}` : `${G.name} has no path to the Internet`);
+  const inet = aw.dev, p = aw.path;
   const nat = p.devs.map((id) => net.devices.find((d) => d.id === id)).some((d) => spec(d).nat || OSES[osOf(d)]?.roles.includes('router')) || spec(gdev).nat || G.router;
   if (!nat) return fail('no NAT router on the way — private addresses are not routable on the Internet');
   const r = firewall(gdev, S.ip, ip, port || 'any');
@@ -133,7 +133,7 @@ export function reach(net, S, ip, { port = null, proto = 'tcp' } = {}, H = hosts
   if (port && ![80, 443, 53].includes(+port)) return fail('Connection timed out (the remote server does not answer on that port)');
   if (port === 53 && !['1.1.1.1', '8.8.8.8'].includes(ip)) return fail('Connection refused');
   const wanMs = 8 + (ipToInt(ip) % 17);
-  return { ok: true, ms: (p0.ms + p.ms) * 2 + wanMs, hops: [...names(p0), ...names(p).slice(1), web ? web[1][1] : ip], target: { name: web ? web[0] : ip, ip, internet: true } };
+  return { ok: true, ms: (p0.ms + p.ms) * 2 + wanMs, hops: [...names(p0), ...names(p).slice(1), web ? web[1][1] : ip], target: { name: web ? web[0] : ip, ip, internet: true }, wan: inet, backup: !!aw.backup };
 }
 
 // which DNS server a host uses: its own setting, else what the router's DHCP hands out, else the gateway
@@ -215,6 +215,8 @@ export function labNetIssues(net) {
     const T = hostByIp(net, f.to, H);
     if (!T) out.push({ level: 'err', msg: `${r.name}: port forward ${f.port} → ${f.to} goes to no device`, ids: [r.id] });
     else if (!T.services.some((s) => s.port === f.toPort)) out.push({ level: 'warn', msg: `${r.name}: port forward ${f.port} → ${T.name}:${f.toPort}, but nothing listens there`, ids: [r.id] });
+    const aw = activeWan(net, r.id);
+    if (aw.dev && spec(aw.dev).cgnat) out.push({ level: 'warn', msg: `${r.name}: port forward ${f.port} will not be reachable from the Internet — ${aw.dev.name} shares a public IPv4 address (CGNAT). Use a VPN overlay or tunnel (e.g. Tailscale, WireGuard to a cloud server) or IPv6`, ids: [r.id, aw.dev.id] });
     if ([22, 3389, 445, 8006, 3306, 5432].includes(f.toPort)) out.push({ level: 'warn', msg: `${r.name}: forwarding port ${f.toPort} exposes ${f.toPort === 22 ? 'SSH' : f.toPort === 3389 ? 'Remote Desktop' : f.toPort === 445 ? 'file shares' : f.toPort === 8006 ? 'the Proxmox UI' : 'a database'} to the whole Internet — use a VPN (WireGuard / Tailscale) instead`, ids: [r.id] });
   }
   return out;
