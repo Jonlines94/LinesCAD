@@ -10,6 +10,7 @@
 - Browser (Chromium, real mouse): button shown in Create & Learn; clicking the plate face picks all
   three holes and the status lists M3 / M4 / M5 with head Ø and depth; a second click clears them;
   clicking one rim picks one hole; custom 82° shown; OK commits a working step; screenshot checked.
+- `LinesCAD-0.21.7-portable.exe`: 115802131 bytes, SHA-256 `53dda84d0a31edeaf44f8a112a78a782a73b88bd9b0cc808c651728700a55b44`; the packaged renderer contains the tool. **Not run on Windows.**
 
 ## 0.21.6 Satellite / backup lines and future-proof check
 

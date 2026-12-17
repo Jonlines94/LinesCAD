@@ -1,8 +1,8 @@
 {
-  "version": "0.21.6",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.6-portable.exe",
-  "sha256": "7b46bc3c29b7e774d75edb70b6ac76405795ee60eeace0c6455a3559b0748d86",
-  "size": 115802858,
+  "version": "0.21.7",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.7-portable.exe",
+  "sha256": "53dda84d0a31edeaf44f8a112a78a782a73b88bd9b0cc808c651728700a55b44",
+  "size": 115802131,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Network: satellite (LEO, Starlink-type) and 4G/5G backup lines, dual-WAN failover with outage testing, CGNAT warnings for port forwards, future-proof suggestions in Check, new installer job."
+  "notes": "Countersink tool: countersink holes you already have for flat-head screws — click a hole, or a face for all its holes. Auto screw size, M3–M10, or custom head diameter and angle."
 }
