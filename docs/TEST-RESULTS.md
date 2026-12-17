@@ -1,5 +1,16 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.7 Countersink tool
+
+- `npm test`: all suites pass. New core test: auto sizes (Ø3.4 → M3, Ø4.5 → M4) and a custom 82°
+  countersink from the bottom face remove the volume of the cone worked out by hand (frustum minus
+  the hole) to 0.3 %; a hole rim made of two half-circle edges gets one cone; a peg's top and base
+  are refused alone and skipped with a warning beside a real hole; head smaller than the hole and
+  an empty pick give a message.
+- Browser (Chromium, real mouse): button shown in Create & Learn; clicking the plate face picks all
+  three holes and the status lists M3 / M4 / M5 with head Ø and depth; a second click clears them;
+  clicking one rim picks one hole; custom 82° shown; OK commits a working step; screenshot checked.
+
 ## 0.21.6 Satellite / backup lines and future-proof check
 
 - `npm test`: all suites pass, including the new `test/wan.test.mjs` (part flags; line order;

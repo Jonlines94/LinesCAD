@@ -5,7 +5,7 @@ import { CONSTRAINT_INFO } from '../core/solver.js';
 import { renderForm, el } from './forms.js';
 import { icon } from './icons.js';
 import { fmt } from './expr.js';
-import { STD_PLANES, frameFromNormal, V, holeSpec, THREAD_SIZES } from '../core/build.js';
+import { STD_PLANES, frameFromNormal, V, holeSpec, THREAD_SIZES, CSK_HEADS, CSK_ANGLES } from '../core/build.js';
 import { resolveParams } from '../core/expr.js';
 import { installExtras } from './extras.js';
 import { installTools, KEYMAPS } from './tools.js';
@@ -72,10 +72,10 @@ class Kernel {
 }
 
 // ---------------------------------------------------------------- feature catalogue
-const TYPE_NAMES = { pipe: 'Pipe', sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull', combine: 'Join', explode: 'Explode', delete: 'Delete', erase: 'Erase' };
-const TYPE_ICONS = { pipe: 'pipe', sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull', combine: 'combine', explode: 'explode', delete: 'trash', erase: 'eraser' };
+const TYPE_NAMES = { pipe: 'Pipe', sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', fillet: 'Fillet', chamfer: 'Chamfer', shell: 'Shell', primitive: 'Primitive', mirror: 'Mirror', move: 'Move', loft: 'Loft', pattern: 'Pattern', import: 'Import', hole: 'Hole', countersink: 'Countersink', place: 'Lay flat', split: 'Split', sweep: 'Sweep', thread: 'Thread', joint: 'Joint', pushpull: 'Push/Pull', combine: 'Join', explode: 'Explode', delete: 'Delete', erase: 'Erase' };
+const TYPE_ICONS = { pipe: 'pipe', sketch: 'sketch', extrude: 'extrude', revolve: 'revolve', fillet: 'fillet', chamfer: 'chamfer', shell: 'shell', mirror: 'mirror', move: 'move', loft: 'loft', pattern: 'pattern', import: 'import', hole: 'holefeat', countersink: 'countersink', place: 'layflat', split: 'split', sweep: 'sweep', thread: 'thread', joint: 'joint', pushpull: 'pushpull', combine: 'combine', explode: 'explode', delete: 'trash', erase: 'eraser' };
 const OPS = [['join', 'Join'], ['cut', 'Cut'], ['intersect', 'Intersect'], ['new', 'New component']];
-const PICKER_TYPES = { pushpull: 'face', erase: 'edges', fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
+const PICKER_TYPES = { countersink: 'edges', pushpull: 'face', erase: 'edges', fillet: 'edges', chamfer: 'edges', shell: 'faces', hole: 'points', place: 'face', thread: 'cylface', joint: 'joint' };
 const pickCount = (f, key) => (key === 'joint' ? (f.moving ? 1 : 0) + (f.fixed ? 1 : 0) : key === 'face' || key === 'cylface' ? (f.face ? 1 : 0) : (f[key] || []).length);
 let CUR_BODIES = 1; // body count shown in the Move dialog
 const HOLE_SIZES = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'];
@@ -164,6 +164,16 @@ function featureFields(f) {
         { k: 'cbDia', label: 'Counterbore Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'counterbore' },
         { k: 'cbDepth', label: 'Counterbore depth', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'counterbore' },
         { k: 'csDia', label: 'Countersink Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'countersink', help: '90° countersink' },
+      ];
+    }
+    case 'countersink': {
+      const custom = (o) => o.size === 'custom';
+      return [
+        { k: 'edges', label: 'Holes', type: 'picker', help: 'Click the rim of a hole, the inside of a hole, or a flat face to take every hole in it. Click again to remove.' },
+        { k: 'size', label: 'Screw', type: 'select', options: [['auto', 'Auto (from the hole size)'], ...Object.keys(CSK_HEADS).map((x) => [x, `${x} countersunk (head Ø ${CSK_HEADS[x]})`]), ['custom', 'Custom head Ø / angle']] },
+        { k: 'extra', label: 'Extra Ø', type: 'num', unit: 'mm', min: 0, show: (o) => !custom(o), help: 'Added to the screw head Ø so the head sits flush, not proud, in a printed part.' },
+        { k: 'csDia', label: 'Head Ø', type: 'num', unit: 'mm', min: 0.1, show: custom, help: 'Outer Ø of the countersink at the face — take it from your screw\'s data.' },
+        { k: 'angle', label: 'Angle', type: 'select', options: CSK_ANGLES.map((a) => [a, `${a}°${a === 90 ? ' (metric)' : a === 82 ? ' (imperial)' : ''}`]), show: custom },
       ];
     }
     case 'pushpull': return [
@@ -579,6 +589,7 @@ class App {
     if (this.mode === 'dialog') {
       const t = PICKER_TYPES[this.editFeature()?.type];
       if (!t) return null;
+      if (this.editFeature()?.type === 'countersink') return {}; // rims, hole walls or a whole flat face
       return t === 'edges' ? { faces: false } : { edges: false, planarOnly: t === 'points' || (t === 'face' && this.editFeature()?.type !== 'pushpull') };
       // (cylface / joint: any face, checked on click)
       // (cylface: any face, checked on click)
@@ -617,6 +628,7 @@ class App {
       }
       if (!p) return;
       const key = PICKER_TYPES[ft.type];
+      if (ft.type === 'countersink') { if (this.cskToggle(ft, p)) { this.sessionChanged(); this.renderDialog(); this.updateHighlight(); } return; }
       if (key === 'points') { this.pickHolePoint(ft, p, e); return; }
       if (key === 'cylface') {
         const fi = md.faceInfo[p.index];
@@ -700,6 +712,36 @@ class App {
   }
 
   // ---- topology-aware references (position + face type + adjacent-face signature)
+  // Countersink picking: a round edge (a hole rim), a hole's wall (its rim nearest the click, on a
+  // flat face) or a flat face (every round edge in it). The kernel checks which really are holes.
+  cskToggle(f, p, quiet) {
+    const md = this.vp.meshData; if (!md || !p) return false;
+    const E = md.edgeInfo, F = md.faceInfo;
+    const round = (i) => E[i]?.type === 'CIRCLE' && E[i].r > 0;
+    const onFlat = (i) => F.some((fi, k) => fi.planar && fi.edges?.includes(i));
+    let add = [];
+    if (p.kind === 'edge') {
+      if (!round(p.index)) { if (!quiet) this.toast('Click a round edge — the rim of a hole'); return false; }
+      add = [p.index];
+    } else if (p.kind === 'face') {
+      const fi = F[p.index];
+      const rims = (fi.edges || []).filter((i) => round(i) && onFlat(i));
+      if (/CYLI/.test(fi.type || '')) {
+        if (!rims.length) { if (!quiet) this.toast('That round face does not meet a flat face'); return false; }
+        const q = p.point || fi.c;
+        add = [rims.reduce((a, b) => (V.dist(E[a].m, q) <= V.dist(E[b].m, q) ? a : b))];
+      } else if (fi.planar) {
+        add = rims;
+        if (!add.length) { if (!quiet) this.toast('No round holes in that face'); return false; }
+      } else { if (!quiet) this.toast('Click a hole\'s rim, its inside, or a flat face with holes'); return false; }
+    } else return false;
+    const list = f.edges || (f.edges = []);
+    const at = (i) => list.findIndex((r) => this.refIndex('edges', r) === i);
+    // one face click toggles all its holes together: remove them all if they are all picked already
+    const all = add.every((i) => at(i) >= 0);
+    for (const i of add) { const k = at(i); if (all && !quiet) list.splice(k, 1); else if (k < 0) list.push(this.edgeRef(i)); }
+    return true;
+  }
   edgeRef(i) {
     const e = this.vp.meshData?.edgeInfo[i]; if (!e) return null;
     const r = { p: e.m };
@@ -1027,6 +1069,7 @@ class App {
         btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy }), btn('pipe', 'Pipe', () => this.startFeature('pipe'), { disabled: busy, title: 'Pipe or elbow — set the outer and inner diameter' })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: `Fillet (${this.keyFor('fillet') || '—'})` }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy, cmp: true }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
         btn('holefeat', 'Hole', () => this.startFeature('hole'), { disabled: busy, title: 'Hole: clearance, counterbore, countersink, heat-set insert or tapped (H)' }),
+        btn('countersink', 'Countersink', () => this.startFeature('countersink'), { disabled: busy, title: 'Countersink holes you already have, for flat-head screws: click a hole (or a face to do all its holes)' }),
         btn('thread', 'Thread', () => this.startFeature('thread'), { disabled: busy, title: 'Modelled ISO metric thread on a shaft or in a hole' }),
         btn('pattern', 'Pattern', () => this.startFeature('pattern'), { disabled: busy, title: 'Linear or circular pattern of the body', cmp: true }), btn('mirror', 'Mirror', () => this.startFeature('mirror'), { disabled: busy, cmp: true }), btn('move', 'Move…', () => this.startFeature('move'), { disabled: busy, cmp: true, title: 'Move / rotate / scale with exact values (dialog)' }),
         btn('split', 'Split', () => this.startFeature('split'), { disabled: busy, title: 'Split: cut the body with a plane — for parts bigger than the bed', cmp: true })),
@@ -1312,6 +1355,11 @@ class App {
       if (!hasBody) { this.toast('Create a body first'); return; }
       Object.assign(f, { kind: 'simple', size: 'M3', dia: 3.4, depth: 10, through: true, cbDia: 6, cbDepth: 3, csDia: 6.5 });
       f.points = this.sel.faces.filter((i) => md.faceInfo[i].planar).map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
+    } else if (type === 'countersink') {
+      if (!hasBody) { this.toast('Create a part with a hole first'); return; }
+      Object.assign(f, { size: 'auto', extra: 0.3, csDia: 8, angle: 90, edges: [] });
+      for (const i of this.sel.edges) this.cskToggle(f, { kind: 'edge', index: i }, true);
+      for (const i of this.sel.faces) this.cskToggle(f, { kind: 'face', index: i }, true);
     } else if (type === 'place') {
       if (!hasBody) { this.toast('Create a body first'); return; }
       const fi = this.sel.faces.length === 1 && md.faceInfo[this.sel.faces[0]];
@@ -1431,6 +1479,11 @@ class App {
     const f = this.editFeature();
     if (f?.type === 'joint' && r?.ok !== false && r?.info) s.textContent = `${{ rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider' }[r.info.kind]} joint: body ${r.info.moving + 1} on body ${r.info.fixed + 1} — ${s.textContent}`;
     if (f?.type === 'thread' && r?.ok !== false && r?.info) s.textContent = `${r.info.internal ? 'Internal' : 'External'} ${r.info.name}, ${fmt(r.info.length, 2)} mm long — ${s.textContent}`;
+    if (f?.type === 'countersink' && r?.ok !== false && r?.info) {
+      const one = (z) => `${z.size === 'custom' ? 'custom' : z.size}: Ø ${fmt(z.csDia, 2)} × ${z.angle}°, ${fmt(z.depth, 2)} mm deep (hole Ø ${fmt(z.hole, 2)})`;
+      const zs = r.info.sizes?.length ? r.info.sizes : [r.info];
+      s.textContent = `${r.info.count} hole${r.info.count === 1 ? '' : 's'} · ${zs.map(one).join(' · ')} — ${s.textContent}`;
+    }
     if (f?.type === 'hole' && r?.ok !== false) {
       try {
         const h = holeSpec(f, (v, d) => { const x = N(v, NaN); return Number.isFinite(x) ? x : d; });

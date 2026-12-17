@@ -100,6 +100,30 @@ export function holeSpec(f, num) {
   return out;
 }
 
+// Countersinking an existing hole. Head Ø for countersunk socket screws, ISO 10642
+// (theoretical maximum, 90° head). Smaller screws: use a custom head Ø from the screw's data.
+export const CSK_HEADS = { M3: 6.72, M4: 8.96, M5: 11.2, M6: 13.44, M8: 17.92, M10: 22.4 };
+export const CSK_ANGLES = [90, 82, 100, 120];
+// Head Ø and angle for a hole of radius r. size: 'auto' (largest listed screw that fits the hole),
+// a key of CSK_HEADS, or 'custom' (f.csDia, f.angle). Presets add f.extra (default 0.3 mm) so the
+// printed head sits flush rather than proud.
+export function cskSpec(f, r, num) {
+  const n = num || ((v, d) => { const x = typeof v === 'number' ? v : Number(v); return Number.isFinite(x) ? x : d; });
+  const size = f.size || 'auto';
+  if (size === 'custom') {
+    const csDia = n(f.csDia, 2 * r * 2), angle = n(f.angle, 90);
+    if (!(angle > 10 && angle < 170)) throw new Error('Countersink angle must be between 10° and 170°');
+    return { size, csDia, angle };
+  }
+  let key = size;
+  if (size === 'auto') {
+    key = Object.keys(CSK_HEADS).filter((k) => +k.slice(1) <= 2 * r + 0.01).pop();
+    if (!key) throw new Error(`No listed screw fits a Ø${(2 * r).toFixed(2)} hole (M3 and up) — choose Custom and type the head Ø`);
+  }
+  if (!CSK_HEADS[key]) throw new Error(`Unknown screw size ${key}`);
+  return { size: key, csDia: CSK_HEADS[key] + Math.max(0, n(f.extra, 0.3)), angle: 90 };
+}
+
 export function createBuilder(R, { oc } = {}) {
   const { Plane } = R;
   fastTopology(R, oc || R.getOC());
@@ -523,6 +547,34 @@ export function createBuilder(R, { oc } = {}) {
   // inside (concave) edge: stepping from the edge into one of its faces moves along the other
   // face's normal (the other face looks back at it)
   function edgeFaces(body, e) { return body.faces.filter((f) => f.edges.some((x) => x.isSame(e))); }
+  // The rim of a round hole on a flat face: a full circle between a planar face (normal along the
+  // circle's axis) and a cylinder whose outward normal points at the axis (material outside, so a
+  // hole, not a peg). Returns { c, r, n } with n the flat face's outward normal, or null.
+  function holeEdge(body, e) {
+    if (e.geomType !== 'CIRCLE') return null;
+    const p = arr(e.pointAt(0)), m = arr(e.pointAt(0.5)), q = arr(e.pointAt(0.25));
+    const u = V.sub(m, p), w = V.sub(q, p), nn = V.cross(u, w), n2 = V.dot(nn, nn);
+    if (n2 < 1e-18) return null;
+    const c = V.add(p, V.mul(V.add(V.mul(V.cross(nn, u), V.dot(w, w)), V.mul(V.cross(w, nn), V.dot(u, u))), 1 / (2 * n2)));
+    const r = V.dist(c, p), ax = V.norm(nn);
+    const fs = edgeFaces(body, e);
+    const flat = fs.find((f) => f.geomType === 'PLANE' && Math.abs(V.dot(faceNormal(f) || [0, 0, 0], ax)) > 0.999);
+    const wall = fs.find((f) => f !== flat && /^CYLIND/.test(f.geomType)); // replicad says 'CYLINDRE'
+    if (!flat || !wall) return null;
+    const nw = faceNormal(wall, q);
+    if (!nw || V.dot(nw, V.sub(c, q)) <= 0) return null; // the wall faces away from the axis: a peg
+    // a rim is often two half circles: together, the arcs round this centre on the face must go all
+    // the way round (a slot's rounded end does not)
+    let turn = 0;
+    for (const x of flat.edges) {
+      if (x.geomType !== 'CIRCLE') continue;
+      const a0 = arr(x.pointAt(0)), a1 = arr(x.pointAt(0.5));
+      if (Math.abs(V.dist(a0, c) - r) > 1e-4 || Math.abs(V.dist(a1, c) - r) > 1e-4) continue;
+      turn += R.measureLength(x) / r;
+    }
+    if (turn < 2 * Math.PI - 0.01) return null;
+    return { c, r, n: faceNormal(flat) };
+  }
   function isConcave(body, e, fs) {
     fs = fs || edgeFaces(body, e);
     if (fs.length !== 2) return false;
@@ -1404,6 +1456,34 @@ export function createBuilder(R, { oc } = {}) {
       }
       body = body.cut(tools);
       st.holeInfo = spec;
+    } else if (f.type === 'countersink') {
+      if (!body) throw new Error('Create a part with a hole first');
+      const { found, missing } = matchEdges(body, f.edges);
+      if (!found.length) throw new Error('Click the round edge where a hole meets a flat face');
+      if (missing.length) warn.push(`${missing.length} edge(s) no longer found`);
+      let tools = null, skipped = 0, last = null;
+      const done = [], sizes = [];
+      for (const e of found) {
+        const h = holeEdge(body, e);
+        if (!h) { skipped++; continue; }
+        if (done.some((c) => V.dist(c, h.c) < 1e-4)) continue; // the other half of a rim already done
+        done.push(h.c);
+        const s = cskSpec(f, h.r, num);
+        if (s.csDia <= 2 * h.r + 1e-3) throw new Error(`Head Ø ${s.csDia.toFixed(2)} must be bigger than the hole (Ø${(2 * h.r).toFixed(2)})`);
+        const depth = (s.csDia / 2 - h.r) / Math.tan((s.angle / 2) * D2R);
+        const d = V.mul(h.n, -1), top = V.add(h.c, V.mul(h.n, 0.05));
+        // cone from just above the face (head Ø, kept at the cone's slope) down to the hole wall
+        const w1 = R.assembleWire([R.makeCircle(s.csDia / 2 + 0.05 * Math.tan((s.angle / 2) * D2R), top, d)]);
+        const w2 = R.assembleWire([R.makeCircle(h.r, V.add(h.c, V.mul(d, depth)), d)]);
+        const cone = R.loft([w1, w2], { ruled: true });
+        tools = tools ? tools.fuse(cone) : cone;
+        last = { ...s, hole: 2 * h.r, depth };
+        if (!sizes.some((z) => z.size === s.size && Math.abs(z.hole - last.hole) < 1e-3)) sizes.push(last);
+      }
+      if (!tools) throw new Error('That edge is not the rim of a round hole on a flat face — click the circle where the hole meets the face (not a peg or the outside of a cylinder)');
+      if (skipped) warn.push(`${skipped} picked edge(s) are not hole rims on a flat face and were left alone`);
+      body = body.cut(tools);
+      st.cskInfo = { ...last, count: done.length, sizes };
     } else if (f.type === 'place') {
       if (!body) throw new Error('No body to place');
       let b = body.clone();
@@ -1522,7 +1602,7 @@ export function createBuilder(R, { oc } = {}) {
       throw new Error('Unknown feature type ' + f.type);
     }
     st.body = body;
-    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : undefined };
+    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : undefined };
   }
 
   // opts.cache (default true) reuses unchanged leading features from the previous rebuild.

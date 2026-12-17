@@ -322,7 +322,7 @@ export function installExtras(App, { host, VERSION }) {
         C('Fillet', () => this.startFeature('fillet'), 'F', m, 'Modify'), C('Chamfer', () => this.startFeature('chamfer'), '', m, 'Modify'), C('Shell', () => this.startFeature('shell'), '', m, 'Modify'),
         C('Pattern (linear / circular)', () => this.startFeature('pattern'), '', m, 'Modify'), C('Mirror', () => this.startFeature('mirror'), '', m, 'Modify'), C('Move / rotate / scale', () => this.startFeature('move'), '', m, 'Modify'),
         C('Import STEP, STL or 3MF…', () => this.importFile(), '', m, 'Insert'),
-        C('Hole (clearance, counterbore, countersink, insert, tapped)', () => this.startFeature('hole'), 'H', m, 'Modify'), C('Split body with a plane', () => this.startFeature('split'), '', m, 'Modify'),
+        C('Hole (clearance, counterbore, countersink, insert, tapped)', () => this.startFeature('hole'), 'H', m, 'Modify'), C('Countersink existing holes (flat-head screws)', () => this.startFeature('countersink'), '', m, 'Modify'), C('Split body with a plane', () => this.startFeature('split'), '', m, 'Modify'),
         C('Sweep a profile along a path', () => this.startFeature('sweep'), '', m, 'Create'), C('Thread (modelled ISO metric)', () => this.startFeature('thread'), '', m, 'Modify'),
         C('Joint (rigid / revolute / slider) between bodies', () => this.startFeature('joint'), 'J', m, 'Assemble'), C('Check interference between bodies', () => this.checkInterference(), '', m, 'Assemble'),
         ...(this.mode === 'sketch' ? [['spline', 'Spline'], ['offset', 'Offset'], ['trim', 'Trim'], ['extend', 'Extend'], ['project', 'Project body edges']].map(([t, l]) => C(`Sketch: ${l}`, () => this.editor.setTool(t), '', true, 'Sketch'))

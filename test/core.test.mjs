@@ -913,6 +913,41 @@ await test("fillet / chamfer of an inside edge go all round the join (chain), ou
   assert.equal(top.body.faces.length, r0.body.faces.length + 1, "an outside edge is rounded on its own");
 });
 
+await test("countersink: cones into existing holes, pegs and plain edges left alone", () => {
+  const base = [
+    { id: "s", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [
+      { id: "r", kind: "rect", cx: 0, cy: 0, w: 60, h: 20 },
+      { id: "h1", kind: "circle", cx: -20, cy: 0, d: 3.4, op: "cut" }, { id: "h2", kind: "circle", cx: 0, cy: 0, d: 4.5, op: "cut" }] },
+    { id: "e", type: "extrude", sketch: "s", distance: 6, op: "join" },
+    { id: "p", type: "primitive", shape: "cylinder", dia: 4, h: 3, position: [20, 0, 6], op: "join" },
+  ];
+  const r0 = B.rebuild({ features: base }, { cache: false });
+  for (const k of ["s", "e", "p"]) assert.equal(r0.results[k].ok, true, r0.results[k].error);
+  const v0 = vol(r0.body);
+  const rim = (x, z) => { const e = r0.body.edges.find((ed) => ed.geomType === "CIRCLE" && Math.abs(ed.pointAt(0.5).z - z) < 1e-6 && Math.hypot(ed.pointAt(0.5).x - x, ed.pointAt(0.5).y) < 3); assert.ok(e, `rim at x=${x} z=${z}`); const q = e.pointAt(0.5); return { p: [q.x, q.y, q.z], t: "CIRCLE" }; };
+  const run = (f) => B.rebuild({ features: [...base, { id: "c", type: "countersink", ...f }] }, { cache: false });
+  const cut = (R1, r, a) => { const h = (R1 - r) / Math.tan(a / 2 * Math.PI / 180); return Math.PI * h / 3 * (R1 * R1 + R1 * r + r * r) - Math.PI * r * r * h; };
+  // auto: Ø3.4 → M3 (6.72 + 0.3), Ø4.5 → M4 (8.96 + 0.3), 90°
+  let r = run({ edges: [rim(-20, 6), rim(0, 6)], size: "auto" });
+  assert.equal(r.results.c.ok, true, r.results.c.error);
+  const want = cut(7.02 / 2, 1.7, 90) + cut(9.26 / 2, 2.25, 90);
+  assert.ok(Math.abs(v0 - vol(r.body) - want) < want * 0.003, `removed ${v0 - vol(r.body)} want ${want}`);
+  assert.equal(r.results.c.info.size, "M4"); assert.ok(Math.abs(r.results.c.info.depth - (4.63 - 2.25)) < 1e-6);
+  // custom 82°, from the bottom face
+  r = run({ edges: [rim(-20, 0)], size: "custom", csDia: 6, angle: 82 });
+  assert.equal(r.results.c.ok, true, r.results.c.error);
+  assert.ok(Math.abs(v0 - vol(r.body) - cut(3, 1.7, 82)) < cut(3, 1.7, 82) * 0.003);
+  // the peg's rim is not a hole: alone it fails, with a hole it is skipped with a warning
+  assert.match(run({ edges: [rim(20, 9)] }).results.c.error, /not the rim of a round hole/);
+  assert.match(run({ edges: [rim(20, 6)] }).results.c.error, /not the rim of a round hole/);
+  r = run({ edges: [rim(-20, 6), rim(20, 9)] });
+  assert.equal(r.results.c.ok, true); assert.match(r.results.c.warning, /left alone/);
+  // head smaller than the hole; no listed screw for a tiny hole
+  assert.match(run({ edges: [rim(-20, 6)], size: "custom", csDia: 3, angle: 90 }).results.c.error, /bigger than the hole/);
+  assert.match(run({ edges: [rim(-20, 6)], size: "M3", extra: -5 }).results.c.ok ? "ok" : "", /ok/); // extra is clamped at 0
+  assert.match(run({ edges: [] }).results.c.error, /round edge/);
+});
+
 await test("pipe: straight, smooth and mitred elbows are hollow with exact volumes", () => {
   const ring = Math.PI * (103 ** 2 - 101.5 ** 2);
   const one = (f) => { const r = B.rebuild({ features: [{ id: "p", type: "pipe", od: 206, idia: 203, ...f }] }, { cache: false }); assert.equal(r.results.p.ok, true, r.results.p.error); return r.body; };

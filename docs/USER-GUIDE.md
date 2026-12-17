@@ -33,6 +33,9 @@ panel to resize it (double-click the edge to reset).
   shows the list, and nothing changes until you press **Apply**. **Undo** reverts it. Needs your
   own Anthropic API key (see OPTIONAL-SERVICES.md).
 
+- **Countersink** (Modify): click a hole's rim, its inside, or a flat face (all its holes); Auto
+  picks the screw size from each hole, or choose M3–M10 or a custom head Ø and angle.
+
 ## Engineering Lab and Build & Plan
 
 - **Network & homelab**: place devices from the library, cable them, auto-address, trace paths,

@@ -1,5 +1,20 @@
 # Release notes
 
+## 0.21.7 — Countersink tool
+
+- **Countersink** (ribbon → Modify → Countersink, or Ctrl+K "Countersink"): countersinks holes you
+  already have — made with Push/Pull, an extruded circle, the Hole tool or a revolve — for
+  flat-head screws. Click a hole's rim, click inside the hole, or click a flat face to take every
+  round hole in it (click again to remove).
+- **Screw**: *Auto* picks the largest listed screw that fits each hole (Ø3.4 → M3, Ø4.5 → M4 …),
+  or choose M3–M10 countersunk. Head Ø is ISO 10642's theoretical maximum plus an **Extra Ø**
+  (default 0.3 mm) so the printed head sits flush. *Custom* takes your own head Ø and angle (90°
+  metric, 82° imperial, 100°, 120°) — use it for M2 / M2.5 or other screws, from the screw's data.
+- The dialog shows each size used, its head Ø and depth. Pegs and the outside of cylinders are
+  left alone (with a note), and it is one step in the history, editable any time.
+- Imported STL / 3MF meshes have faceted holes, not round edges, so the tool cannot pick them; use
+  the Hole tool's countersink there.
+
 ## 0.21.6 — satellite and 4G backup lines, failover, future-proof check
 
 - **New parts** (Library → Internet & backup): *Satellite dish — LEO (Starlink-type)*, a generic
