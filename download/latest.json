@@ -1,8 +1,8 @@
 {
-  "version": "0.21.8",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.8-portable.exe",
-  "sha256": "2c6a9f01d317583180be0fc2e8e307253ff39aff4c7763d5eb763146ff68e106",
-  "size": 115803670,
+  "version": "0.21.9",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.9-portable.exe",
+  "sha256": "01cb5db74fd88a0405a295a155da4a66a472d48a4d44be6c53b82418e0217eab",
+  "size": 115804398,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Countersink tool now works on angled faces: tilted faces, and holes that meet their face at an angle (head below the surface or at the hole centre)."
+  "notes": "Recess countersinks: Push/Pull a countersink to sink one screw head deeper (live, or type the depth), or set Recess for every hole in the Countersink dialog."
 }

@@ -9,6 +9,7 @@
   finds the countersink, dragging in 2 mm recesses only that hole (live), click + typed 1.5 + Enter
   recesses the other, Ctrl+Z takes it back, Esc during a drag puts the hole back; screenshot
   checked.
+- `LinesCAD-0.21.9-portable.exe`: 115804398 bytes, SHA-256 `01cb5db74fd88a0405a295a155da4a66a472d48a4d44be6c53b82418e0217eab`; the packaged app contains the change. **Not run on Windows.**
 
 ## 0.21.8 Countersinks on angled faces
 
