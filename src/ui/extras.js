@@ -1367,6 +1367,7 @@ export function installExtras(App, { host, VERSION }) {
     endPushPull() {
       if (this.mode !== 'pushpull') return;
       this.mode = 'model';
+      if (this.pp?.active?.csk) { this.ppCskSet(this.pp.active, this.pp.active.base, true); this.requestRebuild(); }
       if (this.pp) { this.pp.active = null; this.pp.hoverSketch = null; this.pp.hoverCell = null; this.pp.hoverCellKey = null; this.pp.typed = ''; }
       this.vp.setPushPreview(null); this.vp.setManipulator(null);
       this.vp.dom.style.cursor = '';
@@ -1380,7 +1381,9 @@ export function installExtras(App, { host, VERSION }) {
       if (md) {
         const f = this.vp.pick(e, { edges: false });
         const fi = f && md.faceInfo[f.index];
-        if (fi && (fi.planar || /CYLI/.test(fi.type || ''))) best = { kind: 'face', index: f.index, point: f.point, normal: f.normal, curved: !fi.planar, dist: V.dist(f.point, this.vp.ray.ray.origin.toArray()) };
+        const ck = fi && !fi.planar ? this.ppCskAt(f.point) : null;
+        if (ck) best = { kind: 'csk', index: f.index, point: f.point, ...ck, dist: V.dist(f.point, this.vp.ray.ray.origin.toArray()) };
+        else if (fi && (fi.planar || /CYLI/.test(fi.type || ''))) best = { kind: 'face', index: f.index, point: f.point, normal: f.normal, curved: !fi.planar, dist: V.dist(f.point, this.vp.ray.ray.origin.toArray()) };
       }
       const used = this.consumedSketches();
       const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
@@ -1419,7 +1422,9 @@ export function installExtras(App, { host, VERSION }) {
       const a = P.active;
       if (!a) {
         const h = this.ppPick(e);
-        const face = h?.kind === 'face' ? h.index : -1, sk = h?.kind === 'sketch' ? h.id : null;
+        const face = h?.kind === 'face' || h?.kind === 'csk' ? h.index : -1, sk = h?.kind === 'sketch' ? h.id : null;
+        if (h?.kind === 'csk') this.setHint(`Countersink (${h.feat.name}): drag in to recess the screw head deeper, out to bring it back · or type the recess in mm + Enter`);
+        else if (!P.typed) this.ppHint();
         if (face !== this.hover.face) { this.hover = { face, edge: -1 }; this.updateHighlight(); }
         if (sk !== P.hoverSketch) { P.hoverSketch = sk; this.renderSketchLines(); }
         const ck = h?.kind === 'cell' ? `${h.id}:${h.cell}` : null;
@@ -1430,9 +1435,9 @@ export function installExtras(App, { host, VERSION }) {
       if (P.mode === 'press' && Math.hypot(e.clientX - a.x, e.clientY - a.y) > 4) P.mode = 'drag';
       const t = this.vp.axisParam(e, a.o, a.n); if (t == null) return;
       let d = t - a.t0, snap = '';
-      const v = this.vp.pick(e, { faces: false, edges: false, vertices: true });
+      const v = a.csk ? null : this.vp.pick(e, { faces: false, edges: false, vertices: true });
       if (v?.kind === 'vertex') { const dv = V.dot(V.sub(v.point, a.o), a.n); if (Math.abs(dv) > 1e-6) { d = dv; snap = 'to corner'; } }
-      if (!snap && !a.curved) {
+      if (!snap && !a.curved && !a.csk) {
         // on face: hovering a flat face parallel to the one being pushed takes its level (e.g. push right through)
         const fh = this.vp.pick(e, { edges: false });
         const fi = fh?.kind === 'face' && fh.index !== a.face ? this.vp.meshData?.faceInfo[fh.index] : null;
@@ -1450,6 +1455,14 @@ export function installExtras(App, { host, VERSION }) {
     },
     ppDraw() {
       const P = this.pp, a = P?.active; if (!a) return;
+      if (a.csk) {
+        const typedV = P.typed ? Number(P.typed) : NaN;
+        const rc = Number.isFinite(typedV) ? Math.max(0, typedV) : Math.max(0, Math.round((a.base - P.d) * 1000) / 1000);
+        this.ppCskSet(a, rc); // live: the part rebuilds with the new seat while you drag
+        this.vp.setPushPreview(null);
+        this.vp.setManipulator({ o: a.o, n: a.n, value: P.d, hot: true, label: P.typed ? `Recess ${P.typed} mm ↵` : `Recess ${fmt(rc, 2)} mm${rc === 0 ? ' (flush)' : ''} · head Ø ${fmt(2 * a.R, 2)}` });
+        return;
+      }
       const fi = this.vp.meshData?.faceInfo[a.face];
       this.vp.setPushPreview(a.cell ? { tris: a.cell.tris, n: a.n, d: P.d } : { face: a.face, d: P.d, curved: !!a.curved });
       const d = P.d;
@@ -1473,6 +1486,7 @@ export function installExtras(App, { host, VERSION }) {
     },
     // face to push/pull: flat (prism along its normal) or round (shaft/hole radius); r and s give the diameter readout
     ppTarget(h) {
+      if (h.kind === 'csk') return { csk: true, face: h.index, fid: h.feat.id, refs: h.hole.refs, n: h.hole.n, o: h.point, R: h.hole.R, base: h.hole.recess, orig: h.hole.refs.map((k) => h.feat.edges[k]?.recess) };
       if (h.kind === 'cell') return { face: -1, cell: { id: h.id, uv: h.uv, tris: h.tris }, n: h.n, o: h.point };
       const md = this.vp.meshData, fi = md.faceInfo[h.index];
       if (!h.curved) return { face: h.index, ref: { ...this.faceRef(h.index), q: h.point.map((v) => Math.round(v * 1e4) / 1e4) }, n: fi.n, o: h.point };
@@ -1480,6 +1494,28 @@ export function installExtras(App, { host, VERSION }) {
       const ce = (fi.edges || []).map((i) => md.edgeInfo[i]).find((x) => x && x.r && x.c);
       const r = ce ? ce.r : null, s = ce ? (V.dot(n, V.sub(h.point, ce.c)) >= 0 ? 1 : -1) : 1;
       return { face: h.index, curved: true, r, s, n, o: h.point, ref: { p: h.point.map((v) => Math.round(v * 1e4) / 1e4), n: n.map((v) => Math.round(v * 1e6) / 1e6), t: fi.type } };
+    },
+    // a countersink under the pointer: a point on a countersink's cone or recess pocket (from the
+    // kernel's per-hole info of each countersink step)
+    ppCskAt(p) {
+      const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+      for (const f of this.doc.features.slice(0, until)) {
+        if (f.type !== 'countersink' || f.suppressed) continue;
+        const r = this.results[f.id]; if (!r || r.ok === false || !r.info?.holes) continue;
+        for (const h of r.info.holes) {
+          const rel = V.sub(p, h.head), s = V.dot(rel, h.n), rad = V.len(V.sub(rel, V.mul(h.n, s)));
+          if (s >= -h.depth - 0.02 && s <= h.top + h.recess + 0.05 && rad <= h.R + 0.05 && rad >= h.r - 0.05) return { feat: f, hole: h };
+        }
+      }
+      return null;
+    },
+    // set this hole's own recess on its edge refs (restore = put back what they had)
+    ppCskSet(a, rc, quiet) {
+      const f = this.feat(a.fid); if (!f) return;
+      if (a._live === rc && !quiet) return;
+      a.refs.forEach((k, i) => { const ref = f.edges[k]; if (!ref) return; if (quiet && rc === a.base && a.orig[i] === undefined) delete ref.recess; else ref.recess = rc; });
+      a._live = rc;
+      if (!quiet) this.requestRebuild();
     },
     ppUp(e) {
       const P = this.pp; if (!P?.active) return;
@@ -1495,6 +1531,18 @@ export function installExtras(App, { host, VERSION }) {
     },
     ppCommit(value) {
       const P = this.pp, a = P?.active; if (!a) return;
+      if (a.csk) {
+        const rc = value != null ? Math.max(0, value) : Math.max(0, Math.round((a.base - P.d) * 1000) / 1000);
+        P.active = null; P.typed = ''; P.mode = null; this.vp.setManipulator(null);
+        this.ppCskSet(a, a.base, true); // back to how it was, so undo has the old value
+        if (Math.abs(rc - a.base) < 1e-6) { this.requestRebuild(); this.ppHint(); return; }
+        this.ppCskSet(a, rc, true);
+        P.last = null; P.lastD = 0;
+        this.commit();
+        this.toast(`${this.feat(a.fid)?.name || 'Countersink'}: ${rc > 0 ? `head recessed ${fmt(rc, 2)} mm` : 'head flush again'}`);
+        this.ppHint();
+        return;
+      }
       const d = Math.round((value ?? P.d) * 1000) / 1000;
       P.active = null; P.typed = ''; P.mode = null;
       if (Math.abs(d) < 1e-6) { this.vp.setPushPreview(null); this.vp.setManipulator(null); this.ppHint(); return; }
@@ -1921,6 +1969,7 @@ export function installExtras(App, { host, VERSION }) {
         const dia = /^Ø/.test(P.typed);
         const v = Number(P.typed.replace(/^Ø/, '')); P.typed = '';
         if (!Number.isFinite(v) || (dia && v <= 0)) { this.toast(dia ? 'Type a diameter in mm, e.g. Ø 6.4' : 'Type a distance in mm, e.g. 12.5'); return true; }
+        if (P.active?.csk) { if (dia || v < 0) { this.toast('Type the recess depth in mm, e.g. 2'); return true; } this.ppCommit(v); return true; }
         const target = P.active || P.last;
         if (dia && !(target?.curved && target.r)) { this.toast('A diameter (Ø) can only be typed for a round shaft or hole'); this.ppHint(); return true; }
         const fromDia = (t) => Math.round(t.s * (v / 2 - t.r) * 1000) / 1000;
@@ -1936,7 +1985,7 @@ export function installExtras(App, { host, VERSION }) {
       }
       if (k === 'Escape') {
         if (P.typed) { P.typed = ''; if (P.active) this.ppDraw(); this.ppHint(); return true; }
-        if (P.active) { P.active = null; this.vp.setPushPreview(null); this.vp.setManipulator(null); this.ppHint(); return true; }
+        if (P.active) { if (P.active.csk) { this.ppCskSet(P.active, P.active.base, true); this.requestRebuild(); } P.active = null; this.vp.setPushPreview(null); this.vp.setManipulator(null); this.ppHint(); return true; }
         this.endPushPull(); return true;
       }
       return false;

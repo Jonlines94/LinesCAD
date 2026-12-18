@@ -1,5 +1,15 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.9 Recess countersinks
+
+- `npm test`: all suites pass. Core: a 2 mm recess removes the cone plus a head-Ø pocket
+  (π(R²−r²)·2) to 0.3 % and moves the head plane 2 mm down; one hole's own recess overrides the
+  step's while the other hole stays flush; a negative recess is treated as none.
+- Browser (Chromium, real mouse and keyboard): Recess field shown; in Push/Pull, hovering the cone
+  finds the countersink, dragging in 2 mm recesses only that hole (live), click + typed 1.5 + Enter
+  recesses the other, Ctrl+Z takes it back, Esc during a drag puts the hole back; screenshot
+  checked.
+
 ## 0.21.8 Countersinks on angled faces
 
 - `npm test`: all suites pass. New core test on a 30° wedge: a hole square to the slope removes

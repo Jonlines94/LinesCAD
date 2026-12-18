@@ -36,7 +36,8 @@ panel to resize it (double-click the edge to reset).
 - **Countersink** (Modify): click a hole's rim, its inside, or a flat face (all its holes); Auto
   picks the screw size from each hole, or choose M3–M10 or a custom head Ø and angle. Works on
   tilted faces and on holes at an angle to their face (Angled holes: head below the surface or at
-  the hole centre).
+  the hole centre). To sink a screw head deeper, use Push/Pull on the countersink (drag in, or
+  click and type the recess), or set Recess in the dialog for every hole in that step.
 
 ## Engineering Lab and Build & Plan
 

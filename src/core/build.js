@@ -1463,16 +1463,23 @@ export function createBuilder(R, { oc } = {}) {
       st.holeInfo = spec;
     } else if (f.type === 'countersink') {
       if (!body) throw new Error('Create a part with a hole first');
-      const { found, missing } = matchEdges(body, f.edges);
+      // each picked edge on its own, so a hole knows which refs are its own (Push/Pull sets
+      // `recess` on them: a deeper seat for that one hole)
+      const found = [], missing = [];
+      (f.edges || []).forEach((ref, k) => { const m = matchEdges(body, [ref]).found[0]; if (m) found.push({ e: m, k }); else missing.push(ref); });
       if (!found.length) throw new Error('Click the round edge where a hole meets a flat face');
       if (missing.length) warn.push(`${missing.length} edge(s) no longer found`);
       let tools = null, skipped = 0, last = null;
-      const done = [], sizes = [];
-      for (const e of found) {
+      const done = [], sizes = [], holes = [];
+      const recessOf = (v) => Math.max(0, num(v, 0));
+      for (const { e, k } of found) {
         const h = holeEdge(body, e);
         if (!h) { skipped++; continue; }
-        if (done.some((c) => V.dist(c, h.c) < 1e-4)) continue; // the other half of a rim already done
+        const twin = holes.find((x) => V.dist(x.c, h.c) < 1e-4);
+        if (twin) { twin.refs.push(k); continue; } // the other half of a rim already done
         done.push(h.c);
+        const ref = f.edges[k];
+        const recess = ref.recess != null ? recessOf(ref.recess) : recessOf(f.recess);
         const s = cskSpec(f, h.r, num);
         if (s.csDia <= 2 * h.r + 1e-3) throw new Error(`Head Ø ${s.csDia.toFixed(2)} must be bigger than the hole (Ø${(2 * h.r).toFixed(2)})`);
         const depth = (s.csDia / 2 - h.r) / Math.tan((s.angle / 2) * D2R);
@@ -1483,22 +1490,25 @@ export function createBuilder(R, { oc } = {}) {
         const R0 = s.csDia / 2, tanA = Math.sqrt(Math.max(0, 1 - h.cos * h.cos)) / h.cos;
         const tilted = tanA > 1e-3;
         const seat = f.seat === 'centre' ? 'centre' : 'below';
-        const head = V.add(h.c, V.mul(h.n, tilted && seat === 'below' ? -R0 * tanA : 0));
+        // a recess sinks the whole seat further down the hole, with a head-Ø pocket above it
+        const head = V.add(h.c, V.mul(h.n, (tilted && seat === 'below' ? -R0 * tanA : 0) - recess));
         const d = V.mul(h.n, -1), top = V.add(head, V.mul(h.n, 0.05));
         // cone from just above the head plane (head Ø, kept at the cone's slope) down to the hole wall
         const w1 = R.assembleWire([R.makeCircle(R0 + 0.05 * Math.tan((s.angle / 2) * D2R), top, d)]);
         const w2 = R.assembleWire([R.makeCircle(h.r, V.add(head, V.mul(d, depth)), d)]);
         let cone = R.loft([w1, w2], { ruled: true });
         // clear everything above the head plane inside the head Ø, up past the face's highest point
-        if (tilted) cone = cone.fuse(R.makeCylinder(R0, 2 * R0 * tanA + 1, head, h.n));
+        if (tilted || recess > 1e-6) cone = cone.fuse(R.makeCylinder(R0, 2 * R0 * tanA + recess + 1, head, h.n));
         tools = tools ? tools.fuse(cone) : cone;
         last = { ...s, hole: 2 * h.r, depth, tilt: tilted ? Math.acos(h.cos) / D2R : 0, seat: tilted ? seat : undefined };
+        // for Push/Pull: where this hole's countersink is (head plane, axis out of the material)
+        holes.push({ c: h.c, head, n: h.n, R: R0, r: h.r, depth, recess, own: ref.recess != null, refs: [k], top: R0 * tanA });
         if (!sizes.some((z) => z.size === s.size && Math.abs(z.hole - last.hole) < 1e-3 && Math.abs(z.tilt - last.tilt) < 0.05)) sizes.push(last);
       }
       if (!tools) throw new Error('That edge is not the rim of a round hole on a flat face — click the circle where the hole meets the face (not a peg or the outside of a cylinder)');
       if (skipped) warn.push(`${skipped} picked edge(s) are not hole rims on a flat face and were left alone`);
       body = body.cut(tools);
-      st.cskInfo = { ...last, count: done.length, sizes };
+      st.cskInfo = { ...last, count: done.length, sizes, holes, recessed: holes.filter((x) => x.recess > 1e-6).length };
     } else if (f.type === 'place') {
       if (!body) throw new Error('No body to place');
       let b = body.clone();

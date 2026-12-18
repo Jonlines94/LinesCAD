@@ -174,6 +174,7 @@ function featureFields(f) {
         { k: 'extra', label: 'Extra Ø', type: 'num', unit: 'mm', min: 0, show: (o) => !custom(o), help: 'Added to the screw head Ø so the head sits flush, not proud, in a printed part.' },
         { k: 'csDia', label: 'Head Ø', type: 'num', unit: 'mm', min: 0.1, show: custom, help: 'Outer Ø of the countersink at the face — take it from your screw\'s data.' },
         { k: 'angle', label: 'Angle', type: 'select', options: CSK_ANGLES.map((a) => [a, `${a}°${a === 90 ? ' (metric)' : a === 82 ? ' (imperial)' : ''}`]), show: custom },
+        { k: 'recess', label: 'Recess', type: 'num', unit: 'mm', min: 0, help: 'Sinks the screw head this far below the surface, with a head-size pocket above it. To recess just one hole, use Push/Pull on its countersink.' },
         { k: 'seat', label: 'Angled holes', type: 'seg', options: [['below', 'Below surface'], ['centre', 'At hole centre']], help: 'Only matters for a hole at an angle to its face (square holes are the same either way). Below surface: the head sits just under the face all round, with a small recess on the high side. At hole centre: the head top is where the hole meets the face, so its low side stands proud.' },
       ];
     }
@@ -1362,7 +1363,7 @@ class App {
       f.points = this.sel.faces.filter((i) => md.faceInfo[i].planar).map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
     } else if (type === 'countersink') {
       if (!hasBody) { this.toast('Create a part with a hole first'); return; }
-      Object.assign(f, { size: 'auto', extra: 0.3, csDia: 8, angle: 90, seat: 'below', edges: [] });
+      Object.assign(f, { size: 'auto', extra: 0.3, csDia: 8, angle: 90, seat: 'below', recess: 0, edges: [] });
       for (const i of this.sel.edges) this.cskToggle(f, { kind: 'edge', index: i }, true);
       for (const i of this.sel.faces) this.cskToggle(f, { kind: 'face', index: i }, true);
     } else if (type === 'place') {
@@ -1487,7 +1488,10 @@ class App {
     if (f?.type === 'countersink' && r?.ok !== false && r?.info) {
       const one = (z) => `${z.size === 'custom' ? 'custom' : z.size}: Ø ${fmt(z.csDia, 2)} × ${z.angle}°, ${fmt(z.depth, 2)} mm deep (hole Ø ${fmt(z.hole, 2)}${z.tilt > 0.05 ? `, ${fmt(z.tilt, 1)}° to the face` : ''})`;
       const zs = r.info.sizes?.length ? r.info.sizes : [r.info];
-      s.textContent = `${r.info.count} hole${r.info.count === 1 ? '' : 's'} · ${zs.map(one).join(' · ')} — ${s.textContent}`;
+      const own = (r.info.holes || []).filter((h) => h.own);
+      const rec = (r.info.holes || []).filter((h) => h.recess > 1e-6);
+      const recTxt = rec.length ? ` · recessed: ${rec.map((h) => `${fmt(h.recess, 2)} mm`).join(', ')}${own.length ? ` (${own.length} set by Push/Pull)` : ''}` : '';
+      s.textContent = `${r.info.count} hole${r.info.count === 1 ? '' : 's'} · ${zs.map(one).join(' · ')}${recTxt} — ${s.textContent}`;
     }
     if (f?.type === 'hole' && r?.ok !== false) {
       try {

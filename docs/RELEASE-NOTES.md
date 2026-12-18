@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.21.9 — recess countersinks (Push/Pull or Recess field)
+
+- **Push/Pull a countersink**: with Push/Pull, hover a countersink's cone (it highlights and the
+  hint says "Countersink") and drag **in** to sink the screw head deeper, **out** to bring it back
+  (it stops at flush). The part updates live while you drag; Esc cancels. Or click it, type the
+  recess in mm and press Enter. Only that hole changes; undo brings it back.
+- A recessed countersink keeps its cone and adds a head-size pocket above it, so the head sits
+  that far below the surface.
+- **Recess** field in the Countersink dialog sets the same recess for every hole in that step. A
+  hole recessed with Push/Pull keeps its own value, and the dialog says how many holes have one.
+
 ## 0.21.8 — countersinks on angled faces
 
 - The **Countersink** tool now works on angled faces:

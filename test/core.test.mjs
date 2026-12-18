@@ -946,6 +946,20 @@ await test("countersink: cones into existing holes, pegs and plain edges left al
   assert.match(run({ edges: [rim(-20, 6)], size: "custom", csDia: 3, angle: 90 }).results.c.error, /bigger than the hole/);
   assert.match(run({ edges: [rim(-20, 6)], size: "M3", extra: -5 }).results.c.ok ? "ok" : "", /ok/); // extra is clamped at 0
   assert.match(run({ edges: [] }).results.c.error, /round edge/);
+  // recess: the whole seat goes deeper, with a head-Ø pocket above it
+  const pocket = (R1, r, h) => Math.PI * (R1 * R1 - r * r) * h;
+  r = run({ edges: [rim(-20, 6)], size: "M3", recess: 2 });
+  assert.equal(r.results.c.ok, true, r.results.c.error);
+  let w = cut(3.51, 1.7, 90) + pocket(3.51, 1.7, 2);
+  assert.ok(Math.abs(v0 - vol(r.body) - w) < w * 0.003, `recess: removed ${v0 - vol(r.body)} want ${w}`);
+  const hi = r.results.c.info.holes[0];
+  assert.ok(Math.abs(hi.head[2] - 4) < 1e-6 && hi.recess === 2 && hi.refs.length >= 1, JSON.stringify(hi));
+  // one hole's own recess (from Push/Pull) overrides the step's; the other keeps the step's (0)
+  r = run({ edges: [{ ...rim(-20, 6), recess: 1.5 }, rim(0, 6)], size: "auto" });
+  w = cut(3.51, 1.7, 90) + pocket(3.51, 1.7, 1.5) + cut(4.63, 2.25, 90);
+  assert.ok(Math.abs(v0 - vol(r.body) - w) < w * 0.003, `own recess: removed ${v0 - vol(r.body)} want ${w}`);
+  assert.equal(r.results.c.info.recessed, 1);
+  assert.equal(run({ edges: [rim(-20, 6)], recess: -3 }).results.c.ok, true); // negative = none
 });
 
 await test("countersink on angled faces: hole square to a slope, and a vertical hole through a slope", () => {
