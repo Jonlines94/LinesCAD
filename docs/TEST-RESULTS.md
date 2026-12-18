@@ -10,6 +10,7 @@
 - Browser (Chromium, real mouse): clicking the sloped face picks both holes, the status shows
   "30° to the face", the Angled holes switch changes by click, clicking inside the angled hole picks
   its rim, OK commits; screenshot checked.
+- `LinesCAD-0.21.8-portable.exe`: 115803670 bytes, SHA-256 `2c6a9f01d317583180be0fc2e8e307253ff39aff4c7763d5eb763146ff68e106`; the packaged app contains the change. **Not run on Windows.**
 
 ## 0.21.7 Countersink tool
 

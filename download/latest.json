@@ -1,8 +1,8 @@
 {
-  "version": "0.21.7",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.7-portable.exe",
-  "sha256": "53dda84d0a31edeaf44f8a112a78a782a73b88bd9b0cc808c651728700a55b44",
-  "size": 115802131,
+  "version": "0.21.8",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.8-portable.exe",
+  "sha256": "2c6a9f01d317583180be0fc2e8e307253ff39aff4c7763d5eb763146ff68e106",
+  "size": 115803670,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Countersink tool: countersink holes you already have for flat-head screws — click a hole, or a face for all its holes. Auto screw size, M3–M10, or custom head diameter and angle."
+  "notes": "Countersink tool now works on angled faces: tilted faces, and holes that meet their face at an angle (head below the surface or at the hole centre)."
 }
