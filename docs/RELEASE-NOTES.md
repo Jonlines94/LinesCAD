@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.21.8 — countersinks on angled faces
+
+- The **Countersink** tool now works on angled faces:
+  - a **tilted face** with the hole square to it (e.g. a hole drilled into a sloped side) gets the
+    same countersink as a flat face;
+  - a hole that meets its face **at an angle** (e.g. a vertical hole through a sloped top, where the
+    rim is an oval) is countersunk along the hole, so the screw goes in straight. The dialog shows
+    the angle ("30° to the face").
+- **Angled holes** setting: *Below surface* (default) sinks the head just below the face all round,
+  with a small head-size recess on the high side so the head can seat; *At hole centre* puts the
+  head's top where the hole meets the face (less cutting, but the low side of the head stands
+  proud). Square holes are the same either way.
+- Holes that run within 15° of the face, and holes meeting curved faces, are not countersunk.
+
 ## 0.21.7 — Countersink tool
 
 - **Countersink** (ribbon → Modify → Countersink, or Ctrl+K "Countersink"): countersinks holes you

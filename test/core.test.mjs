@@ -948,6 +948,54 @@ await test("countersink: cones into existing holes, pegs and plain edges left al
   assert.match(run({ edges: [] }).results.c.error, /round edge/);
 });
 
+await test("countersink on angled faces: hole square to a slope, and a vertical hole through a slope", () => {
+  const t30 = Math.tan(Math.PI / 6), zTop = (x) => 10 + (20 - x) * t30;
+  const base = [
+    { id: "s", type: "sketch", plane: { type: "std", name: "XZ", offset: 0 }, shapes: [{ id: "w", kind: "poly", points: [[-20, 0], [20, 0], [20, 10], [-20, zTop(-20)]] }] },
+    { id: "e", type: "extrude", sketch: "s", distance: 20, op: "join" }, // y from 0 to -20
+    { id: "v", type: "primitive", shape: "cylinder", dia: 4.5, h: 60, position: [-8, -10, -1], op: "cut" },
+    { id: "h", type: "hole", kind: "simple", size: "custom", dia: 4.5, through: true, points: [{ p: [8, -10, zTop(8)], n: [0.5, 0, Math.cos(Math.PI / 6)] }] },
+  ];
+  const r0 = B.rebuild({ features: base }, { cache: false });
+  for (const k of ["s", "e", "v", "h"]) assert.equal(r0.results[k].ok, true, `${k}: ${r0.results[k].error}`);
+  const v0 = vol(r0.body);
+  // a rim edge of each hole on the slope: edges of the slope face near each hole
+  const slope = r0.body.faces.find((f) => f.geomType === "PLANE" && Math.abs(f.normalAt().x - 0.5) < 1e-6);
+  assert.ok(slope, "slope face");
+  const rimNear = (x) => { const e = slope.edges.find((ed) => Math.abs(ed.pointAt(0.5).x - x) < 4 && Math.abs(ed.pointAt(0.5).y + 10) < 4); assert.ok(e, `rim near x=${x}`); const q = e.pointAt(0.5); return { p: [q.x, q.y, q.z], t: e.geomType }; };
+  const run = (f) => B.rebuild({ features: [...base, { id: "c", type: "countersink", size: "M4", ...f }] }, { cache: false });
+  const cut = (R1, r, a) => { const h = (R1 - r) / Math.tan(a / 2 * Math.PI / 180); return Math.PI * h / 3 * (R1 * R1 + R1 * r + r * r) - Math.PI * r * r * h; };
+  // 1. hole square to the tilted face: exactly the flat-face countersink
+  let r = run({ edges: [rimNear(8)] });
+  assert.equal(r.results.c.ok, true, r.results.c.error);
+  assert.ok(Math.abs(v0 - vol(r.body) - cut(4.63, 2.25, 90)) < cut(4.63, 2.25, 90) * 0.003, `tilted face: removed ${v0 - vol(r.body)}`);
+  assert.ok(r.results.c.info.tilt < 0.05);
+  // 2. vertical hole through the 30° slope (elliptical rim): a countersunk head fits with nothing in the way
+  const R0 = 4.63, x = -8, zc = zTop(x);
+  const headFits = (body, z0) => {
+    const disc = R.makeCylinder(R0 - 0.05, 2 * R0 * t30 + 2, [x, -10, z0], [0, 0, 1]);
+    const w1 = R.assembleWire([R.makeCircle(R0 - 0.1, [x, -10, z0], [0, 0, -1])]);
+    const w2 = R.assembleWire([R.makeCircle(2.25 - 0.1, [x, -10, z0 - (R0 - 2.25)], [0, 0, -1])]);
+    const head = disc.fuse(R.loft([w1, w2], { ruled: true }));
+    return vol(body.intersect(head));
+  };
+  assert.ok(headFits(r0.body, zc - R0 * t30) > 1, "without a countersink the head hits material (the check works)");
+  const below = run({ edges: [rimNear(x)] });
+  assert.equal(below.results.c.ok, true, below.results.c.error);
+  assert.ok(Math.abs(below.results.c.info.tilt - 30) < 0.1, `tilt ${below.results.c.info.tilt}`);
+  assert.ok(headFits(below.body, zc - R0 * t30) < 1e-3, "head below the surface fits");
+  // the head top is below the slope everywhere: at its lowest edge the slope is just above it
+  assert.ok(zTop(x + R0) >= zc - R0 * t30 - 1e-6);
+  const centre = run({ edges: [rimNear(x)], seat: "centre" });
+  assert.equal(centre.results.c.ok, true, centre.results.c.error);
+  assert.ok(headFits(centre.body, zc) < 1e-3, "head at the hole centre fits");
+  const vb = v0 - vol(below.body), vc = v0 - vol(centre.body);
+  assert.ok(vb > vc && vc > cut(4.63, 2.25, 90) * 0.9, `below ${vb} > centre ${vc}`);
+  // both holes at once (auto size), one is tilted
+  r = run({ edges: [rimNear(8), rimNear(x)], size: "auto" });
+  assert.equal(r.results.c.ok, true); assert.equal(r.results.c.info.count, 2); assert.equal(r.results.c.info.sizes.length, 2);
+});
+
 await test("pipe: straight, smooth and mitred elbows are hollow with exact volumes", () => {
   const ring = Math.PI * (103 ** 2 - 101.5 ** 2);
   const one = (f) => { const r = B.rebuild({ features: [{ id: "p", type: "pipe", od: 206, idia: 203, ...f }] }, { cache: false }); assert.equal(r.results.p.ok, true, r.results.p.error); return r.body; };

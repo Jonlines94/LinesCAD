@@ -1,5 +1,16 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.8 Countersinks on angled faces
+
+- `npm test`: all suites pass. New core test on a 30° wedge: a hole square to the slope removes
+  exactly the flat-face cone volume (0.3 %); a vertical hole through the slope (oval rim) reports
+  30°, and a countersunk-head-shaped solid placed at the expected seat overlaps the part by
+  < 0.001 mm³ for both seat options (the same probe overlaps the part without the countersink, so
+  the check works); "Below surface" removes more than "At hole centre"; both holes in one step.
+- Browser (Chromium, real mouse): clicking the sloped face picks both holes, the status shows
+  "30° to the face", the Angled holes switch changes by click, clicking inside the angled hole picks
+  its rim, OK commits; screenshot checked.
+
 ## 0.21.7 Countersink tool
 
 - `npm test`: all suites pass. New core test: auto sizes (Ø3.4 → M3, Ø4.5 → M4) and a custom 82°

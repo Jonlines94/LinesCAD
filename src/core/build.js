@@ -547,33 +547,38 @@ export function createBuilder(R, { oc } = {}) {
   // inside (concave) edge: stepping from the edge into one of its faces moves along the other
   // face's normal (the other face looks back at it)
   function edgeFaces(body, e) { return body.faces.filter((f) => f.edges.some((x) => x.isSame(e))); }
-  // The rim of a round hole on a flat face: a full circle between a planar face (normal along the
-  // circle's axis) and a cylinder whose outward normal points at the axis (material outside, so a
-  // hole, not a peg). Returns { c, r, n } with n the flat face's outward normal, or null.
+  // The rim of a round hole on a flat face, at any angle: an edge between a planar face and a
+  // cylinder whose outward normal points at its own axis (material outside: a hole, not a peg).
+  // The face may be tilted and the hole may meet it at an angle (the rim is then an ellipse).
+  // Returns { c: where the hole's axis meets the face, r, n: hole axis pointing out of the
+  // material, cos: |cos| of the angle between hole and face normal }, or null.
   function holeEdge(body, e) {
-    if (e.geomType !== 'CIRCLE') return null;
-    const p = arr(e.pointAt(0)), m = arr(e.pointAt(0.5)), q = arr(e.pointAt(0.25));
-    const u = V.sub(m, p), w = V.sub(q, p), nn = V.cross(u, w), n2 = V.dot(nn, nn);
-    if (n2 < 1e-18) return null;
-    const c = V.add(p, V.mul(V.add(V.mul(V.cross(nn, u), V.dot(w, w)), V.mul(V.cross(w, nn), V.dot(u, u))), 1 / (2 * n2)));
-    const r = V.dist(c, p), ax = V.norm(nn);
     const fs = edgeFaces(body, e);
-    const flat = fs.find((f) => f.geomType === 'PLANE' && Math.abs(V.dot(faceNormal(f) || [0, 0, 0], ax)) > 0.999);
+    const flat = fs.find((f) => f.geomType === 'PLANE');
     const wall = fs.find((f) => f !== flat && /^CYLIND/.test(f.geomType)); // replicad says 'CYLINDRE'
     if (!flat || !wall) return null;
+    let ci; try { ci = cylinderInfo(wall); } catch { return null; }
+    const r = ci.r, a = V.norm(ci.dir), L = ci.loc, n = faceNormal(flat);
+    if (!n || !(r > 0)) return null;
+    const cosA = V.dot(n, a);
+    if (Math.abs(cosA) < 0.26) return null; // hole runs within 15° of the face: not a hole through it
+    const up = cosA > 0 ? a : V.mul(a, -1);
+    const Q = arr(e.pointAt(0));
+    const c = V.add(L, V.mul(a, V.dot(V.sub(Q, L), n) / cosA)); // axis ∩ face plane
+    const offAxis = (p) => { const d = V.sub(p, L); return V.len(V.sub(d, V.mul(a, V.dot(d, a)))); };
+    const q = arr(e.pointAt(0.25)), foot = V.add(L, V.mul(a, V.dot(V.sub(q, L), a)));
     const nw = faceNormal(wall, q);
-    if (!nw || V.dot(nw, V.sub(c, q)) <= 0) return null; // the wall faces away from the axis: a peg
-    // a rim is often two half circles: together, the arcs round this centre on the face must go all
-    // the way round (a slot's rounded end does not)
-    let turn = 0;
+    if (!nw || V.dot(nw, V.sub(foot, q)) <= 0) return null; // the wall faces away from the axis: a peg
+    // the rim may be split into several edges: together, the face's edges on this hole's wall must
+    // go all the way round (a slot's rounded end does not). Rim = ellipse with semi-axes r, r/cos.
+    let len = 0;
     for (const x of flat.edges) {
-      if (x.geomType !== 'CIRCLE') continue;
-      const a0 = arr(x.pointAt(0)), a1 = arr(x.pointAt(0.5));
-      if (Math.abs(V.dist(a0, c) - r) > 1e-4 || Math.abs(V.dist(a1, c) - r) > 1e-4) continue;
-      turn += R.measureLength(x) / r;
+      if ([0, 0.5, 1].every((t) => Math.abs(offAxis(arr(x.pointAt(t))) - r) < 1e-4 && Math.abs(V.dot(V.sub(arr(x.pointAt(t)), c), n)) < 1e-4)) len += R.measureLength(x);
     }
-    if (turn < 2 * Math.PI - 0.01) return null;
-    return { c, r, n: faceNormal(flat) };
+    const A2 = r / Math.abs(cosA), hh = ((A2 - r) / (A2 + r)) ** 2;
+    const perim = Math.PI * (A2 + r) * (1 + (3 * hh) / (10 + Math.sqrt(4 - 3 * hh)));
+    if (len < perim * 0.99) return null;
+    return { c, r, n: up, cos: Math.abs(cosA) };
   }
   function isConcave(body, e, fs) {
     fs = fs || edgeFaces(body, e);
@@ -1471,14 +1476,24 @@ export function createBuilder(R, { oc } = {}) {
         const s = cskSpec(f, h.r, num);
         if (s.csDia <= 2 * h.r + 1e-3) throw new Error(`Head Ø ${s.csDia.toFixed(2)} must be bigger than the hole (Ø${(2 * h.r).toFixed(2)})`);
         const depth = (s.csDia / 2 - h.r) / Math.tan((s.angle / 2) * D2R);
-        const d = V.mul(h.n, -1), top = V.add(h.c, V.mul(h.n, 0.05));
-        // cone from just above the face (head Ø, kept at the cone's slope) down to the hole wall
-        const w1 = R.assembleWire([R.makeCircle(s.csDia / 2 + 0.05 * Math.tan((s.angle / 2) * D2R), top, d)]);
-        const w2 = R.assembleWire([R.makeCircle(h.r, V.add(h.c, V.mul(d, depth)), d)]);
-        const cone = R.loft([w1, w2], { ruled: true });
+        // On a face at an angle to the hole the screw head (a flat disc square to the hole) cannot be
+        // flush all round. 'below' (default): the head sits just below the surface at its lowest
+        // point, with a head-Ø recess above it on the high side; 'centre': the head's top is where the
+        // hole's axis meets the face (the low side of the head stands proud).
+        const R0 = s.csDia / 2, tanA = Math.sqrt(Math.max(0, 1 - h.cos * h.cos)) / h.cos;
+        const tilted = tanA > 1e-3;
+        const seat = f.seat === 'centre' ? 'centre' : 'below';
+        const head = V.add(h.c, V.mul(h.n, tilted && seat === 'below' ? -R0 * tanA : 0));
+        const d = V.mul(h.n, -1), top = V.add(head, V.mul(h.n, 0.05));
+        // cone from just above the head plane (head Ø, kept at the cone's slope) down to the hole wall
+        const w1 = R.assembleWire([R.makeCircle(R0 + 0.05 * Math.tan((s.angle / 2) * D2R), top, d)]);
+        const w2 = R.assembleWire([R.makeCircle(h.r, V.add(head, V.mul(d, depth)), d)]);
+        let cone = R.loft([w1, w2], { ruled: true });
+        // clear everything above the head plane inside the head Ø, up past the face's highest point
+        if (tilted) cone = cone.fuse(R.makeCylinder(R0, 2 * R0 * tanA + 1, head, h.n));
         tools = tools ? tools.fuse(cone) : cone;
-        last = { ...s, hole: 2 * h.r, depth };
-        if (!sizes.some((z) => z.size === s.size && Math.abs(z.hole - last.hole) < 1e-3)) sizes.push(last);
+        last = { ...s, hole: 2 * h.r, depth, tilt: tilted ? Math.acos(h.cos) / D2R : 0, seat: tilted ? seat : undefined };
+        if (!sizes.some((z) => z.size === s.size && Math.abs(z.hole - last.hole) < 1e-3 && Math.abs(z.tilt - last.tilt) < 0.05)) sizes.push(last);
       }
       if (!tools) throw new Error('That edge is not the rim of a round hole on a flat face — click the circle where the hole meets the face (not a peg or the outside of a cylinder)');
       if (skipped) warn.push(`${skipped} picked edge(s) are not hole rims on a flat face and were left alone`);
