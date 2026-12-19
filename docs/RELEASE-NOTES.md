@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.21.10 — threads fill the whole hole
+
+- **Threads now run right out through the open ends** of a hole or a shaft, like a real tap or
+  die. Before, the groove stopped just short of each face, which left a plain band and a flat
+  groove end showing at the mouth of the hole. A blind hole's floor or a shoulder is still left
+  alone: the thread only runs out where the face opens into air.
+- **A chosen size sets the diameter.** Picking M4 on a hole drawn bigger than M4 used to be
+  refused (or gave a thread with the wrong depth). Now the hole is filled down to the M4 tap
+  drill (Ø3.3) and threaded, so you get an M4 thread whatever size the hole was drawn. A shaft
+  thicker than the chosen size is turned down to it. "Automatic" works as before, from the
+  diameter you drew. The dialog says when it resized the hole or shaft.
+- The thread cut is checked against the groove's expected volume and redone a different way if
+  the geometry kernel gets it wrong, instead of quietly leaving the part unthreaded.
+
 ## 0.21.9 — recess countersinks (Push/Pull or Recess field)
 
 - **Push/Pull a countersink**: with Push/Pull, hover a countersink's cone (it highlights and the

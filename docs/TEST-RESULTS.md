@@ -1,5 +1,18 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.10 Threads fill the whole hole
+
+- `npm test`: all suites pass. New core test: M4 picked on a Ø10 through hole fills it to Ø3.3
+  and the thread runs out at both faces (material in a one-pitch slice at each mouth equals the
+  middle to 0.01 mm³); a blind M4 hole runs out at the top only and nothing below the floor is
+  cut; a bare M8 shaft runs out at both ends.
+- Node checks (not in the suite): left-hand M4, M6 automatic in Ø5, M5 in a sideways hole, M8 on
+  a Ø10 shaft (turned to Ø8), M8 shaft standing on a block; every cut removed the expected groove
+  volume and gave a valid solid, 1–8 s each.
+- Browser (Chromium): the doc with M4 in a Ø10 hole rebuilds with "resized 10 → 3.3, runs out 2";
+  screenshot checked (thread to the top face, no plain band).
+- `LinesCAD-0.21.10-portable.exe`: 115804526 bytes, SHA-256 `07bd81504a9690e6bad21476d792fffae929a79e95cc8f2f78b8e7cb0a96d8a1`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.9 Recess countersinks
 
 - `npm test`: all suites pass. Core: a 2 mm recess removes the cone plus a head-Ø pocket

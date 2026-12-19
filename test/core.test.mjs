@@ -389,6 +389,31 @@ await test("modelled threads: external M8, internal in a tapped hole, explicit p
   assert.equal(miss.results.t.ok, false);
 });
 
+await test("threads run out through open ends, fill an oversized hole to the chosen size, stop at a blind floor", () => {
+  const slabMat = (b, z0, z1) => R.measureVolume(b.intersect(R.makeBox([-30, -30, z0], [30, 30, z1])));
+  const block = (d, through, depth) => [{ id: "b", type: "primitive", shape: "box", w: 40, d: 20, h: 12 }, { id: "h", type: "hole", kind: "simple", size: "custom", dia: d, through, depth, points: [{ p: [0, 0, 12], n: [0, 0, 1] }] }];
+  // M4 picked on a Ø10 hole: hole filled to the Ø3.3 tap drill, thread right through both faces
+  const big = B.rebuild({ features: [...block(10, true), { id: "t", type: "thread", size: "M4", full: true, clearance: 0.15, face: { p: [5, 0, 6] } }] }, { cache: false });
+  okAll(big, "big");
+  assert.deepEqual(big.results.t.info.resized, { from: 10, to: 3.3 });
+  assert.equal(big.results.t.info.runout, 2);
+  const P = 0.7, mid = slabMat(big.body, 5, 5 + P), top = slabMat(big.body, 12 - P, 12), bot = slabMat(big.body, 0, P);
+  const plain = 40 * 20 * P - Math.PI * 1.65 ** 2 * P;
+  assert.ok(mid < plain - 0.5, "thread cut in the middle " + mid);
+  assert.ok(Math.abs(top - mid) < 0.01 && Math.abs(bot - mid) < 0.01, `same thread at the mouths as in the middle ${top} ${mid} ${bot}`);
+  // blind hole: runs out at the top only, nothing cut below the floor
+  const blind = B.rebuild({ features: [...block(3.3, false, 8), { id: "t", type: "thread", size: "M4", full: true, face: { p: [1.65, 0, 8] } }] }, { cache: false });
+  okAll(blind, "blind");
+  assert.equal(blind.results.t.info.runout, 1);
+  assert.ok(Math.abs(slabMat(blind.body, 0, 3.9) - 40 * 20 * 3.9) < 1e-3, "floor untouched");
+  assert.ok(Math.abs(slabMat(blind.body, 12 - P, 12) - slabMat(blind.body, 8, 8 + P)) < 0.01, "thread reaches the mouth");
+  // bare shaft, external, both ends free
+  const shaft = B.rebuild({ features: [{ id: "c", type: "primitive", shape: "cylinder", dia: 8, h: 12 }, { id: "t", type: "thread", face: { p: [4, 0, 6] } }] }, { cache: false });
+  okAll(shaft, "shaft");
+  assert.equal(shaft.results.t.info.runout, 2);
+  assert.ok(Math.abs(slabMat(shaft.body, 12 - 1.25, 12) - slabMat(shaft.body, 5, 6.25)) < 0.01, "external thread reaches the end");
+});
+
 await test("multiple bodies: new body, move one body, per-body mesh and export, split → two parts", () => {
   const r = B.rebuild({ features: [
     { id: "a", type: "primitive", shape: "box", w: 10, d: 10, h: 10 },

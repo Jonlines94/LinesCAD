@@ -18,7 +18,8 @@ panel to resize it (double-click the edge to reset).
 - Draw on the ground or on any flat face with Line (L), Rectangle (R), Circle (C); Push/Pull (P)
   turns areas into solids. Or use Sketch → Extrude / Revolve / Sweep / Loft.
 - Modify with Fillet, Chamfer, Shell, Hole (clearance, counterbore, countersink, heat-set insert,
-  tapped), Thread, Pattern, Mirror, Split, Move / Rotate / Scale (Rotate: Auto / X / Y / Z
+  tapped), Thread (runs out through open ends; picking a size such as M4 makes the hole or
+  shaft that size first), Pattern, Mirror, Split, Move / Rotate / Scale (Rotate: Auto / X / Y / Z
   buttons or arrow keys pick the axis; with a part selected, type an angle and press Enter).
 - Select parts with a double-click, a box or Ctrl+A; Delete removes them; Ctrl+C / Ctrl+V copies
   and pastes (the copy follows the cursor — click to place it, or type x,y,z).

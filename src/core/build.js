@@ -1097,13 +1097,37 @@ export function createBuilder(R, { oc } = {}) {
     const c = Math.max(0, num(f.clearance, 0)); // print clearance (mm, radial)
     const tan30 = Math.tan(30 * D2R);
     const h = 0.61343 * P;
+    const sized = !!(f.size && f.size !== 'auto');
+    const at = (v) => V.add(cy.loc, V.mul(cy.dir, v));
+    const ring = (r1, r2, v1, v2) => {
+      const t = R.makeCylinder(r2, v2 - v1, at(v1), cy.dir);
+      return r1 > 1e-6 ? t.cut(R.makeCylinder(r1, v2 - v1 + 2, at(v1 - 1), cy.dir)) : t;
+    };
+    // A chosen size sets the bore: a hole bigger than the tap drill (major − pitch) is filled
+    // down to it, a shaft bigger than the major Ø is turned down to it — so an M4 is an M4
+    // whatever the hole was drawn at.
+    let rr = cy.r, resized = null;
+    if (sized && internal) {
+      const tapR = (preset.d - P) / 2;
+      if (cy.r > tapR + 0.1) {
+        const sleeve = ring(tapR, cy.r + 0.05, cy.v1, cy.v2);
+        body = body.fuse(sleeve);
+        rr = tapR; resized = { from: dia, to: tapR * 2 };
+      }
+    } else if (sized && !internal) {
+      const maj = preset.d / 2;
+      if (cy.r > maj + 0.1) {
+        body = body.cut(ring(maj, cy.r + 0.05, cy.v1, cy.v2));
+        rr = maj; resized = { from: dia, to: maj * 2 };
+      }
+    }
     let tip, base;
     if (internal) {
-      const major = f.size && f.size !== 'auto' ? preset.d / 2 : cy.r + h;
-      tip = major + c; base = cy.r - Math.min(0.3, P * 0.3);
-      if (tip <= cy.r + 0.02) throw new Error(`The hole (Ø${dia.toFixed(2)}) is already as big as an ${preset.name} thread — make it smaller or pick a bigger size`);
+      const major = sized || preset.d / 2 > rr + 0.1 ? preset.d / 2 : rr + h;
+      tip = major + c; base = rr - Math.min(0.3, P * 0.3);
+      if (tip <= rr + 0.02) throw new Error(`The hole (Ø${dia.toFixed(2)}) is already as big as an ${preset.name} thread — make it smaller or pick a bigger size`);
     } else {
-      tip = cy.r - h - c; base = cy.r + Math.min(0.3, P * 0.3);
+      tip = rr - h - c; base = rr + Math.min(0.3, P * 0.3);
       if (tip <= 0.05) throw new Error('The shaft is too thin for this pitch');
     }
     // groove profile in the local XZ plane at the helix start (x radial, z along the axis):
@@ -1115,7 +1139,7 @@ export function createBuilder(R, { oc } = {}) {
     let xk = tip + (sgn * (lim - hwTip)) / tan30;
     const pts = [[tip, -hwTip]];
     if (hwBase >= lim - 1e-9 && Math.abs(xk - tip) < Math.abs(base - tip) - 0.01) {
-      if (Math.abs(xk - cy.r) < 0.01) xk += sgn * 0.02;
+      if (Math.abs(xk - rr) < 0.01) xk += sgn * 0.02;
       pts.push([xk, -lim], [base, -lim], [base, lim], [xk, lim]);
     } else pts.push([base, -hwBase], [base, hwBase]);
     pts.push([tip, hwTip]);
@@ -1124,25 +1148,125 @@ export function createBuilder(R, { oc } = {}) {
     const full = f.full === true || f.length === 'full' || f.length == null || f.length === '';
     const lenRaw = full ? faceLen : Math.min(num(f.length, faceLen), faceLen);
     if (lenRaw <= 2 * hwR + 1e-3) throw new Error('The thread length is shorter than one thread');
-    const L = lenRaw - 2 * hwR; // keep the groove inside the face
-    if (L / P > 400) throw new Error('Too many turns (max 400) — shorten the thread or use a bigger pitch');
+    // An end of the face that opens into air (the mouth of a hole, the free end of a shaft)
+    // gets the thread run straight out through it, like a real tap or die — no plain band and
+    // no flat groove end just inside. A closed end (blind hole floor, shoulder) keeps the
+    // groove half a width inside so it never cuts past the face.
+    const ext = 2 * hwR + 0.1;
+    const rIn = Math.min(tip, rr), rOut = Math.max(tip, rr);
+    const open = (v, d) => {
+      try {
+        const probe = d > 0 ? ring(rIn, rOut, v + 0.01, v + ext) : ring(rIn, rOut, v - ext, v - 0.01);
+        return R.measureVolume(body.intersect(probe)) < 1e-4;
+      } catch { return false; }
+    };
+    const fromEnd = !full && f.start === 'top';
+    // a = where the thread starts along the axis, b = where it stops (a < b in axis terms)
+    let a = cy.v1, b = cy.v1 + lenRaw;
+    if (full) b = cy.v2; else if (fromEnd) { a = cy.v2 - lenRaw; b = cy.v2; }
+    const outA = Math.abs(a - cy.v1) < 1e-6 && open(cy.v1, -1);
+    const outB = Math.abs(b - cy.v2) < 1e-6 && open(cy.v2, 1);
     let pen = R.draw(pts[0]);
     for (const q of pts.slice(1)) pen = pen.lineTo(q);
     const prof = pen.close().sketchOnPlane('XZ');
-    const helix = R.makeHelix(P, L, cy.r, [0, 0, 0], [0, 0, 1], f.hand === 'left');
-    let tool = R.genericSweep(prof.wire, helix, { frenet: true }, false);
-    // move from the local frame (helix along +Z from the origin) to the face
-    const fromEnd = !full && f.start === 'top';
-    const dir = fromEnd ? V.mul(cy.dir, -1) : cy.dir;
-    const start = V.add(cy.loc, V.mul(cy.dir, (fromEnd ? cy.v2 : cy.v1)));
-    const z = [0, 0, 1], cs = V.dot(z, dir);
-    if (cs < 0.999999) {
-      const axis = cs < -0.999999 ? [1, 0, 0] : V.norm(V.cross(z, dir));
-      tool = tool.rotate(Math.acos(Math.max(-1, Math.min(1, cs))) / D2R, [0, 0, 0], axis);
+    const z = [0, 0, 1], cs = V.dot(z, cy.dir);
+    const place = (tool, s0) => {
+      // move from the local frame (helix along +Z from the origin) to the face
+      if (cs < 0.999999) {
+        const axis = cs < -0.999999 ? [1, 0, 0] : V.norm(V.cross(z, cy.dir));
+        tool = tool.rotate(Math.acos(Math.max(-1, Math.min(1, cs))) / D2R, [0, 0, 0], axis);
+      }
+      return tool.translate(at(s0));
+    };
+    const checkLen = (L) => {
+      if (L <= 1e-3) throw new Error('The thread length is shorter than one thread');
+      if (L / P > 400) throw new Error('Too many turns (max 400) — shorten the thread or use a bigger pitch');
+    };
+    // one long sweep (the old way; fine while the groove stays inside the face)
+    const makeTool = (s0, s1) => {
+      checkLen(s1 - s0);
+      const helix = R.makeHelix(P, s1 - s0, rr, [0, 0, 0], [0, 0, 1], f.hand === 'left');
+      return place(R.genericSweep(prof.wire, helix, { frenet: true }, false), s0);
+    };
+    // the same groove as a chain of pieces of at most one turn, end to end: the swept
+    // surfaces stay accurate, so cuts through the end faces of the part work every time
+    const makeTurns = (s0, s1) => {
+      const L = s1 - s0;
+      checkLen(L);
+      const n = Math.max(1, Math.ceil(L / P - 1e-9)), seg = L / n, turn = (f.hand === 'left' ? -360 : 360) * seg / P;
+      const sweep = (w) => R.genericSweep(w, R.makeHelix(P, seg, rr, [0, 0, 0], [0, 0, 1], f.hand === 'left'), { frenet: true }, false);
+      let one = sweep(prof.wire);
+      // a short sweep can come out inside out (negative volume) for one winding of the
+      // profile; then sweep the profile drawn the other way round
+      if (R.measureVolume(one) < 0) {
+        let pr = R.draw(pts[pts.length - 1]);
+        for (const q of pts.slice(0, -1).reverse()) pr = pr.lineTo(q);
+        one = sweep(pr.close().sketchOnPlane('XZ').wire);
+      }
+      const pieces = [];
+      for (let i = 0; i < n; i++) pieces.push(place(one.clone().rotate(turn * i, [0, 0, 0], [0, 0, 1]).translate([0, 0, i * seg]), s0));
+      one.delete?.();
+      return pieces;
+    };
+    // OpenCascade's cut of a helical sweep through a flat end face fails now and then,
+    // depending on where the sweep's ends land: the body comes back untouched, invalid or
+    // half cut. Each run-out attempt is checked (valid solid, removed volume within a few %
+    // of the groove's expected volume) and the next length tried; the last resort is the
+    // groove kept just inside the face, which does not cross the end faces.
+    // expected volume per mm of thread: the part of the groove profile inside the material
+    // (Pappus: area × 2π × centroid radius per turn, one turn per pitch)
+    const clip = (poly) => {
+      const inside = (q) => (internal ? q[0] >= rr : q[0] <= rr), res = [];
+      for (let i = 0; i < poly.length; i++) {
+        const p1 = poly[i], p2 = poly[(i + 1) % poly.length], i1 = inside(p1), i2 = inside(p2);
+        if (i1) res.push(p1);
+        if (i1 !== i2) { const t = (rr - p1[0]) / (p2[0] - p1[0]); res.push([rr, p1[1] + t * (p2[1] - p1[1])]); }
+      }
+      return res;
+    };
+    const cp = clip(pts);
+    let A2 = 0, Cx = 0;
+    for (let i = 0; i < cp.length; i++) {
+      const [x1, y1] = cp[i], [x2, y2] = cp[(i + 1) % cp.length], cr = x1 * y2 - x2 * y1;
+      A2 += cr; Cx += (x1 + x2) * cr;
     }
-    tool = tool.translate(V.add(start, V.mul(dir, hwR)));
+    const perMm = Math.abs(A2) > 1e-12 ? (Math.abs(A2 / 2) * 2 * Math.PI * (Cx / (3 * A2))) / P : 0;
+    const valid = (sh) => { try { const an = new oc.BRepCheck_Analyzer(sh.wrapped, true); try { return an.IsValid(); } finally { an.delete?.(); } } catch { return true; } };
+    const v0 = R.measureVolume(body);
+    const tries = [];
+    // [start, stop, runs out?, pieces]
+    // turns: 1 = pieces in one cut, 2 = odd and even pieces in two cuts (slower), 0 = one sweep
+    if (outA || outB) for (const k of [0, 0.5]) for (const m of [1, 2]) tries.push([outA ? a - ext - k * P : a + hwR, outB ? b + ext + k * P : b - hwR, true, m]);
+    tries.push([a + hwR, b - hwR, false, 1], [a + hwR, b - hwR, false, 0]);
+    let out = null, lastErr = null;
+    for (const [s0, s1, ro, turns] of tries) {
+      try {
+        let tool, cut;
+        if (turns) {
+          // neighbouring pieces touch end to end; if the one-cut result comes out short (a
+          // piece went missing on a bare shaft), cut the odd and even ones in two passes
+          const ps = makeTurns(s0, s1);
+          const vt = ps.reduce((t, q) => t + R.measureVolume(q), 0);
+          const comp = (l) => (l.length > 1 ? R.makeCompound(l) : l[0]);
+          if (turns === 1) cut = body.cut(comp(ps));
+          else {
+            const odd = ps.filter((_, i) => i % 2), even = ps.filter((_, i) => !(i % 2));
+            cut = body.cut(comp(even));
+            if (odd.length) cut = cut.cut(comp(odd));
+          }
+          tool = { vol: vt };
+        } else { tool = makeTool(s0, s1); cut = body.cut(tool); tool.vol = R.measureVolume(tool); }
+        const gone = v0 - R.measureVolume(cut);
+        const inFace = (s0 > a ? 1 : 0) + (s1 < b ? 1 : 0);
+        const want = perMm * (Math.min(s1, b) - Math.max(s0, a));
+        const tol = 0.05 * want + inFace * perMm * P;
+        if (Math.abs(gone - want) <= tol && valid(cut)) { out = { cut, ro }; break; }
+        if (!ro && !turns && gone > 0.02 * tool.vol) { out = { cut, ro }; break; } // last resort
+      } catch (e) { lastErr = e; if (/shorter than one thread|Too many turns/.test(e.message || '')) throw e; }
+    }
+    if (!out) throw lastErr || new Error('The thread could not be cut into this face');
     const name = `${preset.name}×${+P.toFixed(3)}`;
-    return { tool, internal, info: { name, internal, length: lenRaw, pitch: P } };
+    return { body: out.cut, internal, info: { name, internal, length: lenRaw, pitch: P, resized, runout: out.ro ? [outA, outB].filter(Boolean).length : 0 } };
   }
 
   // ---------- rebuild ----------
@@ -1558,7 +1682,7 @@ export function createBuilder(R, { oc } = {}) {
     } else if (f.type === 'thread') {
       if (!body) throw new Error('Create a body first, then pick a cylindrical face');
       const r = threadSolid(body, f, warn);
-      body = body.cut(r.tool);
+      body = r.body;
       st.threadInfo = r.info;
     } else if (f.type === 'combine') {
       // join components into one; remembers the parts so Explode can separate them again

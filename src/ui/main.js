@@ -202,7 +202,7 @@ function featureFields(f) {
     ];
     case 'thread': return [
       { k: 'face', label: 'Cylindrical face', type: 'picker', help: 'Click a shaft (external thread) or a hole (internal thread).' },
-      { k: 'size', label: 'Size', type: 'select', options: [['auto', 'Automatic (from the diameter)'], ...THREAD_SIZES.map((t) => [t.name, `${t.name} × ${t.p}`])] },
+      { k: 'size', label: 'Size', type: 'select', options: [['auto', 'Automatic (from the diameter)'], ...THREAD_SIZES.map((t) => [t.name, `${t.name} × ${t.p}`])], help: 'A chosen size sets the diameter: a bigger hole is filled down to the tap-drill size, a thicker shaft is turned down to the thread size.' },
       { k: 'pitch', label: 'Pitch override', type: 'num', unit: 'mm', min: 0, help: '0 = standard coarse pitch for the size' },
       { k: 'full', label: 'Full length of the face', type: 'check' },
       { k: 'length', label: 'Thread length', type: 'num', unit: 'mm', min: 0.1, show: (o) => !o.full },
@@ -1484,7 +1484,7 @@ class App {
     s.textContent = !r ? '' : r.ok === false ? r.error : r.warning ? r.warning : this.session.preview ? 'Preview' : 'OK — tick “Preview result” to see it';
     const f = this.editFeature();
     if (f?.type === 'joint' && r?.ok !== false && r?.info) s.textContent = `${{ rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider' }[r.info.kind]} joint: body ${r.info.moving + 1} on body ${r.info.fixed + 1} — ${s.textContent}`;
-    if (f?.type === 'thread' && r?.ok !== false && r?.info) s.textContent = `${r.info.internal ? 'Internal' : 'External'} ${r.info.name}, ${fmt(r.info.length, 2)} mm long — ${s.textContent}`;
+    if (f?.type === 'thread' && r?.ok !== false && r?.info) { const z = r.info.resized; s.textContent = `${r.info.internal ? 'Internal' : 'External'} ${r.info.name}, ${fmt(r.info.length, 2)} mm long${z ? ` · ${r.info.internal ? 'hole filled' : 'shaft turned'} from Ø${fmt(z.from, 2)} to Ø${fmt(z.to, 2)} for this size` : ''}${r.info.runout ? ' · runs out through the open end' + (r.info.runout > 1 ? 's' : '') : ''} — ${s.textContent}`; }
     if (f?.type === 'countersink' && r?.ok !== false && r?.info) {
       const one = (z) => `${z.size === 'custom' ? 'custom' : z.size}: Ø ${fmt(z.csDia, 2)} × ${z.angle}°, ${fmt(z.depth, 2)} mm deep (hole Ø ${fmt(z.hole, 2)}${z.tilt > 0.05 ? `, ${fmt(z.tilt, 1)}° to the face` : ''})`;
       const zs = r.info.sizes?.length ? r.info.sizes : [r.info];
