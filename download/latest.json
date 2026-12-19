@@ -1,8 +1,8 @@
 {
-  "version": "0.21.9",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.9-portable.exe",
-  "sha256": "01cb5db74fd88a0405a295a155da4a66a472d48a4d44be6c53b82418e0217eab",
-  "size": 115804398,
+  "version": "0.21.10",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.10-portable.exe",
+  "sha256": "07bd81504a9690e6bad21476d792fffae929a79e95cc8f2f78b8e7cb0a96d8a1",
+  "size": 115804526,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Recess countersinks: Push/Pull a countersink to sink one screw head deeper (live, or type the depth), or set Recess for every hole in the Countersink dialog."
+  "notes": "Threads run right out through the open ends of holes and shafts, and picking a size such as M4 makes the hole that size first, so the thread fills the whole hole."
 }
