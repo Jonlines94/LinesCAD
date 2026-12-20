@@ -1,8 +1,8 @@
 {
-  "version": "0.21.11",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.11-portable.exe",
-  "sha256": "bb1fd47eb67e959375ef8133adb0e78be23db1425abde805de81e6b26cfdad0f",
-  "size": 115806918,
+  "version": "0.21.12",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.12-portable.exe",
+  "sha256": "5d0d478a673e5684691125ffcdaec047a19246df46858f15b82d8b198fd95440",
+  "size": 115806386,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Drawing: snap to the edge of circles, a finer grid as you zoom in (0.1 mm and below), and lines no longer jump onto nearby lines you weren't aiming at."
+  "notes": "The Tape snaps to lines and circles you've drawn as well as the grid; start it on a drawn line to place a parallel guide."
 }
