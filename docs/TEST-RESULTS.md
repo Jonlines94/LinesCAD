@@ -1,5 +1,15 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.12 Tape snaps to drawn shapes
+
+- `npm test`: all suites pass (no geometry change).
+- Browser (Chromium, real mouse) on a ground sketch with a 30×20 rectangle and a Ø20 circle:
+  Tape hovering 0.25 mm off the rectangle's top edge lands on it ('on line', y = 10); hovering
+  just outside the circle lands exactly on its edge (radius 10.000000); away from shapes it snaps
+  to the 1 mm grid; clicking on the rectangle's bottom edge and moving 5 mm away places a guide
+  line parallel to it at y = −5; no page errors.
+- `LinesCAD-0.21.12-portable.exe`: 115806386 bytes, SHA-256 `5d0d478a673e5684691125ffcdaec047a19246df46858f15b82d8b198fd95440`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.11 Snapping to circles, finer drawing steps
 
 - `npm test`: all suites pass (no geometry change).

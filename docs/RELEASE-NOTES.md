@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.21.12 — the Tape snaps to your drawings
+
+- **The Tape (ruler) now snaps to lines and circles you've drawn**, not just the grid and the
+  part: their ends, corners, circle centres and quarter points, and anywhere along a drawn line or
+  exactly on a circle's edge. Away from drawings it still snaps to the grid.
+- Starting a tape on a drawn line and moving away from it places a guide parallel to that line,
+  the same as starting on an edge of the part (on a drawn circle, the guide runs along its
+  tangent).
+
 ## 0.21.11 — snapping to circles, finer drawing steps
 
 - **Snap to the edge of a circle**: while drawing, the pointer now lands exactly on the edge of a

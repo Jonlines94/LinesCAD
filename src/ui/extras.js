@@ -740,9 +740,12 @@ export function installExtras(App, { host, VERSION }) {
       // SketchUp: hovering a circle's edge wakes up its centre, which then snaps from further away
       const e = free?.snap === 'edge' && free.index != null ? this.vp.meshData?.edgeInfo[free.index] : null;
       if (e?.c && e.r && !m.woke.some((c) => V.dist(c, e.c) < 1e-6)) { m.woke = [e.c, ...m.woke].slice(0, 4); }
-      let h = free ? { ...free, free: free.point } : null;
+      // drawn lines and circles (sketches not yet built into the part) snap too, as in the draw tools
+      const both = this.pickSnap(ev, free);
+      let h = both ? { ...both, free: (free || both).point } : null;
       const ax = this.tapeAxis(ev);
-      if (ax && free) {
+      if (ax && h) {
+        const free = h;
         const a = this.vp.snapPoint(ev, { axis: ax });
         const loose = (q) => q === 'ground' || q === 'level' || q === 'space' || /^grid/.test(q);
         const t = V.dot(V.sub(free.point, ax.o), ax.n);
@@ -755,6 +758,7 @@ export function installExtras(App, { host, VERSION }) {
     tapeSource(h, ev) {
       if (!h) return null;
       const md = this.vp.meshData;
+      if (h.snap === 'on line' && h.dir) return h.circle ? { d: h.dir, what: 'circle' } : { d: h.dir, what: 'edge' };
       if (h.snap === 'edge' && md && h.index != null) {
         const e = md.edgeInfo[h.index];
         if (e?.type === 'LINE' && V.dist(e.a, e.b) > 1e-6) return { d: V.norm(V.sub(e.b, e.a)), what: 'edge' };
@@ -1629,9 +1633,10 @@ export function installExtras(App, { host, VERSION }) {
         for (const sh of sd.shapes || []) {
           const def = (f.shapes || []).find((x) => x.id === sh.id);
           if (!def || def.construction || def.noLine) continue;
+          let circ = null;
           if (def.kind === 'circle') {
             const cx = Number(def.cx), cy = Number(def.cy), rr = Number(def.d) / 2;
-            if ([cx, cy, rr].every(Number.isFinite)) { pt(W(cx, cy), 'centre'); for (const [du, dv] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) pt(W(cx + du * rr, cy + dv * rr), 'quadrant'); }
+            if ([cx, cy, rr].every(Number.isFinite)) { circ = { c: W(cx, cy), r: rr }; pt(circ.c, 'centre'); for (const [du, dv] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) pt(W(cx + du * rr, cy + dv * rr), 'quadrant'); }
           }
           const L = sh.lines; if (!L) continue;
           for (let k = 0; k + 5 < L.length; k += 6) {
@@ -1646,9 +1651,12 @@ export function installExtras(App, { host, VERSION }) {
             const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
             const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / l2)) : 0;
             const d = Math.hypot(ax + dx * t - mx, ay + dy * t - my); if (d >= od) continue;
-            const q = V.add(a, V.mul(V.sub(b, a), t));
+            let q = V.add(a, V.mul(V.sub(b, a), t));
             if (hidden(q)) continue;
-            od = d; on = { point: q, snap: 'on line', d };
+            let dir = V.len(V.sub(b, a)) > 1e-9 ? V.norm(V.sub(b, a)) : null;
+            // a circle's facet → exactly onto the circle, direction along its tangent there
+            if (circ) { const rv = V.sub(q, circ.c), l = V.len(rv); if (l > 1e-9) { q = V.add(circ.c, V.mul(rv, circ.r / l)); const tg = V.cross(fr.n, rv); if (V.len(tg) > 1e-9) dir = V.norm(tg); } }
+            od = d; on = { point: q, snap: 'on line', d, dir, circle: !!circ };
           }
         }
       }
