@@ -16,7 +16,8 @@ panel to resize it (double-click the edge to reset).
 ## Design Studio (3D CAD)
 
 - Draw on the ground or on any flat face with Line (L), Rectangle (R), Circle (C); Push/Pull (P)
-  turns areas into solids. Or use Sketch → Extrude / Revolve / Sweep / Loft.
+  turns areas into solids. Points snap to corners, centres, circle edges and lines; the grid step
+  gets finer as you zoom in (down to 0.01 mm), Alt draws freely. Or use Sketch → Extrude / Revolve / Sweep / Loft.
 - Modify with Fillet, Chamfer, Shell, Hole (clearance, counterbore, countersink, heat-set insert,
   tapped), Thread (runs out through open ends; picking a size such as M4 makes the hole or
   shaft that size first), Pattern, Mirror, Split, Move / Rotate / Scale (Rotate: Auto / X / Y / Z

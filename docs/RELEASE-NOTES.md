@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.21.11 — snapping to circles, finer drawing steps
+
+- **Snap to the edge of a circle**: while drawing, the pointer now lands exactly on the edge of a
+  circle you've drawn (or a round edge of the part), not just its centre. Circles also offer their
+  four quarter points, and rectangles and polygons their corners.
+- **0.1 mm steps**: the drawing grid gets finer as you zoom in — 0.5, 0.1, 0.05, down to 0.01 mm —
+  so zoom in to place points in 0.1 mm steps. Zoomed out it uses the Snap setting (1 mm by
+  default) as before. Hold Alt to draw freely, or type an exact length.
+- **Lines no longer jump onto nearby lines**: a point only snaps onto another line when the
+  pointer is within 5 px of it (was 8), so you can stop just short of a line. A line only stops the
+  chain when you actually click onto another line, not when a grid point happens to lie on one.
+- A circle's radius snaps to whole grid steps (10 mm, not 10.51 mm from a grid corner off to the
+  side).
+
 ## 0.21.10 — threads fill the whole hole
 
 - **Threads now run right out through the open ends** of a hole or a shaft, like a real tap or

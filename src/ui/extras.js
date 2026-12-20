@@ -1619,7 +1619,7 @@ export function installExtras(App, { host, VERSION }) {
       const faceDepth = fh?.kind === 'face' ? V.dot(V.sub(fh.point, cam), view) : Infinity;
       const hidden = (q) => V.dot(V.sub(q, cam), view) > faceDepth + 0.5;
       const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
-      let key = null, kd = 10, on = null, od = 8;
+      let key = null, kd = 10, on = null, od = 5;
       const pt = (q, snap) => { if (hidden(q)) return; const [sx, sy] = this.vp.toScreen(q); const d = Math.hypot(sx - mx, sy - my); if (d < kd) { kd = d; key = { point: q, snap, d }; } };
       for (const f of this.doc.features.slice(0, until)) {
         if (f.type !== 'sketch' || f.suppressed || (consumed.has(f.id) && !f.show)) continue;

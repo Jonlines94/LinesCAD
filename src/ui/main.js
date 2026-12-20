@@ -1029,7 +1029,7 @@ class App {
         group('Modify', tool('corner', '', true), tool('offset', this.keyPreset() === 'fusion' ? 'O' : 'F', true), tool('trim', this.keyPreset() === 'fusion' ? 'T' : 'E / X', true), tool('extend', '', true), tool('project', 'J', true)),
         group('Constrain', ...Object.entries(CONSTRAINT_TOOLS).map(([k, c]) => btn(k, c.label, () => e.setConstraintTool(k), { on: e.tool === 'constrain' && e.ctype === k, title: `${c.label} — ${c.hint}`, cmp: true }))),
         group('Mode', btn('hole', 'Hole (cut)', () => this.toggleHole(), { on: e.hole, title: 'New shapes cut holes (H). With a shape selected, toggles that shape.' }),
-          btn('grid', e.snapOn ? `Snap ${fmt(e.gridStep, 3)} mm` : 'Snap off', () => { e.snapOn = !e.snapOn; this.renderRibbon(); }, { on: e.snapOn, title: 'Grid snap (hold Alt to draw freely)' })),
+          btn('grid', e.snapOn ? `Snap ${fmt(e.gridStep, 3)} mm` : 'Snap off', () => { e.snapOn = !e.snapOn; this.renderRibbon(); }, { on: e.snapOn, title: 'Grid snap — zoom in for finer steps (down to 0.01 mm); hold Alt to draw freely, or type an exact length' })),
         el('div', { class: 'grow' }),
         group('Sketch', btn('finish', 'Finish Sketch', () => this.finishSketch(), { accent: true, title: 'Finish sketch (Enter)' }), btn('cancel', 'Cancel', () => this.endSession(false))),
       );

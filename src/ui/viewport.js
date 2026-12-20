@@ -1085,7 +1085,9 @@ export class Viewport {
   _updateSketchGrid() {
     const f = this.frame; if (!f) return;
     const upp = this.cam.unitsPerPixel;
-    let step = this.gridStep || 1;
+    // drawn grid: the Snap setting, finer when zoomed in (lines at least 8 px apart; the editor
+    // snaps finer than the lines it draws, to steps of 3 px or more)
+    let step = Math.min(this.gridStep || 1, [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100].find((x) => x / upp >= 8) || 100);
     while (step / upp < 8) step *= 5;
     const t = this.cam.target;
     const o = new THREE.Vector3(...f.o), X = new THREE.Vector3(...f.x), Y = new THREE.Vector3(...f.y);

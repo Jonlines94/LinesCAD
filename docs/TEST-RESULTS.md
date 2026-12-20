@@ -1,5 +1,15 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.11 Snapping to circles, finer drawing steps
+
+- `npm test`: all suites pass (no geometry change).
+- Browser (Chromium): `snap()` near a drawn circle lands exactly on its edge; zoomed in to
+  ~0.02 mm per pixel the step is 0.1 mm (3.14, −4.27 → 3.1, −4.3); a point 0.2 mm beside a line
+  stays there, 0.05 mm off goes onto it; zoomed out the step is the 1 mm Snap setting. Real mouse:
+  C on a box's top face, then L started near the circle edge starts exactly on it (radius 10.5,
+  whole 0.5 mm steps) and the chain continues; screenshot checked; no page errors.
+- `LinesCAD-0.21.11-portable.exe`: 115806918 bytes, SHA-256 `bb1fd47eb67e959375ef8133adb0e78be23db1425abde805de81e6b26cfdad0f`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.10 Threads fill the whole hole
 
 - `npm test`: all suites pass. New core test: M4 picked on a Ø10 through hole fills it to Ø3.3

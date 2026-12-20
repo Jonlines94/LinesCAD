@@ -316,23 +316,44 @@ export class SketchEditor {
     this.app.renderRibbon();
   }
 
+  // grid snap step: the Snap setting, finer when zoomed in — the finest step that is still at
+  // least 3 px on screen (0.1 mm at ordinary close-up zooms, down to 0.01 mm)
+  snapStep() {
+    const upp = this.vp.cam.unitsPerPixel, user = this.gridStep || 1;
+    const auto = [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100].find((x) => x / upp >= 3) || 100;
+    return Math.min(user, auto);
+  }
+
   snap(uv, ev) {
+    this.snapKind = 'free';
     if (!uv) return null;
     if (!this.snapOn || (ev && ev.altKey)) return uv;
-    const g = this.gridStep || 1;
-    // snap to existing key points (centres, polyline vertices, current points) within 8 px
-    const tol = this.vp.cam.unitsPerPixel * 8;
+    const g = this.snapStep();
+    // snap to existing key points (centres, polyline vertices, current points) within 8 px;
+    // onto a line / circle edge only within 5 px, so a point aimed just beside a line stays there
+    const tol = this.vp.cam.unitsPerPixel * 8, etol = this.vp.cam.unitsPerPixel * 5;
     let best = null, bd = tol;
     const consider = (p) => { const d = Math.hypot(p[0] - uv[0], p[1] - uv[1]); if (d < bd) { bd = d; best = [p[0], p[1]]; } };
     consider([0, 0]);
+    const outlines = [];
     for (const s of this.geomShapes()) {
       if (s.kind === 'poly' || s.kind === 'spline') (s.points || []).forEach((q) => consider([N(q[0]), N(q[1])]));
       else if (s.kind !== 'offset' && s.kind !== 'faceoff') consider([N(s.cx), N(s.cy)]);
+      if (s.kind === 'offset' || s.kind === 'faceoff' || s.construction && s.hidden) continue;
+      // circle quarter points and rectangle / polygon corners
+      if (s.kind === 'circle') { const cx = N(s.cx), cy = N(s.cy), r = N(s.d) / 2, a = (N(s.angle) || 0) * Math.PI / 180; if ([cx, cy, r].every(Number.isFinite)) for (let k = 0; k < 4; k++) consider([cx + r * Math.cos(a + k * Math.PI / 2), cy + r * Math.sin(a + k * Math.PI / 2)]); }
+      if (s.kind === 'rect' || s.kind === 'polygon') shapeOutline(s).forEach(consider);
+      let o = [];
+      try { o = shapeOutline(s); } catch { o = []; }
+      if (o.length < 2) continue;
+      const open = (s.kind === 'poly' || s.kind === 'spline') && s.open;
+      const circle = s.kind === 'circle' ? { c: [N(s.cx), N(s.cy)], r: N(s.d) / 2 } : null;
+      outlines.push({ o, open, circle });
     }
     this.pts.forEach(consider);
     // the part's own geometry in this plane (SketchUp inference): corners, line midpoints, circle centres
     const md = this.app.vp.meshData, frB = this.vp.frame;
-    const bodyLines = [];
+    const bodyLines = [], bodyArcs = [];
     if (md && frB) {
       const rel = (p) => [p[0] - frB.o[0], p[1] - frB.o[1], p[2] - frB.o[2]];
       const dn = (p) => { const r = rel(p); return r[0] * frB.n[0] + r[1] * frB.n[1] + r[2] * frB.n[2]; };
@@ -344,7 +365,11 @@ export class SketchEditor {
         if (e.type === 'LINE') consider(uvOf(e.m));
         if (e.c && on(e.c)) consider(uvOf(e.c));
         const sg = this.app.vp._edgeSegs?.get(i);
-        if (sg) for (let k = 0; k + 5 < sg.length; k += 6) bodyLines.push([uvOf([sg[k], sg[k + 1], sg[k + 2]]), uvOf([sg[k + 3], sg[k + 4], sg[k + 5]])]);
+        const segs = [];
+        if (sg) for (let k = 0; k + 5 < sg.length; k += 6) segs.push([uvOf([sg[k], sg[k + 1], sg[k + 2]]), uvOf([sg[k + 3], sg[k + 4], sg[k + 5]])]);
+        bodyLines.push(...segs);
+        // round edges: remember the true circle so a point on them lands exactly on it
+        if (e.c && on(e.c) && e.type !== 'LINE' && segs.length) { const c = uvOf(e.c), a2 = uvOf(e.a), r = Math.hypot(a2[0] - c[0], a2[1] - c[1]); if (r > 1e-9 && segs.every(([p1]) => Math.abs(Math.hypot(p1[0] - c[0], p1[1] - c[1]) - r) < 1e-3 * r + 1e-6)) bodyArcs.push({ c, r, segs }); }
       });
     }
     // guides from the tape measure: guide points, guide crossings and guides piercing the plane snap here;
@@ -371,14 +396,17 @@ export class SketchEditor {
       }
     }
     this._bodyLines = bodyLines;
-    if (best) return best;
+    if (best) { this.snapKind = 'point'; return best; }
+    // drawn shapes' own lines (each segment; circles exactly)
+    const shapeSegs = [], lineSegs = [];
+    for (const { o, open, circle } of outlines) for (let i = 0; i < o.length - (open ? 1 : 0); i++) { const sg = [o[i], o[(i + 1) % o.length]]; shapeSegs.push(sg); if (!circle) lineSegs.push(sg); }
     // SketchUp axis inference: in line with the previous point (horizontal / vertical in the sketch)
     const L = (this.tool === 'poly' || this.tool === 'path' || this.tool === 'arc') && this.pts.length ? this.pts[this.pts.length - 1] : null;
     const ax = L ? (Math.abs(uv[1] - L[1]) < tol ? 1 : Math.abs(uv[0] - L[0]) < tol ? 0 : null) : null;
     if (ax != null) {
       // where that line meets an edge of the part or a guide near the cursor, else grid along it
-      let q0 = null, qd = tol;
-      const segs = [...bodyLines, ...gl.map((G) => [[G.p[0] - G.d[0] * 1e5, G.p[1] - G.d[1] * 1e5], [G.p[0] + G.d[0] * 1e5, G.p[1] + G.d[1] * 1e5]])];
+      let q0 = null, qd = etol;
+      const segs = [...bodyLines, ...shapeSegs, ...gl.map((G) => [[G.p[0] - G.d[0] * 1e5, G.p[1] - G.d[1] * 1e5], [G.p[0] + G.d[0] * 1e5, G.p[1] + G.d[1] * 1e5]])];
       for (const [a, b] of segs) {
         const dx = b[0] - a[0], dy = b[1] - a[1];
         if (ax === 1 ? Math.abs(dy) < 1e-12 : Math.abs(dx) < 1e-12) continue;
@@ -387,19 +415,39 @@ export class SketchEditor {
         const q = ax === 1 ? [a[0] + dx * t, L[1]] : [L[0], a[1] + dy * t];
         const d = Math.hypot(q[0] - uv[0], q[1] - uv[1]); if (d < qd) { qd = d; q0 = q; }
       }
-      if (q0) return q0;
+      if (q0) { this.snapKind = 'edge'; return q0; }
+      this.snapKind = 'grid';
       return ax === 1 ? [Math.round(uv[0] / g) * g, L[1]] : [L[0], Math.round(uv[1] / g) * g];
     }
-    // on an edge of the part (nearest point on it)
+    // on an edge of the part or a drawn line / circle (nearest point on it)
     {
-      let q0 = null, qd = tol;
-      for (const [a, b] of bodyLines) {
-        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; if (L2 < 1e-18) continue;
-        const t = Math.max(0, Math.min(1, ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / L2));
-        const q = [a[0] + dx * t, a[1] + dy * t], d = Math.hypot(q[0] - uv[0], q[1] - uv[1]);
-        if (d < qd) { qd = d; q0 = q; }
+      let q0 = null, qd = etol;
+      for (const { circle } of outlines) {
+        if (!circle || !(circle.r > 0)) continue;
+        const dx = uv[0] - circle.c[0], dy = uv[1] - circle.c[1], l = Math.hypot(dx, dy);
+        if (l < 1e-12) continue;
+        const d = Math.abs(l - circle.r); if (d < qd) { qd = d; q0 = [circle.c[0] + dx / l * circle.r, circle.c[1] + dy / l * circle.r]; }
       }
-      if (q0) return q0;
+      const segNear = (a, b) => {
+        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; if (L2 < 1e-18) return null;
+        const t = Math.max(0, Math.min(1, ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / L2));
+        const q = [a[0] + dx * t, a[1] + dy * t];
+        return { q, d: Math.hypot(q[0] - uv[0], q[1] - uv[1]) };
+      };
+      // the part's round edges: near one of its facets → exactly onto the circle
+      const arcSegs = new Set();
+      for (const A of bodyArcs) {
+        let near = Infinity;
+        for (const sg of A.segs) { arcSegs.add(sg); const h = segNear(sg[0], sg[1]); if (h && h.d < near) near = h.d; }
+        if (near >= qd) continue;
+        const dx = uv[0] - A.c[0], dy = uv[1] - A.c[1], l = Math.hypot(dx, dy); if (l < 1e-12) continue;
+        qd = near; q0 = [A.c[0] + dx / l * A.r, A.c[1] + dy / l * A.r];
+      }
+      for (const [a, b] of [...bodyLines.filter((sg) => !arcSegs.has(sg)), ...lineSegs]) {
+        const h = segNear(a, b);
+        if (h && h.d < qd) { qd = h.d; q0 = h.q; }
+      }
+      if (q0) { this.snapKind = 'edge'; return q0; }
     }
     for (const L of gl) {
       const t = (uv[0] - L.p[0]) * L.d[0] + (uv[1] - L.p[1]) * L.d[1];
@@ -408,8 +456,10 @@ export class SketchEditor {
       // along an axis-aligned guide keep grid steps in the free direction
       if (Math.abs(L.d[0]) > 0.999999) q = [Math.round(q[0] / g) * g, q[1]];
       else if (Math.abs(L.d[1]) > 0.999999) q = [q[0], Math.round(q[1] / g) * g];
+      this.snapKind = 'guide';
       return q;
     }
+    this.snapKind = 'grid';
     return [Math.round(uv[0] / g) * g, Math.round(uv[1] / g) * g];
   }
 
@@ -435,6 +485,15 @@ export class SketchEditor {
     }
   }
 
+  // a circle / polygon radius: to whole grid steps when the cursor is only on the grid (so a
+  // circle drawn on a 0.5 mm grid is 10 mm, not 10.51 from a grid corner off the axis); exact
+  // when it snapped to a point or an edge
+  _radius(p0, c) {
+    const r = Math.hypot(c[0] - p0[0], c[1] - p0[1]);
+    if (this.snapKind !== 'grid') return r;
+    const g = this.snapStep();
+    return Math.max(g, Math.round(r / g) * g);
+  }
   _draft() {
     const p = this.pts, c = this.cursor;
     if (!c || !p.length) return null;
@@ -445,9 +504,9 @@ export class SketchEditor {
         return { kind: 'rect', cx: (c[0] + p0[0]) / 2, cy: (c[1] + p0[1]) / 2, w, h, r: 0 };
       }
       case 'rectc': return { kind: 'rect', cx: p0[0], cy: p0[1], w: 2 * Math.abs(c[0] - p0[0]), h: 2 * Math.abs(c[1] - p0[1]), r: 0 };
-      case 'circle': return { kind: 'circle', cx: p0[0], cy: p0[1], d: 2 * Math.hypot(c[0] - p0[0], c[1] - p0[1]) };
+      case 'circle': return { kind: 'circle', cx: p0[0], cy: p0[1], d: 2 * this._radius(p0, c) };
       case 'polygon': {
-        const r = Math.hypot(c[0] - p0[0], c[1] - p0[1]);
+        const r = this._radius(p0, c);
         return { kind: 'polygon', cx: p0[0], cy: p0[1], d: 2 * r, sides: this.app.prefs.polygonSides || 6, angle: Math.atan2(c[1] - p0[1], c[0] - p0[0]) / D2R };
       }
       case 'slot': {
@@ -550,7 +609,7 @@ export class SketchEditor {
       if (!last || last[0] !== uv[0] || last[1] !== uv[1]) {
         if (last && this.arcMode) { const b = this._segBulge(uv); if (b) this.bulges[this.pts.length - 1] = +b.toFixed(6); }
         this.pts.push(uv);
-        if (t === 'poly' && this.pts.length >= 2 && this._onGeom(uv)) { this.endChain(); return; }
+        if (t === 'poly' && this.pts.length >= 2 && (this.snapKind === 'edge' || this.snapKind === 'point') && this._onGeom(uv)) { this.endChain(); return; }
       }
       this._preview();
       return;
@@ -699,7 +758,7 @@ export class SketchEditor {
     const f = this.feature;
     const raw = this.vp.planePoint(ev); if (!raw) return;
     let to = raw;
-    if (this.snapOn && !ev.altKey) { const st = this.gridStep || 1; to = raw.map((x) => Math.round(x / st) * st); }
+    if (this.snapOn && !ev.altKey) { const st = this.snapStep(); to = raw.map((x) => Math.round(x / st) * st); }
     const sh0 = g.snap.find((x) => x.id === g.vertex.s);
     const ptRaw = g.vertex.p === 'c' ? [sh0.cx, sh0.cy] : sh0.points[g.vertex.p];
     if (isExpr(ptRaw[0]) || isExpr(ptRaw[1])) { this._drag = null; this.app.toast('This point is set by a parameter expression', 'warn'); return; }
@@ -730,7 +789,7 @@ export class SketchEditor {
     }
     const raw = this.vp.planePoint(ev); if (!raw) return true;
     let d = [raw[0] - g.start[0], raw[1] - g.start[1]];
-    if (this.snapOn && !ev.altKey) { const st = this.gridStep || 1; d = d.map((x) => Math.round(x / st) * st); }
+    if (this.snapOn && !ev.altKey) { const st = this.snapStep(); d = d.map((x) => Math.round(x / st) * st); }
     this._applyOffset(s, g.orig, d);
     if ((this.feature.constraints || []).length) {
       const r = this.solve({ drag: s.kind === 'poly' || s.kind === 'spline' ? { s: s.id, p: 0, to: s.points[0].map(N) } : { s: s.id, p: 'c', to: [N(s.cx), N(s.cy)] } });
