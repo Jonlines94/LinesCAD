@@ -1,8 +1,8 @@
 {
-  "version": "0.21.12",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.12-portable.exe",
-  "sha256": "5d0d478a673e5684691125ffcdaec047a19246df46858f15b82d8b198fd95440",
-  "size": 115806386,
+  "version": "0.21.13",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.13-portable.exe",
+  "sha256": "4474b885d2908cd4af028ecd5fec1a3003779ed9f27b1290c948d427e3d8073e",
+  "size": 115808211,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "The Tape snaps to lines and circles you've drawn as well as the grid; start it on a drawn line to place a parallel guide."
+  "notes": "Drawings whose lines miss by a hair now close and can be pushed/pulled; Push/Pull marks bigger gaps with red dots. The Tape snaps to drawn lines and circles."
 }
