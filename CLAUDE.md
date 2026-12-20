@@ -224,3 +224,7 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 
 ### v0.21.12 — Tape snaps to drawn shapes
 - `tapeSnap` merges `vp.snapPoint` with `pickSnap` (`sketchSnap` on visible sketches: endpoints, centres, quadrants, 'on line' within 5 px). `sketchSnap`'s 'on line' hit carries `dir` (segment direction; a circle hit is projected exactly onto the circle and `dir` = tangent) and `circle`; `tapeSource` turns it into `{d, what: 'edge'|'circle'}` so a tape started on a drawn line makes a parallel guide. A start exactly on a segment midpoint is a point snap (plain tape).
+
+### v0.21.13 — hairline gaps close, open ends shown
+- build.js `healGaps(shapes)` (sketch features, after `solvedShapes`): open-poly ends within tol (0.2 % of the drawing's diagonal, clamped 0.05–0.5 mm) of each other go to their midpoint; a lone end within tol of a line / arc (bulge geometry) / circle / closed poly / unrounded rect goes onto it. The healed copies are used for areas, drawing, extrudes and imprints; display lines (`sketchShapeLines`) use the shapes as drawn. `sketchOut.openEnds` = world points of ends still touching nothing (worker passes them through).
+- Push/Pull: `ppGaps(tell)` draws them as red dots (`vp.setGapMarks`, own `gapGroup`) on start and after each rebuild; a toast explains when a visible drawing has no area at all; hint mentions the dots. Core test "hairline gaps…".

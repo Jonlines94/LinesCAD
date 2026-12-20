@@ -489,6 +489,7 @@ class App {
   applyRebuild(r, m) {
     this.results = r.results;
     this.sketchData = r.sketches;
+    if (this.mode === 'pushpull' && this.ppGaps) this.ppGaps(false);
     if (m.mesh) this.vp.setMesh(m.mesh);
     else if (m.empty) this.vp.setMesh(null);
     const md = this.vp.meshData;

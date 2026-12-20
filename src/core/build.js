@@ -335,6 +335,84 @@ export function createBuilder(R, { oc } = {}) {
   }
 
   // Closed loops formed by open paths (e.g. after Trim, or lines joined end to end)
+  // Lines drawn by hand often miss each other by a hair (an end a fraction of a millimetre short of
+  // another line or arc), and then no area closes. Join open path ends that nearly meet: ends within
+  // tol of each other go to their midpoint, a lone end within tol of a line / arc / circle goes onto
+  // it. tol scales with the drawing (0.2 % of its size, 0.05…0.5 mm). Returns copies plus the ends
+  // that still touch nothing (`open`, sketch-local) so the UI can point at the gap.
+  function healGaps(shapes) {
+    const P = (q) => [num(q[0]), num(q[1])];
+    const paths = shapes.filter((x) => !x.construction && !x.error && x.kind === 'poly' && x.open && (x.points || []).length >= 2)
+      .map((x) => ({ x, pts: x.points.map(P), bul: Object.fromEntries(Object.entries(x.bulges || {}).map(([k, v]) => [k, num(v, 0)])) }));
+    if (!paths.length) return { shapes, open: [] };
+    // straight / arc / circle pieces of every non-construction shape, to land a lone end on
+    const segs = [], circles = [];
+    for (const x of shapes) {
+      if (x.construction || x.error) continue;
+      if (x.kind === 'circle') circles.push({ id: x.id, c: [num(x.cx), num(x.cy)], r: Math.max(num(x.d, 10), 0.01) / 2 });
+      else if (x.kind === 'poly' && !x.open && (x.points || []).length >= 2) {
+        const q = x.points.map(P);
+        for (let i = 0; i < q.length; i++) segs.push({ id: x.id, i, a: q[i], b: q[(i + 1) % q.length], k: num((x.bulges || {})[i], 0) });
+      } else if (x.kind === 'rect' && !num(x.r, 0)) {
+        const w = num(x.w, 10) / 2, h = num(x.h, 10) / 2, an = num(x.angle, 0) * Math.PI / 180, c = Math.cos(an), sn = Math.sin(an);
+        const q = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([u, v]) => [num(x.cx) + u * c - v * sn, num(x.cy) + u * sn + v * c]);
+        for (let i = 0; i < 4; i++) segs.push({ id: x.id, i, a: q[i], b: q[(i + 1) % 4], k: 0 });
+      }
+    }
+    for (const p of paths) for (let i = 0; i < p.pts.length - 1; i++) segs.push({ id: p.x.id, i, a: p.pts[i], b: p.pts[i + 1], k: p.bul[i] || 0, path: p });
+    let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    for (const g of segs) for (const q of [g.a, g.b]) { lo = [Math.min(lo[0], q[0]), Math.min(lo[1], q[1])]; hi = [Math.max(hi[0], q[0]), Math.max(hi[1], q[1])]; }
+    for (const c of circles) { lo = [Math.min(lo[0], c.c[0] - c.r), Math.min(lo[1], c.c[1] - c.r)]; hi = [Math.max(hi[0], c.c[0] + c.r), Math.max(hi[1], c.c[1] + c.r)]; }
+    const tol = Math.min(0.5, Math.max(0.05, 0.002 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1])));
+    const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    // nearest point of a piece to q
+    const near = (g, q) => {
+      const dx = g.b[0] - g.a[0], dy = g.b[1] - g.a[1], L = Math.hypot(dx, dy);
+      if (L < 1e-12) return g.a;
+      if (Math.abs(g.k) < 1e-9) { const t = Math.max(0, Math.min(1, ((q[0] - g.a[0]) * dx + (q[1] - g.a[1]) * dy) / (L * L))); return [g.a[0] + t * dx, g.a[1] + t * dy]; }
+      const lx = -dy / L, ly = dx / L, m = [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2];
+      const f = L * (1 - g.k * g.k) / (4 * g.k), c = [m[0] + lx * f, m[1] + ly * f], r = d2(c, g.a);
+      const sag = [m[0] - lx * g.k * L / 2, m[1] - ly * g.k * L / 2];
+      const side = (z) => Math.sign(dx * (z[1] - g.a[1]) - dy * (z[0] - g.a[0]));
+      const v = d2(q, c) > 1e-12 ? [c[0] + (q[0] - c[0]) * r / d2(q, c), c[1] + (q[1] - c[1]) * r / d2(q, c)] : g.a;
+      if (side(v) === side(sag)) return v;
+      return d2(q, g.a) < d2(q, g.b) ? g.a : g.b;
+    };
+    const ends = [];
+    for (const p of paths) { ends.push({ p, j: 0 }); ends.push({ p, j: p.pts.length - 1 }); }
+    const at = (e) => e.p.pts[e.j];
+    // 1. ends that nearly meet → their midpoint
+    const done = new Set();
+    for (let i = 0; i < ends.length; i++) {
+      if (done.has(i)) continue;
+      const grp = [i];
+      for (let j = i + 1; j < ends.length; j++) if (!done.has(j) && !(ends[j].p === ends[i].p && ends[i].p.pts.length === 2) && d2(at(ends[i]), at(ends[j])) < tol) grp.push(j);
+      if (grp.length < 2) continue;
+      const m = [0, 1].map((k) => grp.reduce((s, g) => s + at(ends[g])[k], 0) / grp.length);
+      for (const g of grp) { ends[g].p.pts[ends[g].j] = m; done.add(g); ends[g].met = true; }
+    }
+    // 2. a lone end near a line / arc / circle → onto it
+    const touches = (q, e) => {
+      let best = null, bd = tol;
+      for (const g of segs) {
+        if (g.path === e.p && (g.i === e.j || g.i === e.j - 1)) continue;
+        const v = near(g, q), d = d2(v, q);
+        if (d < bd) { bd = d; best = v; }
+      }
+      for (const c of circles) { const d = Math.abs(d2(q, c.c) - c.r); if (d < bd && d2(q, c.c) > 1e-9) { bd = d; best = [c.c[0] + (q[0] - c.c[0]) * c.r / d2(q, c.c), c.c[1] + (q[1] - c.c[1]) * c.r / d2(q, c.c)]; } }
+      return best;
+    };
+    for (const e of ends) {
+      if (e.met) continue;
+      const v = touches(at(e), e);
+      if (v) { e.p.pts[e.j] = v; e.met = true; }
+    }
+    // the open path's own two ends meeting (a loop drawn as one chain) count as met
+    for (const p of paths) if (p.pts.length > 2 && d2(p.pts[0], p.pts[p.pts.length - 1]) < tol) { const m = [0, 1].map((k) => (p.pts[0][k] + p.pts[p.pts.length - 1][k]) / 2); p.pts[0] = m; p.pts[p.pts.length - 1] = m; for (const e of ends) if (e.p === p) e.met = true; }
+    const byId = new Map(paths.map((p) => [p.x.id, p]));
+    const out = shapes.map((x) => byId.has(x.id) ? { ...x, points: byId.get(x.id).pts.map((q) => q.slice()) } : x);
+    return { shapes: out, open: ends.filter((e) => !e.met).map((e) => at(e).slice()), tol };
+  }
   function pathLoops(shapes) {
     const paths = shapes.filter((x) => !x.construction && x.kind === 'poly' && x.open)
       .map((x) => ({ id: x.id, op: x.op, pts: (x.points || []).map((q) => [num(q[0]), num(q[1])]), bulges: Object.fromEntries(Object.entries(x.bulges || {}).map(([k, v]) => [k, num(v, 0)])) }));
@@ -1304,14 +1382,17 @@ export function createBuilder(R, { oc } = {}) {
     if (f.type === 'sketch') {
       const fr = resolveFrame(f, body);
       if (!fr.attached) warn.push('Face not found — sketch kept at its original position');
-      const { shapes, info } = solvedShapes(f, body, fr);
+      const { shapes: shapes0, info } = solvedShapes(f, body, fr);
+      // display keeps the lines as drawn; areas, extrudes and imprints use them with hairline gaps closed
+      const healed = healGaps(shapes0), shapes = healed.shapes;
       const projErr = shapes.filter((x) => x.projected && x.error).length;
       if (projErr) warn.push(`${projErr} projected edge(s) no longer found on the body`);
       const sf = { ...f, shapes };
+      const sfShow = { ...f, shapes: shapes0 };
       if (info && info.conflicting) warn.push('Sketch constraints conflict — some cannot be satisfied');
       if (info && info.bad.length) warn.push(`${info.bad.length} constraint(s) refer to geometry that no longer exists`);
       sketchEntry = { frame: fr, drawing: null, shapes };
-      sketchOut = { frame: fr, shapes: sketchShapeLines(sf, fr), dof: info ? info.dof : undefined, resolved: Object.fromEntries(shapes.filter((x) => x.projected || x.hidden).map((x) => [x.id, x])) };
+      sketchOut = { frame: fr, shapes: sketchShapeLines(sfShow, fr), openEnds: healed.open.map((q) => V.add(fr.o, V.add(V.mul(fr.x, q[0]), V.mul(fr.y, q[1])))), dof: info ? info.dof : undefined, resolved: Object.fromEntries(shapes.filter((x) => x.projected || x.hidden).map((x) => [x.id, x])) };
       st.sketchCache[f.id] = sketchEntry;
       st.sketches[f.id] = sketchOut;
       SHAPES = new Map(shapes.map((x) => [x.id, x]));

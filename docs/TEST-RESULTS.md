@@ -1,5 +1,16 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.13 Hairline gaps close, open ends shown
+
+- `npm test`: all suites pass, including the new core test "hairline gaps between drawn lines
+  close; real gaps are reported as open ends" (an elbow drawn as five separate lines/arcs with
+  0.03–0.1 mm misses gives two areas totalling 2628 mm² and extrudes; with a 2 mm gap: no areas,
+  two open ends).
+- Browser (Chromium, real mouse): the 0.1 mm-gap elbow → Push/Pull hovers an area and a drag makes
+  a 13 mm solid; the 2 mm-gap elbow → two red dots on the gap ends and the explanation toast; no
+  page errors.
+- `LinesCAD-0.21.13-portable.exe`: 115808211 bytes, SHA-256 `4474b885d2908cd4af028ecd5fec1a3003779ed9f27b1290c948d427e3d8073e`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.12 Tape snaps to drawn shapes
 
 - `npm test`: all suites pass (no geometry change).

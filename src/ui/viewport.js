@@ -94,6 +94,7 @@ export class Viewport {
     this.sketchGroup = new THREE.Group(); this.world.add(this.sketchGroup);
     this.overlayGroup = new THREE.Group(); this.world.add(this.overlayGroup);
     this.measureGroup = new THREE.Group(); this.world.add(this.measureGroup);
+    this.gapGroup = new THREE.Group(); this.world.add(this.gapGroup);
     this.annoGroup = new THREE.Group(); this.world.add(this.annoGroup);
     this.pushGroup = new THREE.Group(); this.world.add(this.pushGroup);
     this.regionGroup = new THREE.Group(); this.world.add(this.regionGroup);
@@ -899,6 +900,16 @@ export class Viewport {
 
   // ---------- measurement overlay ----------
   // items: {points:[[x,y,z]], lines:[[a,b]]}
+  // red dots on drawn line ends that meet nothing (Push/Pull shows where an outline is not closed)
+  setGapMarks(points) {
+    for (const c of [...this.gapGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.gapGroup.remove(c); }
+    if (points?.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+      const pt = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe5484d, size: 11, sizeAttenuation: false, depthTest: false, transparent: true }));
+      pt.renderOrder = 11; this.gapGroup.add(pt);
+    }
+    this.requestRender();
+  }
   setMeasure(items) {
     for (const c of [...this.measureGroup.children]) { c.geometry.dispose(); c.material.dispose(); this.measureGroup.remove(c); }
     this._points = null;

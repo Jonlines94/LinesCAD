@@ -1362,18 +1362,35 @@ export function installExtras(App, { host, VERSION }) {
       this.pp = { active: null, d: 0, typed: '', last: null, lastD: this.pp?.lastD || 0, hoverFace: -1, hoverSketch: null, pending: false };
       this.renderRibbon();
       this.ppHint();
+      this.ppGaps(true);
+    },
+    // line ends of visible drawings that meet nothing: an outline with a gap has no area to pull
+    ppGaps(tell) {
+      const P = this.pp; if (!P) return;
+      const used = this.consumedSketches(), pts = [];
+      let noArea = false;
+      const until = this.doc.rollback == null ? this.doc.features.length : this.doc.rollback;
+      for (const f of this.doc.features.slice(0, until)) {
+        if (f.type !== 'sketch' || f.suppressed || (used.has(f.id) && !f.show)) continue;
+        const sd = this.sketchData[f.id]; if (!sd?.openEnds?.length || sd.imprint) continue;
+        pts.push(...sd.openEnds);
+        if (!sd.cells?.length) noArea = true;
+      }
+      P.gaps = pts.length;
+      this.vp.setGapMarks(pts);
+      if (tell && noArea) this.toast('Your drawing isn’t closed yet, so there is no area to pull. The red dots are line ends that don’t meet another line: draw from one red dot to the next (or drag the end onto the line) to close it.', 'warn', 9000);
     },
     ppHint() {
       const P = this.pp; if (!P) return;
       if (P.active) this.setHint(`${P.typed ? `${/^Ø/.test(P.typed) ? 'Diameter' : 'Distance'}: ${P.typed} — Enter` : `Move to set the distance — click (or release) to finish · type a number + Enter for exact${P.active.curved ? ' · D then a number = diameter' : ''}`} · corners snap · Alt = no snapping · Esc cancel`);
-      else this.setHint(`Push/Pull${P.newComp ? ' (NEW COMPONENT — N to switch off)' : ' · N = make a new component'}: drag a flat face, an area of a sketch (lines split areas), a round shaft or hole — or click, move, click · type + Enter for an exact distance${P.last ? ' (now: changes the last one)' : ''} · double-click a face repeats ${P.lastD ? fmt(P.lastD, 2) + ' mm' : 'the last distance'} · Esc / P to finish`);
+      else this.setHint(`Push/Pull${P.newComp ? ' (NEW COMPONENT — N to switch off)' : ' · N = make a new component'}: drag a flat face, an area of a sketch (lines split areas), a round shaft or hole — or click, move, click · type + Enter for an exact distance${P.last ? ' (now: changes the last one)' : ''} · double-click a face repeats ${P.lastD ? fmt(P.lastD, 2) + ' mm' : 'the last distance'} · Esc / P to finish${P.gaps ? ' · red dots = line ends that meet nothing (no area closes there)' : ''}`);
     },
     endPushPull() {
       if (this.mode !== 'pushpull') return;
       this.mode = 'model';
       if (this.pp?.active?.csk) { this.ppCskSet(this.pp.active, this.pp.active.base, true); this.requestRebuild(); }
       if (this.pp) { this.pp.active = null; this.pp.hoverSketch = null; this.pp.hoverCell = null; this.pp.hoverCellKey = null; this.pp.typed = ''; }
-      this.vp.setPushPreview(null); this.vp.setManipulator(null);
+      this.vp.setPushPreview(null); this.vp.setManipulator(null); this.vp.setGapMarks(null);
       this.vp.dom.style.cursor = '';
       this.hover = { face: -1, edge: -1 };
       this.setHint(''); this.renderRibbon(); this.updateHighlight(); this.renderSketchLines();

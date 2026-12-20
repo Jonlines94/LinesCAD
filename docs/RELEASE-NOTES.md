@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.21.13 — drawings with tiny gaps can be pulled
+
+- **Outlines that almost meet now close.** When lines and arcs drawn by hand miss each other by a
+  hair (a line ending a fraction of a millimetre short of another), no area formed and Push/Pull
+  had nothing to take. Ends within about 0.2 % of the drawing's size (0.05–0.5 mm) are now joined,
+  and the shape fills and pulls as normal. The lines you drew are shown as drawn.
+- **Push/Pull shows where a bigger gap is**: red dots mark line ends that don't meet another
+  line, and if a drawing has no area yet a message says how to close it (draw from one red dot to
+  the next, or drag the end onto the line).
+
 ## 0.21.12 — the Tape snaps to your drawings
 
 - **The Tape (ruler) now snaps to lines and circles you've drawn**, not just the grid and the

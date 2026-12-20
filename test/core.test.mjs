@@ -1055,5 +1055,26 @@ await test("pipe: straight, smooth and mitred elbows are hollow with exact volum
   bad({ segments: 2, angle: 180 }, /too few for a 180° bend/);
 });
 
+await test("hairline gaps between drawn lines close; real gaps are reported as open ends", () => {
+  const t = Math.tan(Math.PI / 8);
+  const elbow = (g) => [
+    { id: "o", kind: "poly", open: true, points: [[-50, 30], [0, 30], [30, 0], [30, -50]], bulges: { 1: -t } },
+    { id: "b", kind: "poly", open: true, points: [[30 - g, -50], [10, -50.05]] },
+    { id: "i", kind: "poly", open: true, points: [[10, -50], [10, 0], [0, 10], [-50, 10]], bulges: { 1: t } },
+    { id: "l", kind: "poly", open: true, points: [[-50, 10.03], [-50, 30]] },
+    { id: "m", kind: "poly", open: true, points: [[-50.04, 20], [0, 20], [20, 0], [20, -50.06]], bulges: { 1: -t } }];
+  const run = (g) => B.rebuild({ features: [{ id: "s", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: elbow(g) }, { id: "e", type: "extrude", sketch: "s", distance: 5 }] }, { cache: false });
+  const a = run(0.1);
+  const areas = a.sketches.s.cells.map((c) => c.area).sort((x, y) => x - y);
+  assert.equal(areas.length, 2, JSON.stringify(areas));
+  assert.ok(Math.abs(areas[0] + areas[1] - 2628.3) < 2, JSON.stringify(areas));
+  assert.equal(a.sketches.s.openEnds.length, 0);
+  assert.ok(a.results.e.ok, JSON.stringify(a.results.e));
+  // the lines shown are still the ones drawn
+  const b = run(2);
+  assert.equal(b.sketches.s.cells.length, 0);
+  assert.equal(b.sketches.s.openEnds.length, 2, JSON.stringify(b.sketches.s.openEnds));
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");
