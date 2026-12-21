@@ -1,8 +1,8 @@
 {
-  "version": "0.21.14",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.14-portable.exe",
-  "sha256": "fc9f01f8ce2cdddd8db041b35b433520d009b7a5ae3e37c09beb4ac313b7944c",
-  "size": 115809822,
+  "version": "0.21.15",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.15-portable.exe",
+  "sha256": "1728a0d777f446f8c56a9be634db03e659e0f51df34c7fd42271b992a6acb625",
+  "size": 115145079,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "New Cone tool; cones and cylinders can have a bolt hole and a hex nut / bolt-head pocket down the middle; the Hole tool adds a hex nut pocket type."
+  "notes": "New Hexagon tool: nut-sized hex solids with a bolt hole and nut pocket."
 }
