@@ -1076,5 +1076,21 @@ await test("hairline gaps between drawn lines close; real gaps are reported as o
   assert.equal(b.sketches.s.openEnds.length, 2, JSON.stringify(b.sketches.s.openEnds));
 });
 
+await test("cone with a centre hole and hex nut pocket; Hole tool nut pocket", () => {
+  const run = (f) => { const r = B.rebuild({ features: f }, { cache: false }); return { r, vol: r.body ? R.measureVolume(r.body) : 0 }; };
+  const cone = (o) => ({ id: "c", type: "primitive", shape: "cone", d1: 30, d2: 10, h: 20, position: [0, 0, 0], op: "join", ...o });
+  const fr = Math.PI * 20 / 3 * (225 + 25 + 75);
+  assert.ok(Math.abs(run([cone({})]).vol - fr) < 0.01);
+  assert.ok(Math.abs(run([cone({ d2: 0 })]).vol - Math.PI * 20 / 3 * 225) < 0.01);
+  const hexA = (af) => Math.sqrt(3) / 2 * af * af;
+  const a = run([cone({ bore: "M5", nut: "M5", nutAt: "bottom" })]); // M5 nut: s 8 + 0.3, m 4.7 + 0.2
+  assert.ok(Math.abs(a.vol - (fr - Math.PI * 2.75 ** 2 * (20 - 4.9) - hexA(8.3) * 4.9)) < 0.01, String(a.vol));
+  assert.deepEqual(a.r.results.c.info.hex, { af: 8.3, depth: 4.9, at: "bottom" });
+  assert.match(run([cone({ nut: "M12", nutAt: "top" })]).r.results.c.error, /does not fit/);
+  const h = run([{ id: "b", type: "primitive", shape: "box", w: 30, d: 30, h: 15, position: [0, 0, 0], op: "join" },
+    { id: "h", type: "hole", kind: "nut", size: "M3", through: true, points: [{ p: [0, 0, 15], n: [0, 0, 1] }] }]);
+  assert.ok(Math.abs(h.vol - (13500 - Math.PI * 1.7 ** 2 * (15 - 2.6) - hexA(5.8) * 2.6)) < 0.01, String(h.vol));
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

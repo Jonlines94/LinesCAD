@@ -72,6 +72,31 @@ export const HOLE_PRESETS = {
   M6: { clear: 6.6, tap: 5.1, cb: [11.0, 6.2], cs: 12.6, insert: [8.0, 12.7] },
   M8: { clear: 9.0, tap: 6.9, cb: [14.5, 8.2], cs: 16.6, insert: [9.7, 12.7] },
 };
+// Hex nuts, ISO 4032: s = width across flats, m = thickness (max). Hex-head bolts (ISO 4017) use
+// the same s; k = head height. A printed pocket adds a little clearance (`extra`, default 0.3 mm).
+export const NUTS = {
+  M2: { s: 4, m: 1.6, k: 1.4 }, 'M2.5': { s: 5, m: 2, k: 1.7 }, M3: { s: 5.5, m: 2.4, k: 2 }, M4: { s: 7, m: 3.2, k: 2.8 },
+  M5: { s: 8, m: 4.7, k: 3.5 }, M6: { s: 10, m: 5.2, k: 4 }, M8: { s: 13, m: 6.8, k: 5.3 }, M10: { s: 16, m: 8.4, k: 6.4 },
+  M12: { s: 18, m: 10.8, k: 7.5 },
+};
+// Clearance hole for a bolt (FDM-friendly, ISO 273 medium for M10 / M12)
+export const CLEARANCE = { ...Object.fromEntries(Object.entries(HOLE_PRESETS).map(([k, v]) => [k, v.clear])), M10: 11, M12: 13.5 };
+// Hex pocket size: nut | head (bolt head), size key or 'custom' (af, depth). depth 0 / blank = the
+// nut thickness (or head height) + 0.2 mm.
+export function hexSpec(f, num, keys = {}) {
+  const n = num || ((v, d) => { const x = typeof v === 'number' ? v : Number(v); return Number.isFinite(x) ? x : d; });
+  const size = f[keys.size || 'nut'], extra = Math.max(0, n(f[keys.extra || 'hexExtra'], 0.3));
+  let af, depth = n(f[keys.depth || 'hexDepth'], 0);
+  if (size === 'custom') { af = n(f[keys.af || 'hexAF'], 7); if (!(depth > 0)) depth = 3; }
+  else {
+    const N = NUTS[size]; if (!N) throw new Error(`Unknown nut size ${size}`);
+    af = N.s + extra;
+    if (!(depth > 0)) depth = (f[keys.for || 'hexFor'] === 'head' ? N.k : N.m) + 0.2;
+  }
+  if (!(af > 0)) throw new Error('Across-flats size must be greater than zero');
+  if (!(depth > 0)) throw new Error('Pocket depth must be greater than zero');
+  return { af, depth };
+}
 // Resolve a hole feature to diameters/depths. kind: simple | counterbore | countersink | insert | tap
 // ISO metric coarse threads: nominal Ø and pitch
 export const THREAD_SIZES = [
@@ -92,8 +117,14 @@ export function holeSpec(f, num) {
     if (kind === 'counterbore') { out.cbDia = P.cb[0]; out.cbDepth = P.cb[1]; }
     if (kind === 'countersink') out.csDia = P.cs;
   } else {
+    if (kind === 'nut' && !(n(f.dia, 0) > 0)) out.dia = 3.4;
     if (kind === 'counterbore') { out.cbDia = n(f.cbDia, out.dia * 1.8); out.cbDepth = n(f.cbDepth, 3); }
     if (kind === 'countersink') { out.csDia = n(f.csDia, out.dia * 2); }
+  }
+  if (kind === 'nut') {
+    const h = hexSpec({ ...f, nut: f.size === 'custom' || !NUTS[f.size] ? 'custom' : f.size }, n);
+    out.hexAF = h.af; out.hexDepth = h.depth;
+    if (h.af <= out.dia) throw new Error('The hex pocket must be wider than the hole');
   }
   if (out.dia <= 0) throw new Error('Hole diameter must be greater than zero');
   if (out.depth <= 0) throw new Error('Hole depth must be greater than zero');
@@ -127,6 +158,17 @@ export function cskSpec(f, r, num) {
 export function createBuilder(R, { oc } = {}) {
   const { Plane } = R;
   fastTopology(R, oc || R.getOC());
+
+  // A hexagonal prism (nut / bolt-head pocket): across flats `af`, from `top` going `depth` along
+  // `into`; flats parallel to `xdir` (default: a horizontal direction square to `into`).
+  function hexPrism(af, depth, top, into, xdir) {
+    const n = V.norm(into);
+    let x = xdir;
+    if (!x) { x = V.cross([0, 0, 1], n); if (V.len(x) < 1e-6) x = [1, 0, 0]; }
+    x = V.norm(V.sub(x, V.mul(n, V.dot(x, n))));
+    const r = af / 2 / Math.cos(Math.PI / 6);
+    return R.drawPolysides(r, 6).rotate(30, [0, 0]).sketchOnPlane(new Plane(top, x, n)).extrude(depth);
+  }
 
   // ---------- 2D sketch shapes ----------
   function baseDrawing(s) {
@@ -1552,7 +1594,46 @@ export function createBuilder(R, { oc } = {}) {
       } else if (f.shape === 'sphere') {
         if (num(f.dia, 20) <= 0) throw new Error('Diameter must be greater than zero');
         solid = R.makeSphere(num(f.dia, 20) / 2).translate(p);
+      } else if (f.shape === 'cone') {
+        const r1 = num(f.d1, 20) / 2, r2 = num(f.d2, 0) / 2, h = num(f.h, 20);
+        if (r1 < 0 || r2 < 0 || h <= 0) throw new Error('Sizes must be greater than zero');
+        if (r1 < 1e-3 && r2 < 1e-3) throw new Error('At least one diameter must be greater than zero');
+        if (Math.abs(r1 - r2) < 1e-6) throw new Error('Both diameters are the same — that is a cylinder');
+        // profile in the XZ plane, turned round the Z axis
+        let pen = R.draw([0, 0]);
+        if (r1 > 1e-3) pen = pen.lineTo([r1, 0]);
+        pen = pen.lineTo([r2 > 1e-3 ? r2 : 0, h]);
+        if (r2 > 1e-3) pen = pen.lineTo([0, h]);
+        solid = pen.close().sketchOnPlane(new Plane([0, 0, 0], [1, 0, 0], [0, -1, 0])).revolve([0, 0, 1]).translate(p);
       } else throw new Error('Unknown primitive');
+      // a hole and / or a hex nut / bolt-head pocket down the middle (cylinder and cone)
+      st.primInfo = undefined;
+      if (f.shape === 'cylinder' || f.shape === 'cone') {
+        const h = num(f.h, 20), info = {};
+        const rMin = f.shape === 'cylinder' ? num(f.dia, 20) / 2 : Math.min(num(f.d1, 20), num(f.d2, 0)) / 2;
+        const rAt = (z) => f.shape === 'cylinder' ? rMin : num(f.d1, 20) / 2 + (num(f.d2, 0) / 2 - num(f.d1, 20) / 2) * z / h;
+        let tools = null;
+        const add = (t) => { tools = tools ? tools.fuse(t) : t; };
+        if (f.bore && f.bore !== 'none') {
+          const bd = f.bore === 'custom' ? num(f.boreDia, 3.4) : CLEARANCE[f.bore];
+          if (!(bd > 0)) throw new Error('Unknown hole size');
+          info.bore = bd;
+          if (bd / 2 >= rMin - 0.2 && rMin > 1e-3) warn.push(`The Ø${bd} hole leaves less than 0.2 mm of wall at the narrow end`);
+          add(R.makeCylinder(bd / 2, h + 0.2, [p[0], p[1], p[2] - 0.1], [0, 0, 1]));
+        }
+        if (f.nut && f.nut !== 'none') {
+          const hx = hexSpec(f, num);
+          if (hx.depth >= h) throw new Error(`The hex pocket (${hx.depth.toFixed(1)} mm deep) is as deep as the part — make it taller or the pocket shallower`);
+          const top = f.nutAt === 'top';
+          const zFace = top ? h : 0, zIn = top ? h - hx.depth : hx.depth;
+          const corner = hx.af / 2 / Math.cos(Math.PI / 6);
+          if (corner >= Math.min(rAt(zFace), rAt(zIn)) - 1e-6) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit inside the ${top ? 'top' : 'bottom'} — it needs more than Ø${(2 * corner).toFixed(1)} there`);
+          info.hex = { af: hx.af, depth: hx.depth, at: top ? 'top' : 'bottom' };
+          const o = [p[0], p[1], p[2] + (top ? h + 0.05 : -0.05)];
+          add(hexPrism(hx.af, hx.depth + 0.05, o, top ? [0, 0, -1] : [0, 0, 1], [1, 0, 0]));
+        }
+        if (tools) { solid = solid.cut(tools); st.primInfo = info; }
+      }
       body = combine(body, solid, f.op || 'join');
     } else if (f.type === 'pipe') {
       body = combine(body, makePipe(f), f.op || 'new');
@@ -1657,6 +1738,7 @@ export function createBuilder(R, { oc } = {}) {
         const depth = f.through ? deep : spec.depth;
         add(R.makeCylinder(spec.dia / 2, depth + 0.05, top, d));
         if (spec.cbDia > spec.dia && spec.cbDepth > 0) add(R.makeCylinder(spec.cbDia / 2, spec.cbDepth + 0.05, top, d));
+        if (spec.hexAF) add(hexPrism(spec.hexAF, spec.hexDepth + 0.05, top, d));
         if (spec.csDia > spec.dia) {
           const h = (spec.csDia - spec.dia) / 2 / Math.tan((spec.csAngle / 2) * D2R);
           const w1 = R.assembleWire([R.makeCircle(spec.csDia / 2 + 0.05, top, d)]);
@@ -1832,7 +1914,7 @@ export function createBuilder(R, { oc } = {}) {
       throw new Error('Unknown feature type ' + f.type);
     }
     st.body = body;
-    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : undefined };
+    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : f.type === 'primitive' ? st.primInfo : f.type === 'hole' ? st.holeInfo : undefined };
   }
 
   // opts.cache (default true) reuses unchanged leading features from the previous rebuild.
@@ -2031,6 +2113,9 @@ export function createBuilder(R, { oc } = {}) {
     faceInfo.forEach((fi, i) => { for (const k of fi.edges || []) eFaces[k].push(i); });
     let nSoft = 0;
     eFaces.forEach((fl, k) => {
+      // the seam of a round face (cylinder, cone, sphere: the face meets itself along it) is not an
+      // edge anyone would pick or want drawn
+      if (fl.length === 1 && !faceInfo[fl[0]].planar && edgeInfo[k].adj?.length !== 2) { edgeInfo[k].soft = true; nSoft++; return; }
       if (fl.length !== 2) return;
       const A = faceInfo[fl[0]], B = faceInfo[fl[1]];
       // facets: triangles, or strips of two merged triangles (quads) along a round

@@ -1,5 +1,17 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.14 Cones, centre holes, hex nut pockets
+
+- `npm test`: all suites pass, including the new core test "cone with a centre hole and hex nut
+  pocket; Hole tool nut pocket" (frustum and pointed cone volumes against πh/3·(R²+Rr+r²); cone with
+  an M5 hole and M5 nut pocket, and a box with an M3 nut-pocket hole, exact to 0.01 mm³; an M12
+  pocket in a Ø10 top is refused).
+- Browser (Chromium): Cone button → dialog shows the new fields; choosing M5 hole + M5 pocket shows
+  "hole Ø5.5 · hex pocket 8.3 mm across flats × 4.9 mm deep"; Enter commits it. Hole tool with the
+  nut type, clicking a box's top face → "Ø 3.4 through · hex pocket 5.8 mm across flats × 2.6 deep";
+  screenshot checked (hexagons in the cone top and the box top, no seam lines); no page errors.
+- `LinesCAD-0.21.14-portable.exe`: 115809822 bytes, SHA-256 `fc9f01f8ce2cdddd8db041b35b433520d009b7a5ae3e37c09beb4ac313b7944c`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.13 Hairline gaps close, open ends shown
 
 - `npm test`: all suites pass, including the new core test "hairline gaps between drawn lines

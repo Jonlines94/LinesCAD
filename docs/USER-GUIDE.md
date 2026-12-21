@@ -28,6 +28,7 @@ panel to resize it (double-click the edge to reset).
   or made of mitred segments like a sheet-metal duct elbow, with straight ends if wanted.
 - Type sizes: every number box accepts maths and parameters (`width / 2 + 3`, `1in`).
 - Inspect with Tape (T), Dimension (D), Section; check Overhangs; Lay flat on the bed. The Tape snaps to the part, the grid and lines or circles you've drawn; start it on a drawn line or an edge and move away to place a parallel guide.
+- Cone (Create → Cone): bottom Ø, top Ø (0 = point), height. Cones and cylinders can have a bolt hole and a hex nut / bolt-head pocket down the middle (in their dialog); the Hole tool's "Hex nut / bolt head pocket" type puts the same nut trap on any flat face.
 - If Push/Pull finds no area in a drawing, look for red dots: they are line ends that don't meet another line. Close the gap and the area fills. Gaps of a hair (up to about 0.2 % of the drawing's size) close by themselves.
 - Export STL, 3MF or STEP, send to your slicer, or render a photo-real image.
 - **Lessons** (ribbon → Help → Lessons): 11 guided lessons, each step checked on your real model.

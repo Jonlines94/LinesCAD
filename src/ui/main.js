@@ -5,7 +5,7 @@ import { CONSTRAINT_INFO } from '../core/solver.js';
 import { renderForm, el } from './forms.js';
 import { icon } from './icons.js';
 import { fmt } from './expr.js';
-import { STD_PLANES, frameFromNormal, V, holeSpec, THREAD_SIZES, CSK_HEADS, CSK_ANGLES } from '../core/build.js';
+import { STD_PLANES, frameFromNormal, V, holeSpec, THREAD_SIZES, CSK_HEADS, CSK_ANGLES, NUTS, CLEARANCE } from '../core/build.js';
 import { resolveParams } from '../core/expr.js';
 import { installExtras } from './extras.js';
 import { installTools, KEYMAPS } from './tools.js';
@@ -111,8 +111,20 @@ function featureFields(f) {
         ? [{ k: 'w', label: 'Width (X)', type: 'num', unit: 'mm', min: 0.001 }, { k: 'd', label: 'Depth (Y)', type: 'num', unit: 'mm', min: 0.001 }, { k: 'h', label: 'Height (Z)', type: 'num', unit: 'mm', min: 0.001 }]
         : f.shape === 'cylinder'
           ? [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 }]
-          : [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }];
-      return [...dims, { k: 'position', label: f.shape === 'sphere' ? 'Centre' : 'Base centre', type: 'xyz' }, { k: 'op', label: 'Operation', type: 'seg', options: OPS }];
+          : f.shape === 'cone'
+            ? [{ k: 'd1', label: 'Bottom Ø', type: 'num', unit: 'mm', min: 0 }, { k: 'd2', label: 'Top Ø', type: 'num', unit: 'mm', min: 0, help: '0 = a point. Bigger than the bottom Ø = upside-down cone.' }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 }]
+            : [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }];
+      const middle = f.shape === 'cylinder' || f.shape === 'cone' ? [
+        { k: 'bore', label: 'Hole through middle', type: 'select', options: [['none', 'None'], ...Object.keys(CLEARANCE).map((x) => [x, `${x} bolt (Ø${CLEARANCE[x]})`]), ['custom', 'Custom Ø']] },
+        { k: 'boreDia', label: 'Hole Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => o.bore === 'custom' },
+        { k: 'nut', label: 'Hex pocket', type: 'select', options: [['none', 'None'], ...Object.keys(NUTS).map((x) => [x, `${x} (${NUTS[x].s} mm across flats)`]), ['custom', 'Custom']], help: 'A hexagon recess down the middle that a nut or a bolt head drops into and cannot turn in.' },
+        { k: 'hexFor', label: 'Pocket for', type: 'seg', options: [['nut', 'Nut'], ['head', 'Bolt head']], show: (o) => o.nut && o.nut !== 'none' && o.nut !== 'custom' },
+        { k: 'nutAt', label: 'Pocket in', type: 'seg', options: [['bottom', 'Bottom'], ['top', 'Top']], show: (o) => o.nut && o.nut !== 'none' },
+        { k: 'hexAF', label: 'Across flats', type: 'num', unit: 'mm', min: 0.1, show: (o) => o.nut === 'custom' },
+        { k: 'hexExtra', label: 'Extra clearance', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none' && o.nut !== 'custom', help: 'Added across the flats so a printed pocket takes the nut without forcing it.' },
+        { k: 'hexDepth', label: 'Pocket depth', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none', help: '0 = the nut thickness (or bolt head height) + 0.2 mm.' },
+      ] : [];
+      return [...dims, ...middle, { k: 'position', label: f.shape === 'sphere' ? 'Centre' : 'Base centre', type: 'xyz' }, { k: 'op', label: 'Operation', type: 'seg', options: OPS }];
     }
     case 'pipe': {
       const wall = (parseFloat(f.od) - parseFloat(f.idia)) / 2;
@@ -156,7 +168,7 @@ function featureFields(f) {
       const custom = (o) => o.size === 'custom';
       return [
         { k: 'points', label: 'Positions', type: 'picker' },
-        { k: 'kind', label: 'Type', type: 'select', options: [['simple', 'Clearance (bolt passes through)'], ['counterbore', 'Counterbore (socket head)'], ['countersink', 'Countersink (flat head)'], ['insert', 'Heat-set insert'], ['tap', 'Tapped / self-tapping pilot']] },
+        { k: 'kind', label: 'Type', type: 'select', options: [['simple', 'Clearance (bolt passes through)'], ['counterbore', 'Counterbore (socket head)'], ['countersink', 'Countersink (flat head)'], ['insert', 'Heat-set insert'], ['tap', 'Tapped / self-tapping pilot'], ['nut', 'Hex nut / bolt head pocket']] },
         { k: 'size', label: 'Size', type: 'select', options: [...HOLE_SIZES.map((x) => [x, x]), ['custom', 'Custom']] },
         { k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.1, show: custom },
         { k: 'through', label: 'Through all', type: 'check', show: (o) => o.kind !== 'insert' },
@@ -164,6 +176,10 @@ function featureFields(f) {
         { k: 'cbDia', label: 'Counterbore Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'counterbore' },
         { k: 'cbDepth', label: 'Counterbore depth', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'counterbore' },
         { k: 'csDia', label: 'Countersink Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'countersink', help: '90° countersink' },
+        { k: 'hexFor', label: 'Pocket for', type: 'seg', options: [['nut', 'Nut'], ['head', 'Bolt head']], show: (o) => o.kind === 'nut' && !custom(o) },
+        { k: 'hexAF', label: 'Across flats', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'nut' },
+        { k: 'hexExtra', label: 'Extra clearance', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut' && !custom(o), help: 'Added across the flats so a printed pocket takes the nut without forcing it.' },
+        { k: 'hexDepth', label: 'Pocket depth', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut', help: '0 = the nut thickness (or bolt head height) + 0.2 mm.' },
       ];
     }
     case 'countersink': {
@@ -341,7 +357,7 @@ class App {
   get dirty() { return JSON.stringify(this.doc) !== this.savedJSON || !!this._versionsDirty; }
 
   nextName(type, shape) {
-    const base = type === 'primitive' ? { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere' }[shape] : TYPE_NAMES[type];
+    const base = type === 'primitive' ? { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere', cone: 'Cone' }[shape] : TYPE_NAMES[type];
     let n = 1;
     const names = new Set(this.doc.features.map((f) => f.name));
     while (names.has(base + n)) n++;
@@ -1073,7 +1089,7 @@ class App {
         btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches', cmp: true }),
         btn('sweep', 'Sweep', () => this.startFeature('sweep'), { disabled: busy, title: 'Sweep a profile along a path' }),
         btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a 3MF, STL or STEP file (or drag one onto the window)' }),
-        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy }), btn('pipe', 'Pipe', () => this.startFeature('pipe'), { disabled: busy, title: 'Pipe or elbow — set the outer and inner diameter' })),
+        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy }), btn('cone', 'Cone', () => this.startFeature('primitive', { shape: 'cone' }), { disabled: busy, title: 'Cone — set the bottom and top Ø (0 = point); add a hole or hex nut pocket down the middle' }), btn('pipe', 'Pipe', () => this.startFeature('pipe'), { disabled: busy, title: 'Pipe or elbow — set the outer and inner diameter' })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: `Fillet (${this.keyFor('fillet') || '—'})` }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy, cmp: true }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
         btn('holefeat', 'Hole', () => this.startFeature('hole'), { disabled: busy, title: 'Hole: clearance, counterbore, countersink, heat-set insert or tapped (H)' }),
         btn('countersink', 'Countersink', () => this.startFeature('countersink'), { disabled: busy, title: 'Countersink holes you already have, for flat-head screws: click a hole (or a face to do all its holes)' }),
@@ -1336,7 +1352,7 @@ class App {
       f.thickness = 2;
       f.faces = this.sel.faces.map((i) => this.faceRef(i));
     } else if (type === 'primitive') {
-      Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, position: [0, 0, 0], op: 'join' });
+      Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, d1: 30, d2: 10, bore: 'none', nut: 'none', hexFor: 'nut', nutAt: 'bottom', hexExtra: 0.3, hexDepth: 0, position: [0, 0, 0], op: 'join' });
     } else if (type === 'pipe') {
       Object.assign(f, { kind: 'elbow', od: 206, idia: 203, len: 300, angle: 90, radius: 206, segments: 5, len0: 50, len1: 50, lay: 'up', position: [0, 0, 0], op: 'new' });
     } else if (type === 'mirror') {
@@ -1360,7 +1376,7 @@ class App {
       f.op = 'join';
     } else if (type === 'hole') {
       if (!hasBody) { this.toast('Create a body first'); return; }
-      Object.assign(f, { kind: 'simple', size: 'M3', dia: 3.4, depth: 10, through: true, cbDia: 6, cbDepth: 3, csDia: 6.5 });
+      Object.assign(f, { kind: extra.kind || 'simple', size: 'M3', dia: 3.4, depth: 10, through: true, cbDia: 6, cbDepth: 3, csDia: 6.5, hexFor: 'nut', hexAF: 5.8, hexExtra: 0.3, hexDepth: 0 });
       f.points = this.sel.faces.filter((i) => md.faceInfo[i].planar).map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
     } else if (type === 'countersink') {
       if (!hasBody) { this.toast('Create a part with a hole first'); return; }
@@ -1421,7 +1437,7 @@ class App {
 
   renderDialog() {
     const f = this.editFeature(); if (!f) return;
-    const p = this.showPanel(`${this.session.isNew ? 'New ' : 'Edit '}${f.type === 'primitive' ? { box: 'box', cylinder: 'cylinder', sphere: 'sphere' }[f.shape] : TYPE_NAMES[f.type].toLowerCase()}`, f.name);
+    const p = this.showPanel(`${this.session.isNew ? 'New ' : 'Edit '}${f.type === 'primitive' ? { box: 'box', cylinder: 'cylinder', sphere: 'sphere', cone: 'cone' }[f.shape] : TYPE_NAMES[f.type].toLowerCase()}`, f.name);
     const body = el('div', { class: 'form' });
     const key = PICKER_TYPES[f.type];
     const count = key ? pickCount(f, key) : 0;
@@ -1484,6 +1500,12 @@ class App {
     s.className = 'status' + (r ? (r.ok === false ? ' err' : r.warning ? ' warn' : ' ok') : '');
     s.textContent = !r ? '' : r.ok === false ? r.error : r.warning ? r.warning : this.session.preview ? 'Preview' : 'OK — tick “Preview result” to see it';
     const f = this.editFeature();
+    if (f?.type === 'primitive' && r?.ok !== false && r?.info) {
+      const i = r.info, bits = [];
+      if (i.bore) bits.push(`hole Ø${fmt(i.bore, 2)}`);
+      if (i.hex) bits.push(`hex pocket ${fmt(i.hex.af, 2)} mm across flats × ${fmt(i.hex.depth, 2)} mm deep in the ${i.hex.at}`);
+      if (bits.length) s.textContent = `${bits.join(' · ')} — ${s.textContent}`;
+    }
     if (f?.type === 'joint' && r?.ok !== false && r?.info) s.textContent = `${{ rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider' }[r.info.kind]} joint: body ${r.info.moving + 1} on body ${r.info.fixed + 1} — ${s.textContent}`;
     if (f?.type === 'thread' && r?.ok !== false && r?.info) { const z = r.info.resized; s.textContent = `${r.info.internal ? 'Internal' : 'External'} ${r.info.name}, ${fmt(r.info.length, 2)} mm long${z ? ` · ${r.info.internal ? 'hole filled' : 'shaft turned'} from Ø${fmt(z.from, 2)} to Ø${fmt(z.to, 2)} for this size` : ''}${r.info.runout ? ' · runs out through the open end' + (r.info.runout > 1 ? 's' : '') : ''} — ${s.textContent}`; }
     if (f?.type === 'countersink' && r?.ok !== false && r?.info) {
@@ -1497,7 +1519,7 @@ class App {
     if (f?.type === 'hole' && r?.ok !== false) {
       try {
         const h = holeSpec(f, (v, d) => { const x = N(v, NaN); return Number.isFinite(x) ? x : d; });
-        s.textContent = `Ø ${fmt(h.dia, 2)} ${f.through && h.kind !== 'insert' ? 'through' : `× ${fmt(h.depth, 2)} deep`}${h.cbDia ? ` · counterbore Ø ${fmt(h.cbDia, 2)} × ${fmt(h.cbDepth, 2)}` : ''}${h.csDia ? ` · countersink Ø ${fmt(h.csDia, 2)}` : ''} — ${s.textContent}`;
+        s.textContent = `Ø ${fmt(h.dia, 2)} ${f.through && h.kind !== 'insert' ? 'through' : `× ${fmt(h.depth, 2)} deep`}${h.cbDia ? ` · counterbore Ø ${fmt(h.cbDia, 2)} × ${fmt(h.cbDepth, 2)}` : ''}${h.csDia ? ` · countersink Ø ${fmt(h.csDia, 2)}` : ''}${h.hexAF ? ` · hex pocket ${fmt(h.hexAF, 2)} mm across flats × ${fmt(h.hexDepth, 2)} deep` : ''} — ${s.textContent}`;
       } catch { /* shown by the kernel */ }
     }
   }

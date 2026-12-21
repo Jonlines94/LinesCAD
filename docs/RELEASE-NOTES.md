@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.21.14 — cones, centre holes and hex nut pockets
+
+- **Cone** (Create → Cone): set the bottom Ø, top Ø (0 = a point; a bigger top makes it upside
+  down) and height.
+- **Holes and hex pockets down the middle** of a Cone or Cylinder, right in its dialog: a bolt
+  clearance hole (M2–M12 or a custom Ø) and a hexagon pocket for a nut or a bolt head (M2–M12 or
+  custom across flats), in the bottom or the top. Sizes follow ISO hex nuts / bolt heads, with
+  0.3 mm extra across the flats by default so a printed part takes the nut. Depth defaults to the
+  nut thickness (or head height) + 0.2 mm. The dialog says if the pocket doesn't fit.
+- **Hole tool → "Hex nut / bolt head pocket"**: the same nut trap on any flat face — a clearance
+  hole with a hex pocket at the surface.
+- Round parts no longer show a black seam line down their side.
+
 ## 0.21.13 — drawings with tiny gaps can be pulled
 
 - **Outlines that almost meet now close.** When lines and arcs drawn by hand miss each other by a

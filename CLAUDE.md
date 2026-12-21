@@ -228,3 +228,10 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 ### v0.21.13 — hairline gaps close, open ends shown
 - build.js `healGaps(shapes)` (sketch features, after `solvedShapes`): open-poly ends within tol (0.2 % of the drawing's diagonal, clamped 0.05–0.5 mm) of each other go to their midpoint; a lone end within tol of a line / arc (bulge geometry) / circle / closed poly / unrounded rect goes onto it. The healed copies are used for areas, drawing, extrudes and imprints; display lines (`sketchShapeLines`) use the shapes as drawn. `sketchOut.openEnds` = world points of ends still touching nothing (worker passes them through).
 - Push/Pull: `ppGaps(tell)` draws them as red dots (`vp.setGapMarks`, own `gapGroup`) on start and after each rebuild; a toast explains when a visible drawing has no area at all; hint mentions the dots. Core test "hairline gaps…".
+
+### v0.21.14 — cones, centre holes, hex nut pockets
+- build.js `NUTS` (ISO 4032 s / m, ISO 4017 head k, M2–M12), `CLEARANCE` (HOLE_PRESETS clear + M10 11, M12 13.5), `hexSpec(f)` (size key or 'custom' af; `hexExtra` default 0.3 across flats; `hexDepth` 0 = m or k (`hexFor` 'head') + 0.2), kernel `hexPrism(af, depth, top, into, xdir)` (drawPolysides on a Plane, extruded along `into`).
+- Primitive `shape: 'cone'` {d1, d2 (0 = point), h}: profile in XZ revolved about Z (replicad has no makeCone). Cylinder and cone take `bore` ('none' | CLEARANCE key | 'custom' + `boreDia`) and `nut` ('none' | NUTS key | 'custom' + `hexAF`), `nutAt` bottom|top, cut from the primitive before `combine`; a pocket that doesn't fit inside the radius at both its ends is refused. `st.primInfo` {bore, hex} → result info → dialog status.
+- Hole kind `'nut'`: clearance hole + hex pocket (`holeSpec` → `hexAF`, `hexDepth`); `st.holeInfo` now returned as the hole's info.
+- meshBody: the seam of a round face (edge with one non-planar face) is marked soft (not drawn / picked).
+- UI: ribbon Create → Cone (icon `cone`), palette "Cone" and "Hex nut pocket (hole)"; startFeature('hole', {kind}) keeps the kind.
