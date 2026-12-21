@@ -1,8 +1,8 @@
 {
-  "version": "0.21.16",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.16-portable.exe",
-  "sha256": "a1aee60770de1cc5d65acfa8b5491bf15b01256a3ff76031554b407b9806d975",
-  "size": 115811393,
+  "version": "0.21.17",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.17-portable.exe",
+  "sha256": "4d64b83c8c937f29d384888067144a7f1bc4911f52c15937807e2963629a8e6f",
+  "size": 115810321,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Backing recess over nut / bolt-head pockets (glue a disc in over the head); drawing snaps to the centre of a pocket opening."
+  "notes": "Backing recess and hex pocket depth are both measured from the surface: the recess no longer pushes the pocket down."
 }
