@@ -1,8 +1,8 @@
 {
-  "version": "0.21.13",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.13-portable.exe",
-  "sha256": "4474b885d2908cd4af028ecd5fec1a3003779ed9f27b1290c948d427e3d8073e",
-  "size": 115808211,
+  "version": "0.21.14",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.14-portable.exe",
+  "sha256": "fc9f01f8ce2cdddd8db041b35b433520d009b7a5ae3e37c09beb4ac313b7944c",
+  "size": 115809822,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Drawings whose lines miss by a hair now close and can be pushed/pulled; Push/Pull marks bigger gaps with red dots. The Tape snaps to drawn lines and circles."
+  "notes": "New Cone tool; cones and cylinders can have a bolt hole and a hex nut / bolt-head pocket down the middle; the Hole tool adds a hex nut pocket type."
 }
