@@ -1,8 +1,8 @@
 {
-  "version": "0.21.15",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.15-portable.exe",
-  "sha256": "1728a0d777f446f8c56a9be634db03e659e0f51df34c7fd42271b992a6acb625",
-  "size": 115145079,
+  "version": "0.21.16",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.16-portable.exe",
+  "sha256": "a1aee60770de1cc5d65acfa8b5491bf15b01256a3ff76031554b407b9806d975",
+  "size": 115811393,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "New Hexagon tool: nut-sized hex solids with a bolt hole and nut pocket."
+  "notes": "Backing recess over nut / bolt-head pockets (glue a disc in over the head); drawing snaps to the centre of a pocket opening."
 }
