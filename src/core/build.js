@@ -79,6 +79,19 @@ export const NUTS = {
   M5: { s: 8, m: 4.7, k: 3.5 }, M6: { s: 10, m: 5.2, k: 4 }, M8: { s: 13, m: 6.8, k: 5.3 }, M10: { s: 16, m: 8.4, k: 6.4 },
   M12: { s: 18, m: 10.8, k: 7.5 },
 };
+// Hexagon solid (Create → Hexagon): `hexSize` a NUTS key (the nut's own across-flats width, so the
+// piece matches the nut it sits behind) or 'custom' (`hexW`); `hexAdd` grows / shrinks it across the
+// flats. Returns { af, corners (across corners), bolt (the size key, for the 'auto' hole) }.
+export function hexSolidSpec(f, num) {
+  const n = num || ((v, d) => { const x = typeof v === 'number' ? v : Number(v); return Number.isFinite(x) ? x : d; });
+  const size = f.hexSize || 'M6';
+  let af;
+  if (size === 'custom') af = n(f.hexW, 10);
+  else { const N = NUTS[size]; if (!N) throw new Error(`Unknown nut size ${size}`); af = N.s; }
+  af += n(f.hexAdd, 0);
+  if (!(af > 0)) throw new Error('Across-flats size must be greater than zero');
+  return { af, corners: af / Math.cos(Math.PI / 6), bolt: size === 'custom' ? null : size };
+}
 // Clearance hole for a bolt (FDM-friendly, ISO 273 medium for M10 / M12)
 export const CLEARANCE = { ...Object.fromEntries(Object.entries(HOLE_PRESETS).map(([k, v]) => [k, v.clear])), M10: 11, M12: 13.5 };
 // Hex pocket size: nut | head (bolt head), size key or 'custom' (af, depth). depth 0 / blank = the
@@ -1605,17 +1618,25 @@ export function createBuilder(R, { oc } = {}) {
         pen = pen.lineTo([r2 > 1e-3 ? r2 : 0, h]);
         if (r2 > 1e-3) pen = pen.lineTo([0, h]);
         solid = pen.close().sketchOnPlane(new Plane([0, 0, 0], [1, 0, 0], [0, -1, 0])).revolve([0, 0, 1]).translate(p);
+      } else if (f.shape === 'hex') {
+        // a hexagonal prism standing on its base centre; flats parallel to X, turned by hexRot (°) about Z
+        const hs = hexSolidSpec(f, num), h = num(f.h, 5), rot = num(f.hexRot, 0) * Math.PI / 180;
+        if (!(h > 0)) throw new Error('Height must be greater than zero');
+        solid = hexPrism(hs.af, h, p, [0, 0, 1], [Math.cos(rot), Math.sin(rot), 0]);
       } else throw new Error('Unknown primitive');
       // a hole and / or a hex nut / bolt-head pocket down the middle (cylinder and cone)
       st.primInfo = undefined;
-      if (f.shape === 'cylinder' || f.shape === 'cone') {
-        const h = num(f.h, 20), info = {};
-        const rMin = f.shape === 'cylinder' ? num(f.dia, 20) / 2 : Math.min(num(f.d1, 20), num(f.d2, 0)) / 2;
-        const rAt = (z) => f.shape === 'cylinder' ? rMin : num(f.d1, 20) / 2 + (num(f.d2, 0) / 2 - num(f.d1, 20) / 2) * z / h;
+      if (f.shape === 'cylinder' || f.shape === 'cone' || f.shape === 'hex') {
+        const isHex = f.shape === 'hex', hs = isHex ? hexSolidSpec(f, num) : null;
+        const h = num(f.h, isHex ? 5 : 20), info = isHex ? { solid: { af: hs.af, corners: hs.corners } } : {};
+        // a hexagon's narrowest radius is half its width across the flats
+        const rMin = isHex ? hs.af / 2 : f.shape === 'cylinder' ? num(f.dia, 20) / 2 : Math.min(num(f.d1, 20), num(f.d2, 0)) / 2;
+        const rAt = (z) => isHex || f.shape === 'cylinder' ? rMin : num(f.d1, 20) / 2 + (num(f.d2, 0) / 2 - num(f.d1, 20) / 2) * z / h;
         let tools = null;
         const add = (t) => { tools = tools ? tools.fuse(t) : t; };
-        if (f.bore && f.bore !== 'none') {
-          const bd = f.bore === 'custom' ? num(f.boreDia, 3.4) : CLEARANCE[f.bore];
+        if (f.bore && f.bore !== 'none' && !(f.bore === 'auto' && !hs?.bolt)) {
+          // 'auto' (hexagon from a nut size) = the clearance hole for that size's bolt
+          const bd = f.bore === 'custom' ? num(f.boreDia, 3.4) : CLEARANCE[f.bore === 'auto' ? hs?.bolt : f.bore];
           if (!(bd > 0)) throw new Error('Unknown hole size');
           info.bore = bd;
           if (bd / 2 >= rMin - 0.2 && rMin > 1e-3) warn.push(`The Ø${bd} hole leaves less than 0.2 mm of wall at the narrow end`);
@@ -1627,12 +1648,16 @@ export function createBuilder(R, { oc } = {}) {
           const top = f.nutAt === 'top';
           const zFace = top ? h : 0, zIn = top ? h - hx.depth : hx.depth;
           const corner = hx.af / 2 / Math.cos(Math.PI / 6);
-          if (corner >= Math.min(rAt(zFace), rAt(zIn)) - 1e-6) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit inside the ${top ? 'top' : 'bottom'} — it needs more than Ø${(2 * corner).toFixed(1)} there`);
+          if (isHex) {        // same orientation: it fits when it is narrower across the flats, with some wall left
+            if (hx.af > hs.af - 0.8) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit in a ${hs.af.toFixed(1)} mm hexagon — make the hexagon wider than ${(hx.af + 0.8).toFixed(1)} mm across the flats (Size: Custom, or a bigger nut size)`);
+          } else if (corner >= Math.min(rAt(zFace), rAt(zIn)) - 1e-6) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit inside the ${top ? 'top' : 'bottom'} — it needs more than Ø${(2 * corner).toFixed(1)} there`);
           info.hex = { af: hx.af, depth: hx.depth, at: top ? 'top' : 'bottom' };
           const o = [p[0], p[1], p[2] + (top ? h + 0.05 : -0.05)];
-          add(hexPrism(hx.af, hx.depth + 0.05, o, top ? [0, 0, -1] : [0, 0, 1], [1, 0, 0]));
+          const rot = isHex ? num(f.hexRot, 0) * Math.PI / 180 : 0;      // a pocket in a hexagon lines up with its flats
+          add(hexPrism(hx.af, hx.depth + 0.05, o, top ? [0, 0, -1] : [0, 0, 1], [Math.cos(rot), Math.sin(rot), 0]));
         }
-        if (tools) { solid = solid.cut(tools); st.primInfo = info; }
+        if (tools) solid = solid.cut(tools);
+        if (tools || isHex) st.primInfo = info;
       }
       body = combine(body, solid, f.op || 'join');
     } else if (f.type === 'pipe') {

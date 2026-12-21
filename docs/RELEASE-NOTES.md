@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.21.15 — Hexagon tool
+
+- **Hexagon** (Create → Hexagon, or "Hexagon (nut-sized)" in the command palette): a solid hexagon
+  for pieces that sit behind a nut and hold it. Pick a nut size (M2–M12) and it is exactly as wide
+  across the flats as that nut (ISO 4032), or choose Custom and type the width across the flats.
+  "Make wider by" leaves a lip round the nut; Height and Turn (0° = flats front and back, 30° = a
+  corner to the front) as you need.
+- It starts with the **bolt hole for that nut size** through the middle (Ø6.6 for M6, Ø9 for M8…),
+  or any other hole size, or none. A **nut pocket** can go in the bottom or top, lined up with the
+  hexagon's flats; the dialog says if it leaves no wall.
+- The dialog shows the width across the flats and across the corners.
+
 ## 0.21.14 — cones, centre holes and hex nut pockets
 
 - **Cone** (Create → Cone): set the bottom Ø, top Ø (0 = a point; a bigger top makes it upside

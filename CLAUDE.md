@@ -235,3 +235,6 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 - Hole kind `'nut'`: clearance hole + hex pocket (`holeSpec` → `hexAF`, `hexDepth`); `st.holeInfo` now returned as the hole's info.
 - meshBody: the seam of a round face (edge with one non-planar face) is marked soft (not drawn / picked).
 - UI: ribbon Create → Cone (icon `cone`), palette "Cone" and "Hex nut pocket (hole)"; startFeature('hole', {kind}) keeps the kind.
+
+### v0.21.15 — Hexagon primitive
+- Primitive `shape: 'hex'` {hexSize NUTS key | 'custom', hexW (custom af), hexAdd (added across flats), h, hexRot (° about Z; 0 = flats parallel to X)} — `hexSolidSpec(f)` in build.js → {af, corners, bolt}; kernel `hexPrism(af, h, base, +Z, xdir)`. Shares the cylinder/cone centre options: `bore` (+ 'auto' = CLEARANCE of the nut size; skipped when custom) and the nut pocket (`nut`, `nutAt`, `hexFor`, `hexExtra`, `hexDepth`), the pocket turned with `hexRot` and refused when its af > hexagon af − 0.8. `st.primInfo.solid` {af, corners} → dialog status. UI defaults: M6, h 5, bore 'auto'. Ribbon Create → Hexagon (icon `hex`), palette "Hexagon (nut-sized)". Core test "hexagon: nut-sized solid…".

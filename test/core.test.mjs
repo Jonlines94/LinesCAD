@@ -1092,5 +1092,26 @@ await test("cone with a centre hole and hex nut pocket; Hole tool nut pocket", (
   assert.ok(Math.abs(h.vol - (13500 - Math.PI * 1.7 ** 2 * (15 - 2.6) - hexA(5.8) * 2.6)) < 0.01, String(h.vol));
 });
 
+await test("hexagon: nut-sized solid, auto bolt hole, aligned nut pocket, rotation", () => {
+  const run = (f) => { const r = B.rebuild({ features: f }, { cache: false }); return { r, vol: r.body ? R.measureVolume(r.body) : 0 }; };
+  const hex = (o) => ({ id: "x", type: "primitive", shape: "hex", hexSize: "M6", hexAdd: 0, h: 5, bore: "none", nut: "none", position: [0, 0, 0], op: "join", ...o });
+  const hexA = (af) => Math.sqrt(3) / 2 * af * af;
+  const plain = run([hex({})]);                                         // M6 nut: 10 mm across flats
+  assert.ok(Math.abs(plain.vol - hexA(10) * 5) < 0.01, String(plain.vol));
+  assert.ok(Math.abs(plain.r.results.x.info.solid.corners - 10 / Math.cos(Math.PI / 6)) < 1e-9);
+  const bb = plain.r.body.boundingBox.bounds;                            // flats parallel to X: 10 mm in Y
+  assert.ok(Math.abs((bb[1][1] - bb[0][1]) - 10) < 0.01 && Math.abs((bb[1][0] - bb[0][0]) - 11.547) < 0.01);
+  const turned = run([hex({ hexRot: 30 })]).r.body.boundingBox.bounds;   // 30° turns flats onto X
+  assert.ok(Math.abs((turned[1][0] - turned[0][0]) - 10) < 0.01);
+  const holed = run([hex({ bore: "auto" })]);                            // M6 bolt clearance Ø6.6
+  assert.ok(Math.abs(holed.vol - (hexA(10) * 5 - Math.PI * 3.3 ** 2 * 5)) < 0.01, String(holed.vol));
+  assert.equal(holed.r.results.x.info.bore, 6.6);
+  const custom = run([hex({ hexSize: "custom", hexW: 24, h: 8, bore: "M8", nut: "M8", nutAt: "top" })]);  // pocket 13.3 × 7.0
+  assert.ok(Math.abs(custom.vol - (hexA(24) * 8 - Math.PI * 4.5 ** 2 * (8 - 7) - hexA(13.3) * 7)) < 0.02, String(custom.vol));
+  assert.match(run([hex({ nut: "M6", h: 8 })]).r.results.x.error, /does not fit in a 10\.0 mm hexagon/);
+  assert.match(run([hex({ hexSize: "custom", hexW: 0 })]).r.results.x.error, /greater than zero/);
+  assert.ok(Math.abs(run([hex({ hexAdd: 2 })]).vol - hexA(12) * 5) < 0.01);  // grown across the flats
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

@@ -113,9 +113,15 @@ function featureFields(f) {
           ? [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 }]
           : f.shape === 'cone'
             ? [{ k: 'd1', label: 'Bottom Ø', type: 'num', unit: 'mm', min: 0 }, { k: 'd2', label: 'Top Ø', type: 'num', unit: 'mm', min: 0, help: '0 = a point. Bigger than the bottom Ø = upside-down cone.' }, { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 }]
-            : [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }];
-      const middle = f.shape === 'cylinder' || f.shape === 'cone' ? [
-        { k: 'bore', label: 'Hole through middle', type: 'select', options: [['none', 'None'], ...Object.keys(CLEARANCE).map((x) => [x, `${x} bolt (Ø${CLEARANCE[x]})`]), ['custom', 'Custom Ø']] },
+            : f.shape === 'hex'
+              ? [{ k: 'hexSize', label: 'Size', type: 'select', options: [...Object.keys(NUTS).map((x) => [x, `Same as an ${x} nut (${NUTS[x].s} mm across flats)`]), ['custom', 'Custom width']], help: 'A nut size makes the hexagon exactly as wide as that nut, so it sits flush behind it.' },
+                { k: 'hexW', label: 'Across flats', type: 'num', unit: 'mm', min: 0.01, show: (o) => o.hexSize === 'custom', help: 'The width measured between two opposite flat sides (what a spanner fits).' },
+                { k: 'hexAdd', label: 'Make wider by', type: 'num', unit: 'mm', show: (o) => o.hexSize !== 'custom', help: '0 = exactly the nut\'s width. A little more leaves a lip round the nut; negative makes it smaller.' },
+                { k: 'h', label: 'Height', type: 'num', unit: 'mm', min: 0.001 },
+                { k: 'hexRot', label: 'Turn', type: 'num', unit: '°', help: '0 = two flats facing front and back. 30 = a corner facing front.' }]
+              : [{ k: 'dia', label: 'Diameter', type: 'num', unit: 'mm', min: 0.001 }];
+      const middle = f.shape === 'cylinder' || f.shape === 'cone' || f.shape === 'hex' ? [
+        { k: 'bore', label: 'Hole through middle', type: 'select', options: [['none', 'None'], ...(f.shape === 'hex' && f.hexSize !== 'custom' ? [['auto', 'Fits the bolt for this nut size']] : []), ...Object.keys(CLEARANCE).map((x) => [x, `${x} bolt (Ø${CLEARANCE[x]})`]), ['custom', 'Custom Ø']] },
         { k: 'boreDia', label: 'Hole Ø', type: 'num', unit: 'mm', min: 0.1, show: (o) => o.bore === 'custom' },
         { k: 'nut', label: 'Hex pocket', type: 'select', options: [['none', 'None'], ...Object.keys(NUTS).map((x) => [x, `${x} (${NUTS[x].s} mm across flats)`]), ['custom', 'Custom']], help: 'A hexagon recess down the middle that a nut or a bolt head drops into and cannot turn in.' },
         { k: 'hexFor', label: 'Pocket for', type: 'seg', options: [['nut', 'Nut'], ['head', 'Bolt head']], show: (o) => o.nut && o.nut !== 'none' && o.nut !== 'custom' },
@@ -357,7 +363,7 @@ class App {
   get dirty() { return JSON.stringify(this.doc) !== this.savedJSON || !!this._versionsDirty; }
 
   nextName(type, shape) {
-    const base = type === 'primitive' ? { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere', cone: 'Cone' }[shape] : TYPE_NAMES[type];
+    const base = type === 'primitive' ? { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere', cone: 'Cone', hex: 'Hexagon' }[shape] : TYPE_NAMES[type];
     let n = 1;
     const names = new Set(this.doc.features.map((f) => f.name));
     while (names.has(base + n)) n++;
@@ -1089,7 +1095,7 @@ class App {
         btn('revolve', 'Revolve', () => this.startFeature('revolve'), { disabled: busy }), btn('loft', 'Loft', () => this.startFeature('loft'), { disabled: busy, title: 'Loft between sketches', cmp: true }),
         btn('sweep', 'Sweep', () => this.startFeature('sweep'), { disabled: busy, title: 'Sweep a profile along a path' }),
         btn('import', 'Import', () => this.importFile(), { disabled: busy, title: 'Import a 3MF, STL or STEP file (or drag one onto the window)' }),
-        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy }), btn('cone', 'Cone', () => this.startFeature('primitive', { shape: 'cone' }), { disabled: busy, title: 'Cone — set the bottom and top Ø (0 = point); add a hole or hex nut pocket down the middle' }), btn('pipe', 'Pipe', () => this.startFeature('pipe'), { disabled: busy, title: 'Pipe or elbow — set the outer and inner diameter' })),
+        btn('box', 'Box', () => this.startFeature('primitive', { shape: 'box' }), { disabled: busy }), btn('cylinder', 'Cylinder', () => this.startFeature('primitive', { shape: 'cylinder' }), { disabled: busy }), btn('sphere', 'Sphere', () => this.startFeature('primitive', { shape: 'sphere' }), { disabled: busy }), btn('cone', 'Cone', () => this.startFeature('primitive', { shape: 'cone' }), { disabled: busy, title: 'Cone — set the bottom and top Ø (0 = point); add a hole or hex nut pocket down the middle' }), btn('hex', 'Hexagon', () => this.startFeature('primitive', { shape: 'hex' }), { disabled: busy, title: 'Hexagon — pick a nut size to match it (M2–M12) or type the width across the flats; a bolt hole and a nut pocket can go through the middle' }), btn('pipe', 'Pipe', () => this.startFeature('pipe'), { disabled: busy, title: 'Pipe or elbow — set the outer and inner diameter' })),
       group('Modify', btn('fillet', 'Fillet', () => this.startFeature('fillet'), { disabled: busy, title: `Fillet (${this.keyFor('fillet') || '—'})` }), btn('chamfer', 'Chamfer', () => this.startFeature('chamfer'), { disabled: busy, cmp: true }), btn('shell', 'Shell', () => this.startFeature('shell'), { disabled: busy }),
         btn('holefeat', 'Hole', () => this.startFeature('hole'), { disabled: busy, title: 'Hole: clearance, counterbore, countersink, heat-set insert or tapped (H)' }),
         btn('countersink', 'Countersink', () => this.startFeature('countersink'), { disabled: busy, title: 'Countersink holes you already have, for flat-head screws: click a hole (or a face to do all its holes)' }),
@@ -1353,6 +1359,8 @@ class App {
       f.faces = this.sel.faces.map((i) => this.faceRef(i));
     } else if (type === 'primitive') {
       Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, d1: 30, d2: 10, bore: 'none', nut: 'none', hexFor: 'nut', nutAt: 'bottom', hexExtra: 0.3, hexDepth: 0, position: [0, 0, 0], op: 'join' });
+      // a hexagon starts as an M6-nut-sized piece, 5 mm thick, with the M6 bolt hole through it
+      if (extra.shape === 'hex') Object.assign(f, { hexSize: 'M6', hexW: 10, hexAdd: 0, hexRot: 0, h: 5, bore: 'auto' });
     } else if (type === 'pipe') {
       Object.assign(f, { kind: 'elbow', od: 206, idia: 203, len: 300, angle: 90, radius: 206, segments: 5, len0: 50, len1: 50, lay: 'up', position: [0, 0, 0], op: 'new' });
     } else if (type === 'mirror') {
@@ -1437,7 +1445,7 @@ class App {
 
   renderDialog() {
     const f = this.editFeature(); if (!f) return;
-    const p = this.showPanel(`${this.session.isNew ? 'New ' : 'Edit '}${f.type === 'primitive' ? { box: 'box', cylinder: 'cylinder', sphere: 'sphere', cone: 'cone' }[f.shape] : TYPE_NAMES[f.type].toLowerCase()}`, f.name);
+    const p = this.showPanel(`${this.session.isNew ? 'New ' : 'Edit '}${f.type === 'primitive' ? { box: 'box', cylinder: 'cylinder', sphere: 'sphere', cone: 'cone', hex: 'hexagon' }[f.shape] : TYPE_NAMES[f.type].toLowerCase()}`, f.name);
     const body = el('div', { class: 'form' });
     const key = PICKER_TYPES[f.type];
     const count = key ? pickCount(f, key) : 0;
@@ -1502,6 +1510,7 @@ class App {
     const f = this.editFeature();
     if (f?.type === 'primitive' && r?.ok !== false && r?.info) {
       const i = r.info, bits = [];
+      if (i.solid) bits.push(`${fmt(i.solid.af, 2)} mm across flats (${fmt(i.solid.corners, 2)} across corners)`);
       if (i.bore) bits.push(`hole Ø${fmt(i.bore, 2)}`);
       if (i.hex) bits.push(`hex pocket ${fmt(i.hex.af, 2)} mm across flats × ${fmt(i.hex.depth, 2)} mm deep in the ${i.hex.at}`);
       if (bits.length) s.textContent = `${bits.join(' · ')} — ${s.textContent}`;
