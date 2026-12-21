@@ -1704,6 +1704,7 @@ export function installExtras(App, { host, VERSION }) {
         }
       }
       if (!h || !/corner|midpoint|centre|center|edge|guide|marker|origin|endpoint|quadrant|on line/.test(h.snap || '')) return null;
+      if (h.face != null) return h; // the centre of an opening lies on its own face, whatever is under the pointer
       // a guide point / crossing / guide line in space: draw there even off any face (SketchUp)
       if (/guide/.test(h.snap) && (!p || !this.onFacePlane(h.point, p))) return { ...h, space: true };
       const md = this.vp.meshData;
@@ -1826,8 +1827,11 @@ export function installExtras(App, { host, VERSION }) {
         this.setHint(`${TOOL_HINT.poly} · guides and their crossings snap · Enter or P when done → Push/Pull it · Esc to finish`);
         return;
       }
-      const p0 = this.vp.pick(e, { edges: false, planarOnly: true });
+      let p0 = this.vp.pick(e, { edges: false, planarOnly: true });
       const sn0 = this.drawSnap(e, p0);
+      // a snap that belongs to a face (the centre of a pocket's opening) puts the drawing on that face, not
+      // on the pocket floor or the ground seen through the hole
+      if (sn0?.face != null) p0 = { kind: 'face', index: sn0.face, point: sn0.point };
       const onEdge = sn0 && !sn0.space && /corner|edge|midpoint|centre|center|origin/.test(sn0.snap || '');
       if (tool === 'poly' && (sn0?.space || onEdge || (!p0 && this.vp.rayPlane(e, [0, 0, 0], [0, 0, 1])))) {
         // SketchUp: a line's plane is only known once its second point is — wait for it (a point on an edge

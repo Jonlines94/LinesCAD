@@ -1,5 +1,18 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.16 Backing recess, drawing from pocket centres
+
+- `npm test`: all suites pass, including the new core test "backing recess over a hex pocket;
+  flat-face opening centres; rims stay drawn" (Ø60 cylinder with an M8 bore and M8 head pocket, with
+  and without a Ø20 × 2 recess, exact against the formula to 0.05 mm³; a Ø14 recess is refused; the
+  hex pocket opening centre is found at z = 13; every circle edge is drawn; the Hole tool's M3 nut
+  pocket takes an automatic recess).
+- Browser (Chromium, real mouse): Circle hovering the middle of the hex pocket shows "centre"; the
+  circle is drawn on the top face (z = 15), Ø20 exactly at the centre; Push/Pull of the ring down
+  2 mm removes 321.94 mm³ (ring area × 2); screenshot checked (round recess with its rim drawn
+  round the hex pocket); no page errors.
+- `LinesCAD-0.21.16-portable.exe`: 115811393 bytes, SHA-256 `a1aee60770de1cc5d65acfa8b5491bf15b01256a3ff76031554b407b9806d975`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.14 Cones, centre holes, hex nut pockets
 
 - `npm test`: all suites pass, including the new core test "cone with a centre hole and hex nut

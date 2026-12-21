@@ -1113,5 +1113,28 @@ await test("hexagon: nut-sized solid, auto bolt hole, aligned nut pocket, rotati
   assert.ok(Math.abs(run([hex({ hexAdd: 2 })]).vol - hexA(12) * 5) < 0.01);  // grown across the flats
 });
 
+await test("backing recess over a hex pocket; flat-face opening centres; rims stay drawn", () => {
+  const hexA = (af) => Math.sqrt(3) / 2 * af * af;
+  const cyl = (o) => ({ id: "c", type: "primitive", shape: "cylinder", dia: 60, h: 15, bore: "M8", nut: "M8", nutAt: "top", hexFor: "head", position: [0, 0, 0], op: "join", ...o });
+  const run = (f) => { const r = B.rebuild({ features: f }, { cache: false }); return { r, vol: r.body ? R.measureVolume(r.body) : 0 }; };
+  const base = run([cyl({})]), rec = run([cyl({ capDepth: 2, capDia: 20 })]);
+  // the recess Ø20 × 2 sits at the mouth; the hex pocket keeps its depth below it, so the bore is 2 mm shorter
+  const hk = base.r.results.c.info.hex, full = Math.PI * 900 * 15, bore = Math.PI * 4.5 ** 2;
+  assert.ok(Math.abs(base.vol - (full - hexA(hk.af) * hk.depth - bore * (15 - hk.depth))) < 0.05, String(base.vol));
+  assert.ok(Math.abs(rec.vol - (full - Math.PI * 100 * 2 - hexA(hk.af) * hk.depth - bore * (15 - 2 - hk.depth))) < 0.05, String(rec.vol));
+  assert.deepEqual(rec.r.results.c.info.recess, { dia: 20, depth: 2 });
+  assert.match(run([cyl({ capDepth: 2, capDia: 14 })]).r.results.c.error, /recess/i);   // not wider than the hex corners
+  const md = B.meshBody(rec.r.body);
+  const centres = md.faceInfo.flatMap((f) => f.holes || []);
+  assert.ok(centres.some((c) => Math.hypot(c[0], c[1]) < 1e-4 && Math.abs(c[2] - 13) < 1e-4), JSON.stringify(centres));  // hex pocket opening
+  assert.ok(md.faceInfo.filter((f) => f.planar).every((f) => f.edges.length > 0));       // faces keep their edges
+  assert.ok(md.edgeInfo.filter((e) => e.type === "CIRCLE").every((e) => !e.soft));     // rims drawn, only seams soft
+  // the Hole tool's hex nut pocket takes the same recess (automatic Ø = corners + 2)
+  const box = { id: "b", type: "primitive", shape: "box", w: 30, d: 30, h: 10, position: [0, 0, 0], op: "join" };
+  const hole = (o) => ({ id: "h", type: "hole", kind: "nut", size: "M3", through: true, points: [{ p: [0, 0, 10], n: [0, 0, 1] }], ...o });
+  const h0 = run([box, hole({})]), h1 = run([box, hole({ capDepth: 1.5 })]);
+  assert.ok(h0.vol - h1.vol > 1 && !h1.r.results.h.error, `${h0.vol} ${h1.vol}`);
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log("\nall tests passed");

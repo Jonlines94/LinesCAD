@@ -964,6 +964,8 @@ export class Viewport {
     if (centres.length) { const b0 = bd; bd = 24; for (const c of centres) consider(c, 'centre'); if (!best) bd = b0; }
     const md = this.meshData;
     if (md) for (const e of md.edgeInfo) { if (e.type === 'LINE') consider(e.m, 'midpoint'); if (e.c) consider(e.c, 'centre'); }
+    // centre of an opening in a flat face (hex / square pocket, hole): it belongs to that face
+    if (md) md.faceInfo.forEach((fi, i) => { for (const c of fi.holes || []) consider(c, 'centre', { face: i }); });
     const G = (this._anno?.guides || []).filter((g) => g.id !== '__preview' && g.id !== exclude);
     const gl = G.filter((g) => g.kind === 'line');
     for (const g of G) if (g.kind === 'point') consider(g.p, 'guide point', { guides: [g.id] });

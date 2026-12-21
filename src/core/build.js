@@ -110,6 +110,16 @@ export function hexSpec(f, num, keys = {}) {
   if (!(depth > 0)) throw new Error('Pocket depth must be greater than zero');
   return { af, depth };
 }
+// Backing recess over a hex pocket: Ø (0 / blank = none, 'auto' = the pocket's corner Ø + 2 mm) and depth.
+export function recessSpec(f, num, af) {
+  const n = num || ((v, d) => { const x = typeof v === 'number' ? v : Number(v); return Number.isFinite(x) ? x : d; });
+  const depth = Math.max(0, n(f.capDepth, 0));
+  if (!(depth > 0)) return { dia: 0, depth: 0 };
+  let dia = n(f.capDia, 0);
+  if (!(dia > 0)) dia = af / Math.cos(Math.PI / 6) + 2;
+  if (dia <= af / Math.cos(Math.PI / 6)) throw new Error(`The backing recess must be wider than the hex pocket's corners (Ø${(af / Math.cos(Math.PI / 6)).toFixed(1)}) — leave Ø at 0 for automatic`);
+  return { dia, depth };
+}
 // Resolve a hole feature to diameters/depths. kind: simple | counterbore | countersink | insert | tap
 // ISO metric coarse threads: nominal Ø and pitch
 export const THREAD_SIZES = [
@@ -137,6 +147,7 @@ export function holeSpec(f, num) {
   if (kind === 'nut') {
     const h = hexSpec({ ...f, nut: f.size === 'custom' || !NUTS[f.size] ? 'custom' : f.size }, n);
     out.hexAF = h.af; out.hexDepth = h.depth;
+    const c = recessSpec(f, n, h.af); out.capDia = c.dia; out.capDepth = c.depth;
     if (h.af <= out.dia) throw new Error('The hex pocket must be wider than the hole');
   }
   if (out.dia <= 0) throw new Error('Hole diameter must be greater than zero');
@@ -1644,15 +1655,23 @@ export function createBuilder(R, { oc } = {}) {
         }
         if (f.nut && f.nut !== 'none') {
           const hx = hexSpec(f, num);
-          if (hx.depth >= h) throw new Error(`The hex pocket (${hx.depth.toFixed(1)} mm deep) is as deep as the part — make it taller or the pocket shallower`);
+          // backing recess: a round (or wider) seat at the mouth, so a disc / plate can be glued in over
+          // the nut or bolt head; the hex pocket starts below it
+          const cap = recessSpec(f, num, hx.af);
+          if (hx.depth + cap.depth >= h) throw new Error(`The hex pocket${cap.depth ? ' and backing recess' : ''} (${(hx.depth + cap.depth).toFixed(1)} mm deep) ${cap.depth ? 'are' : 'is'} as deep as the part — make it taller or the pocket shallower`);
           const top = f.nutAt === 'top';
-          const zFace = top ? h : 0, zIn = top ? h - hx.depth : hx.depth;
+          const zFace = top ? h : 0, zIn = top ? h - hx.depth - cap.depth : hx.depth + cap.depth;
           const corner = hx.af / 2 / Math.cos(Math.PI / 6);
           if (isHex) {        // same orientation: it fits when it is narrower across the flats, with some wall left
             if (hx.af > hs.af - 0.8) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit in a ${hs.af.toFixed(1)} mm hexagon — make the hexagon wider than ${(hx.af + 0.8).toFixed(1)} mm across the flats (Size: Custom, or a bigger nut size)`);
           } else if (corner >= Math.min(rAt(zFace), rAt(zIn)) - 1e-6) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit inside the ${top ? 'top' : 'bottom'} — it needs more than Ø${(2 * corner).toFixed(1)} there`);
+          if (cap.depth) {
+            if (isHex ? cap.dia > hs.af - 0.8 : cap.dia / 2 >= Math.min(rAt(zFace), rAt(top ? h - cap.depth : cap.depth)) - 0.4) throw new Error(`A Ø${cap.dia.toFixed(1)} backing recess does not fit in the ${top ? 'top' : 'bottom'} — make it smaller or the part wider`);
+            info.recess = { dia: cap.dia, depth: cap.depth };
+            add(R.makeCylinder(cap.dia / 2, cap.depth + 0.05, [p[0], p[1], p[2] + (top ? h - cap.depth : -0.05)], [0, 0, 1]));
+          }
           info.hex = { af: hx.af, depth: hx.depth, at: top ? 'top' : 'bottom' };
-          const o = [p[0], p[1], p[2] + (top ? h + 0.05 : -0.05)];
+          const o = [p[0], p[1], p[2] + (top ? h - cap.depth + 0.05 : cap.depth - 0.05)];
           const rot = isHex ? num(f.hexRot, 0) * Math.PI / 180 : 0;      // a pocket in a hexagon lines up with its flats
           add(hexPrism(hx.af, hx.depth + 0.05, o, top ? [0, 0, -1] : [0, 0, 1], [Math.cos(rot), Math.sin(rot), 0]));
         }
@@ -1763,7 +1782,8 @@ export function createBuilder(R, { oc } = {}) {
         const depth = f.through ? deep : spec.depth;
         add(R.makeCylinder(spec.dia / 2, depth + 0.05, top, d));
         if (spec.cbDia > spec.dia && spec.cbDepth > 0) add(R.makeCylinder(spec.cbDia / 2, spec.cbDepth + 0.05, top, d));
-        if (spec.hexAF) add(hexPrism(spec.hexAF, spec.hexDepth + 0.05, top, d));
+        if (spec.capDepth) add(R.makeCylinder(spec.capDia / 2, spec.capDepth + 0.05, top, d));
+        if (spec.hexAF) add(hexPrism(spec.hexAF, spec.hexDepth + 0.05, V.add(top, V.mul(d, spec.capDepth)), d));
         if (spec.csDia > spec.dia) {
           const h = (spec.csDia - spec.dia) / 2 / Math.tan((spec.csAngle / 2) * D2R);
           const w1 = R.assembleWire([R.makeCircle(spec.csDia / 2 + 0.05, top, d)]);
@@ -2103,7 +2123,22 @@ export function createBuilder(R, { oc } = {}) {
       let c, area;
       try { [c, area] = centreArea(f); } catch { c = arr(f.center); area = safe(() => R.measureArea(f), 0); }
       const t = f.geomType;
-      return { c, n: faceNormal(f, c), planar: t === 'PLANE', type: t, area };
+      const info = { c, n: faceNormal(f, c), planar: t === 'PLANE', type: t, area };
+      // centres of the openings in a flat face (a hex / square pocket or a hole): something to start a
+      // circle or line from, like SketchUp's centre inference (circles also have their own centre)
+      if (info.planar) {
+        const holes = safe(() => f.clone().innerWires().map((w) => { // innerWires() deletes its face: use a clone
+          let sum = [0, 0, 0], L = 0;
+          for (const e of w.edges) {
+            const l = R.measureLength(e); if (!(l > 0)) continue;
+            for (let k = 0; k < 16; k++) { const q = arr(e.pointAt((k + 0.5) / 16)); sum = V.add(sum, V.mul(q, l / 16)); }
+            L += l;
+          }
+          return L > 0 ? V.mul(sum, 1 / L).map((v) => Math.round(v * 1e6) / 1e6) : null;
+        }).filter(Boolean), []);
+        if (holes.length) info.holes = holes;
+      }
+      return info;
     });
     const fEdges = faces.map((f) => safe(() => f.edges, []));
     const pre = { faces, fEdges, info: faceInfo };

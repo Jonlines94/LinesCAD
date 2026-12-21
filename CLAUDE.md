@@ -238,3 +238,8 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 
 ### v0.21.15 — Hexagon primitive
 - Primitive `shape: 'hex'` {hexSize NUTS key | 'custom', hexW (custom af), hexAdd (added across flats), h, hexRot (° about Z; 0 = flats parallel to X)} — `hexSolidSpec(f)` in build.js → {af, corners, bolt}; kernel `hexPrism(af, h, base, +Z, xdir)`. Shares the cylinder/cone centre options: `bore` (+ 'auto' = CLEARANCE of the nut size; skipped when custom) and the nut pocket (`nut`, `nutAt`, `hexFor`, `hexExtra`, `hexDepth`), the pocket turned with `hexRot` and refused when its af > hexagon af − 0.8. `st.primInfo.solid` {af, corners} → dialog status. UI defaults: M6, h 5, bore 'auto'. Ribbon Create → Hexagon (icon `hex`), palette "Hexagon (nut-sized)". Core test "hexagon: nut-sized solid…".
+
+### v0.21.16 — backing recess, centres of openings
+- `recessSpec(f, num, af)` (build.js): `capDepth` (0 = none) and `capDia` (0 = af/cos30 + 2; must be > the hex corner Ø). Primitive pockets (cylinder / cone / hex) and Hole kind 'nut' cut a cylinder Ø capDia × capDepth at the mouth and start the hex prism capDepth below it (`info.recess`, hole spec `capDia/capDepth`); fit checks against the part's radius / hexagon.
+- meshBody `faceInfo[i].holes`: centres (length-weighted) of each inner wire of a planar face. Use `f.clone().innerWires()` — replicad's `innerWires()` deletes its face (that wiped the face's edge list and hid every rim). `vp.snapPoint` offers them as 'centre' with `face: i`; extras `drawSnap` keeps any snap carrying `face`, and `drawClick` starts the drawing on that face (the click itself may hit the pocket floor).
+- Core test "backing recess over a hex pocket…".

@@ -129,6 +129,8 @@ function featureFields(f) {
         { k: 'hexAF', label: 'Across flats', type: 'num', unit: 'mm', min: 0.1, show: (o) => o.nut === 'custom' },
         { k: 'hexExtra', label: 'Extra clearance', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none' && o.nut !== 'custom', help: 'Added across the flats so a printed pocket takes the nut without forcing it.' },
         { k: 'hexDepth', label: 'Pocket depth', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none', help: '0 = the nut thickness (or bolt head height) + 0.2 mm.' },
+        { k: 'capDepth', label: 'Backing recess', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none', help: 'A wider round seat at the mouth of the pocket, this deep, so a disc or plate can be glued in over the nut or bolt head. 0 = none. The hex pocket starts below it.' },
+        { k: 'capDia', label: 'Recess Ø', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none' && parseFloat(o.capDepth) > 0, help: '0 = automatic (2 mm wider than the hex corners). Make your backing disc about 0.3 mm smaller.' },
       ] : [];
       return [...dims, ...middle, { k: 'position', label: f.shape === 'sphere' ? 'Centre' : 'Base centre', type: 'xyz' }, { k: 'op', label: 'Operation', type: 'seg', options: OPS }];
     }
@@ -186,6 +188,8 @@ function featureFields(f) {
         { k: 'hexAF', label: 'Across flats', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'nut' },
         { k: 'hexExtra', label: 'Extra clearance', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut' && !custom(o), help: 'Added across the flats so a printed pocket takes the nut without forcing it.' },
         { k: 'hexDepth', label: 'Pocket depth', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut', help: '0 = the nut thickness (or bolt head height) + 0.2 mm.' },
+        { k: 'capDepth', label: 'Backing recess', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut', help: 'A wider round seat at the mouth of the pocket, this deep, so a disc or plate can be glued in over the nut or bolt head. 0 = none. The hex pocket starts below it.' },
+        { k: 'capDia', label: 'Recess Ø', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut' && parseFloat(o.capDepth) > 0, help: '0 = automatic (2 mm wider than the hex corners). Make your backing disc about 0.3 mm smaller.' },
       ];
     }
     case 'countersink': {
@@ -1358,7 +1362,7 @@ class App {
       f.thickness = 2;
       f.faces = this.sel.faces.map((i) => this.faceRef(i));
     } else if (type === 'primitive') {
-      Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, d1: 30, d2: 10, bore: 'none', nut: 'none', hexFor: 'nut', nutAt: 'bottom', hexExtra: 0.3, hexDepth: 0, position: [0, 0, 0], op: 'join' });
+      Object.assign(f, { w: 20, d: 20, h: 20, dia: 20, d1: 30, d2: 10, bore: 'none', nut: 'none', hexFor: 'nut', nutAt: 'bottom', hexExtra: 0.3, hexDepth: 0, capDepth: 0, capDia: 0, position: [0, 0, 0], op: 'join' });
       // a hexagon starts as an M6-nut-sized piece, 5 mm thick, with the M6 bolt hole through it
       if (extra.shape === 'hex') Object.assign(f, { hexSize: 'M6', hexW: 10, hexAdd: 0, hexRot: 0, h: 5, bore: 'auto' });
     } else if (type === 'pipe') {
@@ -1384,7 +1388,7 @@ class App {
       f.op = 'join';
     } else if (type === 'hole') {
       if (!hasBody) { this.toast('Create a body first'); return; }
-      Object.assign(f, { kind: extra.kind || 'simple', size: 'M3', dia: 3.4, depth: 10, through: true, cbDia: 6, cbDepth: 3, csDia: 6.5, hexFor: 'nut', hexAF: 5.8, hexExtra: 0.3, hexDepth: 0 });
+      Object.assign(f, { kind: extra.kind || 'simple', size: 'M3', dia: 3.4, depth: 10, through: true, cbDia: 6, cbDepth: 3, csDia: 6.5, hexFor: 'nut', hexAF: 5.8, hexExtra: 0.3, hexDepth: 0, capDepth: 0, capDia: 0 });
       f.points = this.sel.faces.filter((i) => md.faceInfo[i].planar).map((i) => ({ p: md.faceInfo[i].c, n: md.faceInfo[i].n }));
     } else if (type === 'countersink') {
       if (!hasBody) { this.toast('Create a part with a hole first'); return; }
@@ -1513,6 +1517,7 @@ class App {
       if (i.solid) bits.push(`${fmt(i.solid.af, 2)} mm across flats (${fmt(i.solid.corners, 2)} across corners)`);
       if (i.bore) bits.push(`hole Ø${fmt(i.bore, 2)}`);
       if (i.hex) bits.push(`hex pocket ${fmt(i.hex.af, 2)} mm across flats × ${fmt(i.hex.depth, 2)} mm deep in the ${i.hex.at}`);
+      if (i.recess) bits.push(`backing recess Ø${fmt(i.recess.dia, 2)} × ${fmt(i.recess.depth, 2)} mm`);
       if (bits.length) s.textContent = `${bits.join(' · ')} — ${s.textContent}`;
     }
     if (f?.type === 'joint' && r?.ok !== false && r?.info) s.textContent = `${{ rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider' }[r.info.kind]} joint: body ${r.info.moving + 1} on body ${r.info.fixed + 1} — ${s.textContent}`;
@@ -1528,7 +1533,7 @@ class App {
     if (f?.type === 'hole' && r?.ok !== false) {
       try {
         const h = holeSpec(f, (v, d) => { const x = N(v, NaN); return Number.isFinite(x) ? x : d; });
-        s.textContent = `Ø ${fmt(h.dia, 2)} ${f.through && h.kind !== 'insert' ? 'through' : `× ${fmt(h.depth, 2)} deep`}${h.cbDia ? ` · counterbore Ø ${fmt(h.cbDia, 2)} × ${fmt(h.cbDepth, 2)}` : ''}${h.csDia ? ` · countersink Ø ${fmt(h.csDia, 2)}` : ''}${h.hexAF ? ` · hex pocket ${fmt(h.hexAF, 2)} mm across flats × ${fmt(h.hexDepth, 2)} deep` : ''} — ${s.textContent}`;
+        s.textContent = `Ø ${fmt(h.dia, 2)} ${f.through && h.kind !== 'insert' ? 'through' : `× ${fmt(h.depth, 2)} deep`}${h.cbDia ? ` · counterbore Ø ${fmt(h.cbDia, 2)} × ${fmt(h.cbDepth, 2)}` : ''}${h.csDia ? ` · countersink Ø ${fmt(h.csDia, 2)}` : ''}${h.hexAF ? ` · hex pocket ${fmt(h.hexAF, 2)} mm across flats × ${fmt(h.hexDepth, 2)} deep` : ''}${h.capDepth ? ` · backing recess Ø${fmt(h.capDia, 2)} × ${fmt(h.capDepth, 2)}` : ''} — ${s.textContent}`;
       } catch { /* shown by the kernel */ }
     }
   }

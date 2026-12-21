@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.21.16 — backing recess over a nut / bolt-head pocket, drawing from pocket centres
+
+- **Backing recess**: every hex pocket (Cylinder, Cone, Hexagon, and Hole → Hex nut / bolt head
+  pocket) has a "Backing recess" depth and "Recess Ø". It cuts a round step at the mouth of the
+  pocket so a disc or plate can be glued in over the nut or bolt head. The hex pocket starts below
+  the recess, so it keeps its full depth. Recess Ø 0 = automatic: 2 mm wider than the hexagon's
+  corners. Make the disc about 0.3 mm smaller than the recess. Reopen the feature later to add or
+  change it. The dialog says if the recess is not wider than the hexagon or does not fit the part.
+- **Drawing from the middle of an opening**: Circle, Rectangle and Line now snap to the centre of a
+  hex or square pocket (or any hole) in a flat face ("centre"). The drawing goes on the face around
+  the pocket, not the pocket floor or the ground. So you can also do it the SketchUp way: draw a
+  circle from the pocket centre, then Push/Pull the ring down.
+
 ## 0.21.15 — Hexagon tool
 
 - **Hexagon** (Create → Hexagon, or "Hexagon (nut-sized)" in the command palette): a solid hexagon
