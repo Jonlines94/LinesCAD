@@ -1656,11 +1656,11 @@ export function createBuilder(R, { oc } = {}) {
         if (f.nut && f.nut !== 'none') {
           const hx = hexSpec(f, num);
           // backing recess: a round (or wider) seat at the mouth, so a disc / plate can be glued in over
-          // the nut or bolt head; the hex pocket starts below it
-          const cap = recessSpec(f, num, hx.af);
-          if (hx.depth + cap.depth >= h) throw new Error(`The hex pocket${cap.depth ? ' and backing recess' : ''} (${(hx.depth + cap.depth).toFixed(1)} mm deep) ${cap.depth ? 'are' : 'is'} as deep as the part — make it taller or the pocket shallower`);
+          // the nut or bolt head. Both are measured from the surface: the recess does not move the pocket
+          const cap = recessSpec(f, num, hx.af), deep = Math.max(hx.depth, cap.depth);
+          if (deep >= h) throw new Error(`The ${hx.depth >= cap.depth ? 'hex pocket' : 'backing recess'} (${deep.toFixed(1)} mm deep) is as deep as the part — make it taller or the pocket shallower`);
           const top = f.nutAt === 'top';
-          const zFace = top ? h : 0, zIn = top ? h - hx.depth - cap.depth : hx.depth + cap.depth;
+          const zFace = top ? h : 0, zIn = top ? h - hx.depth : hx.depth;
           const corner = hx.af / 2 / Math.cos(Math.PI / 6);
           if (isHex) {        // same orientation: it fits when it is narrower across the flats, with some wall left
             if (hx.af > hs.af - 0.8) throw new Error(`A ${hx.af.toFixed(1)} mm hex pocket does not fit in a ${hs.af.toFixed(1)} mm hexagon — make the hexagon wider than ${(hx.af + 0.8).toFixed(1)} mm across the flats (Size: Custom, or a bigger nut size)`);
@@ -1671,7 +1671,7 @@ export function createBuilder(R, { oc } = {}) {
             add(R.makeCylinder(cap.dia / 2, cap.depth + 0.05, [p[0], p[1], p[2] + (top ? h - cap.depth : -0.05)], [0, 0, 1]));
           }
           info.hex = { af: hx.af, depth: hx.depth, at: top ? 'top' : 'bottom' };
-          const o = [p[0], p[1], p[2] + (top ? h - cap.depth + 0.05 : cap.depth - 0.05)];
+          const o = [p[0], p[1], p[2] + (top ? h + 0.05 : -0.05)];
           const rot = isHex ? num(f.hexRot, 0) * Math.PI / 180 : 0;      // a pocket in a hexagon lines up with its flats
           add(hexPrism(hx.af, hx.depth + 0.05, o, top ? [0, 0, -1] : [0, 0, 1], [Math.cos(rot), Math.sin(rot), 0]));
         }
@@ -1783,7 +1783,7 @@ export function createBuilder(R, { oc } = {}) {
         add(R.makeCylinder(spec.dia / 2, depth + 0.05, top, d));
         if (spec.cbDia > spec.dia && spec.cbDepth > 0) add(R.makeCylinder(spec.cbDia / 2, spec.cbDepth + 0.05, top, d));
         if (spec.capDepth) add(R.makeCylinder(spec.capDia / 2, spec.capDepth + 0.05, top, d));
-        if (spec.hexAF) add(hexPrism(spec.hexAF, spec.hexDepth + 0.05, V.add(top, V.mul(d, spec.capDepth)), d));
+        if (spec.hexAF) add(hexPrism(spec.hexAF, spec.hexDepth + 0.05, top, d));   // from the surface, like the recess
         if (spec.csDia > spec.dia) {
           const h = (spec.csDia - spec.dia) / 2 / Math.tan((spec.csAngle / 2) * D2R);
           const w1 = R.assembleWire([R.makeCircle(spec.csDia / 2 + 0.05, top, d)]);

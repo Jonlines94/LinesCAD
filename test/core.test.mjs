@@ -1118,10 +1118,13 @@ await test("backing recess over a hex pocket; flat-face opening centres; rims st
   const cyl = (o) => ({ id: "c", type: "primitive", shape: "cylinder", dia: 60, h: 15, bore: "M8", nut: "M8", nutAt: "top", hexFor: "head", position: [0, 0, 0], op: "join", ...o });
   const run = (f) => { const r = B.rebuild({ features: f }, { cache: false }); return { r, vol: r.body ? R.measureVolume(r.body) : 0 }; };
   const base = run([cyl({})]), rec = run([cyl({ capDepth: 2, capDia: 20 })]);
-  // the recess Ø20 × 2 sits at the mouth; the hex pocket keeps its depth below it, so the bore is 2 mm shorter
-  const hk = base.r.results.c.info.hex, full = Math.PI * 900 * 15, bore = Math.PI * 4.5 ** 2;
+    const hk = base.r.results.c.info.hex, full = Math.PI * 900 * 15, bore = Math.PI * 4.5 ** 2;
   assert.ok(Math.abs(base.vol - (full - hexA(hk.af) * hk.depth - bore * (15 - hk.depth))) < 0.05, String(base.vol));
-  assert.ok(Math.abs(rec.vol - (full - Math.PI * 100 * 2 - hexA(hk.af) * hk.depth - bore * (15 - 2 - hk.depth))) < 0.05, String(rec.vol));
+  // both measured from the top: the recess takes the first 2 mm, the hex pocket and the bore are not moved
+  assert.ok(Math.abs(rec.vol - (full - Math.PI * 100 * 2 - hexA(hk.af) * (hk.depth - 2) - bore * (15 - hk.depth))) < 0.05, String(rec.vol));
+  assert.deepEqual(rec.r.results.c.info.hex, base.r.results.c.info.hex);
+  const deep = run([cyl({ capDepth: 8, capDia: 20 })]);                                // recess deeper than the pocket swallows it
+  assert.ok(Math.abs(deep.vol - (full - Math.PI * 100 * 8 - bore * 7)) < 0.05, String(deep.vol));
   assert.deepEqual(rec.r.results.c.info.recess, { dia: 20, depth: 2 });
   assert.match(run([cyl({ capDepth: 2, capDia: 14 })]).r.results.c.error, /recess/i);   // not wider than the hex corners
   const md = B.meshBody(rec.r.body);

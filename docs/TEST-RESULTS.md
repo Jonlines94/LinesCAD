@@ -1,5 +1,16 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.17 Backing recess measured from the surface
+
+- `npm test`: all suites pass; the recess test now checks that the hex pocket and bore are unchanged
+  by a Ø20 × 2 recess (exact to 0.05 mm³), and that an 8 mm recess deeper than the pocket swallows it.
+- Browser (Chromium): the cone from the bug report (Ø20 → Ø24.5 × 15.5, Ø5 hole, M3 nut pocket
+  9 mm deep in the top, 3 mm recess, automatic Ø8.70): the hex pocket stays 9 mm deep from the top
+  face with and without the recess; the recess removes the expected ring volume (90.83 mm³ from the
+  display mesh vs 90.94 exact); Y-section screenshot shows a 3 mm round seat at the top with the hex
+  pocket running 9 mm from the face, then the Ø5 hole; no page errors.
+- `LinesCAD-0.21.17-portable.exe`: 115810321 bytes, SHA-256 `4d64b83c8c937f29d384888067144a7f1bc4911f52c15937807e2963629a8e6f`; the packaged app contains the change. **Not run on Windows.**
+
 ## 0.21.16 Backing recess, drawing from pocket centres
 
 - `npm test`: all suites pass, including the new core test "backing recess over a hex pocket;

@@ -129,7 +129,7 @@ function featureFields(f) {
         { k: 'hexAF', label: 'Across flats', type: 'num', unit: 'mm', min: 0.1, show: (o) => o.nut === 'custom' },
         { k: 'hexExtra', label: 'Extra clearance', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none' && o.nut !== 'custom', help: 'Added across the flats so a printed pocket takes the nut without forcing it.' },
         { k: 'hexDepth', label: 'Pocket depth', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none', help: '0 = the nut thickness (or bolt head height) + 0.2 mm.' },
-        { k: 'capDepth', label: 'Backing recess', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none', help: 'A wider round seat at the mouth of the pocket, this deep, so a disc or plate can be glued in over the nut or bolt head. 0 = none. The hex pocket starts below it.' },
+        { k: 'capDepth', label: 'Backing recess', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none', help: 'A wider round seat at the mouth of the pocket, this deep, so a disc or plate can be glued in over the nut or bolt head. 0 = none. Measured from the surface, like the pocket depth — it does not move the pocket.' },
         { k: 'capDia', label: 'Recess Ø', type: 'num', unit: 'mm', min: 0, show: (o) => o.nut && o.nut !== 'none' && parseFloat(o.capDepth) > 0, help: '0 = automatic (2 mm wider than the hex corners). Make your backing disc about 0.3 mm smaller.' },
       ] : [];
       return [...dims, ...middle, { k: 'position', label: f.shape === 'sphere' ? 'Centre' : 'Base centre', type: 'xyz' }, { k: 'op', label: 'Operation', type: 'seg', options: OPS }];
@@ -188,7 +188,7 @@ function featureFields(f) {
         { k: 'hexAF', label: 'Across flats', type: 'num', unit: 'mm', min: 0.1, show: (o) => custom(o) && o.kind === 'nut' },
         { k: 'hexExtra', label: 'Extra clearance', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut' && !custom(o), help: 'Added across the flats so a printed pocket takes the nut without forcing it.' },
         { k: 'hexDepth', label: 'Pocket depth', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut', help: '0 = the nut thickness (or bolt head height) + 0.2 mm.' },
-        { k: 'capDepth', label: 'Backing recess', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut', help: 'A wider round seat at the mouth of the pocket, this deep, so a disc or plate can be glued in over the nut or bolt head. 0 = none. The hex pocket starts below it.' },
+        { k: 'capDepth', label: 'Backing recess', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut', help: 'A wider round seat at the mouth of the pocket, this deep, so a disc or plate can be glued in over the nut or bolt head. 0 = none. Measured from the surface, like the pocket depth — it does not move the pocket.' },
         { k: 'capDia', label: 'Recess Ø', type: 'num', unit: 'mm', min: 0, show: (o) => o.kind === 'nut' && parseFloat(o.capDepth) > 0, help: '0 = automatic (2 mm wider than the hex corners). Make your backing disc about 0.3 mm smaller.' },
       ];
     }

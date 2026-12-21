@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.21.17 — backing recess no longer pushes the pocket down
+
+- The backing recess and the hex pocket are now both measured **from the surface**. A 9 mm pocket
+  with a 3 mm recess is a round seat 3 mm deep and a hex pocket that still goes 9 mm in from the
+  face. In 0.21.16 the recess pushed the whole pocket 3 mm deeper. Nothing else moves when you
+  change the recess. A recess deeper than the pocket simply takes the pocket's place.
+
 ## 0.21.16 — backing recess over a nut / bolt-head pocket, drawing from pocket centres
 
 - **Backing recess**: every hex pocket (Cylinder, Cone, Hexagon, and Hole → Hex nut / bolt head
