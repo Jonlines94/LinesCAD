@@ -1,5 +1,24 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.18 Ten new circuit parts
+
+- `npm test`: all suites pass. New electronics checks: 2N3906 high-side switch saturates (Ic 19.0 mA,
+  V EB 0.73 V); P-channel MOSFET on with the gate low, off with gate = source; LDR divider 0.19 /
+  2.50 / 4.81 V at 0.1 / 10 / 1000 lux; NTC 10k B3950 33.6 kΩ at 0 °C and 3.59 kΩ at 50 °C;
+  fuse holds 0.5 A on a 1 A rating, blows on a 5 A fault (DC and after a few ms in real time) and
+  clears when replaced; LM7805 4.995 V from 12 V into 100 Ω (350 mW heat), dropout at 6 V in
+  (4.00 V out + warning), current limit on 1 Ω, LM7812 12 V; LM358 non-inverting ×2 gives 2.0000 V
+  from 1 V and saturates at 7.48 V on 9 V; LDR + op-amp light switch low in the dark, high in the
+  light; 50 Hz 12 V peak through a DB107 into 1000 µF and 1 kΩ gives 10.24 V DC; square / triangle /
+  sine-with-offset waveforms; SPDT routes COM to A then B; SPICE export (SIN source, PNP / PMOS
+  models, bridge as four diodes).
+- Browser (Chromium): a sheet using all ten parts in four small circuits simulated with no errors,
+  in both the realistic and schematic looks (screenshots checked). Clicking the SPDT moved the lamp
+  current from 313 mA to zero; a 5 Ω load blew the 500 mA fuse (regulator output 0 V) and clicking
+  the fuse replaced it (4.995 V again). The properties panel of every new part opens with its own
+  settings and readings; no page errors.
+- `LinesCAD-0.21.18-portable.exe`: 115817133 bytes, SHA-256 `4ee58493c16f36a6e9ad710969a23d1367ba47cb112d0163a870f604c739b2e9`; the packaged app contains the new parts. **Not run on Windows.**
+
 ## 0.21.17 Backing recess measured from the surface
 
 - `npm test`: all suites pass; the recess test now checks that the hex pocket and bore are unchanged

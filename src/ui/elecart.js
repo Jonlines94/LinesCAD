@@ -329,6 +329,49 @@ export function partArt(p, { r = null, lib = false, pressed = false, T } = {}) {
       return `<path d="M-30 0H-14 M10 -30V-14 M10 30V14" stroke="#b9bec4" stroke-width="1.6" fill="none"/><path d="M-14 -14h28v22a14 9 0 0 1 -28 0z" fill="#1c1e21"/>${shine(-12, -13, 24, 2)}
         ${txt(0, -3, p.value, 6, '#d5d9de')}${txt(-9, 6, 'B', 5.5, '#8a929b')}${txt(9, -6, 'C', 5.5, '#8a929b')}${txt(9, 12, 'E', 5.5, '#8a929b')}`;
     }
+    case 'pnp':
+      return `<path d="M-30 0H-14 M10 -30V-14 M10 30V14" stroke="#b9bec4" stroke-width="1.6" fill="none"/><path d="M-14 -14h28v22a14 9 0 0 1 -28 0z" fill="#1c1e21"/>${shine(-12, -13, 24, 2)}
+        ${txt(0, -3, p.value, 6, '#d5d9de')}${txt(-9, 6, 'B', 5.5, '#8a929b')}${txt(9, -6, 'E', 5.5, '#8a929b')}${txt(9, 12, 'C', 5.5, '#8a929b')}`;
+    case 'pmos':
+      if (p.value === 'IRLML6402') return `<path d="M-30 0H-8 M10 -30V-8 M10 30V8" stroke="#b9bec4" stroke-width="1.6" fill="none"/><rect x="-10" y="-8" width="22" height="16" rx="1.5" fill="#1c1e21"/>${shine(-9, -7, 20, 1.5)}${txt(1, 2, '6402', 5, '#d5d9de')}`;
+      return `<path d="M-30 0H-12 M10 -30V-18 M10 30V18" stroke="#b9bec4" stroke-width="1.8" fill="none"/><rect x="-14" y="-24" width="28" height="10" rx="1" fill="#c3c9d0" stroke="#8a929b"/><circle cy="-19" r="3" fill="#6d757e"/>
+        <rect x="-14" y="-14" width="28" height="32" rx="1.5" fill="#1c1e21"/>${txt(0, 0, p.value, 5, '#d5d9de')}${txt(0, 12, 'P-ch', 5, '#8a929b')}`;
+    case 'bridge':
+      return `<path d="M-30 0H-12 M30 0H12 M0 -30V-12 M0 30V12" stroke="#b9bec4" stroke-width="1.6" fill="none"/><rect x="-13" y="-13" width="26" height="26" rx="2" fill="#1c1e21"/>${shine(-12, -12, 24, 2)}
+        ${txt(0, 2, p.value, 5.5, '#d5d9de')}${txt(-8, -5, '~', 6, '#8a929b')}${txt(8, -5, '~', 6, '#8a929b')}${txt(0, -6, '+', 6, '#e0a526')}${txt(0, 10, '−', 6, '#8a929b')}`;
+    case 'reg': {
+      const hot = r && !lib ? Math.max(0, Math.min(1, (r.p || 0) / 1.5)) : 0;
+      return `<path d="M-30 0H-10 M30 0H10 M0 30V14" stroke="#b9bec4" stroke-width="1.8" fill="none"/><path d="M-10 0V14 M10 0V14" stroke="#b9bec4" stroke-width="1.8"/>
+        <rect x="-14" y="-30" width="28" height="16" rx="1" fill="#c3c9d0" stroke="#8a929b"/><circle cy="-23" r="3.2" fill="#6d757e"/><rect x="-14" y="-14" width="28" height="20" rx="1.5" fill="${hot > 0.3 ? `rgb(${60 + hot * 120},30,28)` : '#1c1e21'}"/>
+        ${txt(0, -5, p.value.replace(/^LM/, ''), 5.5, '#d5d9de')}${txt(0, 3, 'I G O', 4.5, '#8a929b')}${hot > 0.5 ? txt(0, -34, 'hot!', 6, '#d93a37') : ''}`;
+    }
+    case 'opamp':
+      // DIP-8 seen from above, legs out to the symbol's pins
+      return `<path d="M-30 -10H-14 M-30 10H-14 M30 0H14 M0 -30V-14 M0 30V14" stroke="#c3c9d0" stroke-width="2"/><rect x="-14" y="-14" width="28" height="28" rx="2" fill="#1b1d20"/>${shine(-13, -13, 26, 1.5)}
+        <path d="M-5 -14a5 5 0 0 0 10 0" fill="#0d0e10"/>${txt(0, 2, p.value, 5.5, '#d5d9de')}${txt(-9, -7, '−', 6, '#8a929b')}${txt(-9, 11, '+', 6, '#8a929b')}${r && !lib && r.sat ? txt(0, 24, `sat ${r.sat}`, 5.5, '#e0a526') : ''}`;
+    case 'ldr': {
+      const lx = Math.max(0, Math.min(1, Math.log10(Math.max(0.1, +(p.lux ?? 100)) * 10) / 6));
+      return `${lead(-30, -12)}${lead(12, 30)}<circle r="12" fill="#c9a56a" stroke="#8a6f43" stroke-width="0.8"/><circle r="10" fill="#e9d9b5"/><path d="M-7 -6H5V-3H-5V0H5V3H-5V6H7" stroke="#b2452b" stroke-width="1.3" fill="none"/>
+        <circle r="10" fill="#fff6c8" opacity="${(lx * 0.5).toFixed(2)}"/>${lib ? '' : txt(0, -16, `${p.lux ?? 100} lx`, 6, '#8a929b')}`;
+    }
+    case 'ntc':
+      return `${lead(-30, -6)}${lead(6, 30)}<circle r="7.5" fill="#2d5b8e" stroke="#1f3e61" stroke-width="0.6"/>${shine(-5, -5.5, 8, 2, 1)}${txt(0, 2.4, '103', 5, '#e8eef4')}${lib ? '' : txt(0, -12, `${p.temp ?? 25} °C`, 6, '#8a929b')}`;
+    case 'fuse': {
+      const bl = r?.blown && !lib;
+      return `${lead(-30, -16)}${lead(16, 30)}<rect x="-16" y="-5" width="5" height="10" rx="1" fill="#c9ced4" stroke="#8a929b" stroke-width="0.6"/><rect x="11" y="-5" width="5" height="10" rx="1" fill="#c9ced4" stroke="#8a929b" stroke-width="0.6"/>
+        <rect x="-11" y="-4" width="22" height="8" fill="#eef3f7" opacity="0.75" stroke="#b9c3cc" stroke-width="0.5"/>${bl ? '<path d="M-11 0H-3 M3 0H11" stroke="#555" stroke-width="0.8"/><rect x="-6" y="-3.5" width="12" height="7" fill="#5c5650" opacity="0.6"/>' : '<path d="M-11 0H11" stroke="#8a929b" stroke-width="0.7"/>'}${shine(-10, -3.5, 20, 1.5, 0.5)}
+        ${txt(0, -9, `${p.value}A`, 6, '#8a929b')}`;
+    }
+    case 'siggen': {
+      const w = p.wave === 'square' ? 'M-10 4V-4H-2V4H6V-4H10' : p.wave === 'triangle' ? 'M-10 3L-5 -4 0 3 5 -4 10 3' : 'M-10 0C-7 -8 -3 -8 0 0S7 8 10 0';
+      return `${vlead(0, -30, -20)}${vlead(0, 20, 30)}<rect x="-20" y="-20" width="40" height="40" rx="3" fill="#2f3439" stroke="#1d2125"/><rect x="-16" y="-16" width="32" height="16" rx="1.5" fill="#10161a"/><path d="${w}" transform="translate(0 -8)" stroke="#5ee0ff" stroke-width="1.2" fill="none"/>
+        <circle cx="-9" cy="9" r="4" fill="#5d646c"/><circle cx="2" cy="10" r="2.5" fill="#d23b35"/><circle cx="11" cy="10" r="2.5" fill="#1a1a1a" stroke="#666" stroke-width="0.5"/>${lib ? '' : txt(0, 30, `${p.freq ?? 1} Hz`, 6, '#8a929b')}`;
+    }
+    case 'spdt': {
+      const b = !!p.on;
+      return `${lead(-30, -12)}<path d="M12 -10H30 M12 10H30" stroke="#b9bec4" stroke-width="1.6"/><rect x="-12" y="-14" width="26" height="28" rx="2" fill="#c7ccd2" stroke="#8a929b"/><rect x="-6" y="-9" width="14" height="18" rx="1" fill="#26292d"/>
+        <rect x="-4" y="${b ? 0 : -8}" width="10" height="8" rx="1" fill="#eef0f2"/>${txt(14, -13, 'A', 5.5, '#8a929b')}${txt(14, 20, 'B', 5.5, '#8a929b')}`;
+    }
     case 'nmos':
       return `<path d="M-30 0H-12 M10 -30V-18 M10 30V18" stroke="#b9bec4" stroke-width="1.8" fill="none"/><rect x="-14" y="-24" width="28" height="10" rx="1" fill="#c3c9d0" stroke="#8a929b"/><circle cy="-19" r="3" fill="#6d757e"/>
         <rect x="-14" y="-14" width="28" height="32" rx="1.5" fill="#1c1e21"/>${txt(0, 0, p.value, 5.5, '#d5d9de')}${txt(0, 12, 'G D S', 5, '#8a929b')}`;

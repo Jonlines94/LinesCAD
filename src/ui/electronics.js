@@ -12,7 +12,7 @@ import {
 } from './netmodel.js';
 import {
   parseSI, fmtSI, LED_COL, MODELS, BATTERIES, PARTS, partPins, rotP, pinPos, key, onSeg, netlist, operatingPoint, LiveSim,
-  circuitIssues, spiceNetlist, nearestE, batteryLife,
+  circuitIssues, spiceNetlist, nearestE, batteryLife, REGS, OPAMPS, BRIDGES, WAVES, LUX, ldrR, ntcR,
 } from './circmodel.js';
 import { installLab } from './labui.js';
 import { installPower } from './powerui.js';
@@ -39,6 +39,7 @@ const VLAN_COL = ['#5c6b7e', '#2f80ed', '#2e9d6e', '#d9822b', '#9b59b6', '#d24a4
 const DEV_W = 96, DEV_H = 74;
 
 // ================================================================ workspace UI
+const fmtLux = (l) => `${+l >= 1000 ? `${+l / 1000}k` : +l} lx`;
 export class Electronics {
   constructor(app, mount) {
     this.app = app;
@@ -406,6 +407,17 @@ export class Electronics {
           ${lead(-30, -8)}<path d="M-8 -9V9L8 0Z" ${s} fill="${lit > 0.02 ? c : lib ? 'none' : (T?.bg || 'none')}"/><path d="M8 -9V9" ${s}/>${lead(8, 30)}
           <path d="M1 -12l6 -7 M5 -19h2v2 M6 -9l6 -7 M10 -16h2v2" ${s} stroke-width="1.4"/>${burnt ? txt(0, 26, '✕ burnt', 9, 'middle', '#d93a37') : ''}`;
       }
+      case 'pnp': return `${lead(-30, -6)}<circle cx="2" cy="0" r="17" ${s} stroke-width="1.5"/><path d="M-6 -11V11 M-6 -5L10 -15V-30 M-6 5L10 15V30" ${s}/><path d="M-6 -5l7 -1 -3 5z" fill="${col}" stroke="none"/>`;
+      case 'pmos': return `${lead(-30, -10)}<circle cx="2" cy="0" r="18" ${s} stroke-width="1.5"/><path d="M-10 -10V10 M-5 -12V-6 M-5 -3V3 M-5 6V12 M-5 -9H10V-30 M-5 9H10V30 M-5 0H10V-9" ${s}/><path d="M4 0l-6 -3v6z" fill="${col}" stroke="none"/>`;
+      case 'bridge': return `<path d="M-30 0H-14 M30 0H14 M0 -30V-14 M0 30V14" ${s}/><path d="M0 -14L14 0 0 14 -14 0Z" ${s} stroke-width="1.5"/>
+          ${[[-7, -7, 45], [7, -7, 135], [-7, 7, -45], [7, 7, -135]].map(([x, y, a]) => `<g transform="translate(${x} ${y}) rotate(${a})"><path d="M-3 -3.5V3.5L3 0Z" fill="${col}" stroke="none"/><path d="M3 -3.5V3.5" ${s} stroke-width="1.4"/></g>`).join('')}${lib ? '' : txt(8, -18, '+', 10) + txt(8, 26, '−', 10)}`;
+      case 'reg': return `<path d="M-30 0H-20 M30 0H20 M0 30V14" ${s}/><rect x="-20" y="-14" width="40" height="28" rx="2" ${s} fill="${lib ? 'none' : (T?.card || 'none')}"/>${lib ? '' : txt(0, -1, p.value.replace(/^LM/, ''), 8) + txt(-12, 10, 'in', 6.5, 'middle') + txt(12, 10, 'out', 6.5, 'middle')}`;
+      case 'opamp': return `<path d="M-30 -10H-16 M-30 10H-16 M30 0H18 M0 -30V-9 M0 30V9" ${s}/><path d="M-16 -20V20L18 0Z" ${s} fill="${lib ? 'none' : (T?.card || 'none')}"/>${txt(-11, -6.5, '−', 10)}${txt(-11, 13.5, '+', 10)}`;
+      case 'ldr': return `${lead(-30, -14)}<circle r="15" ${s} stroke-width="1.4"/><rect x="-11" y="-5" width="22" height="10" ${s}/>${lead(14, 30)}<path d="M-14 -26l7 7 M-11 -19h4v-4 M-4 -28l7 7 M-1 -21h4v-4" ${s} stroke-width="1.4"/>`;
+      case 'ntc': return `${lead(-30, -12)}<rect x="-12" y="-6" width="24" height="12" ${s}/>${lead(12, 30)}<path d="M-14 12L14 -12H20" ${s} stroke-width="1.4"/>${lib ? '' : txt(-14, 20, '−t°', 8, 'middle')}`;
+      case 'fuse': { const bl = r?.blown && !lib; return `${lead(-30, -12)}<rect x="-12" y="-5" width="24" height="10" rx="2" ${s}/>${lead(12, 30)}${bl ? `<path d="M-12 0H-3 M3 0H12 M-3 0l2 -3 M3 0l-2 3" ${s} stroke="#d93a37"/>${txt(0, 20, '✕ blown', 9, 'middle', '#d93a37')}` : `<path d="M-12 0H12" ${s} stroke-width="1.2"/>`}`; }
+      case 'siggen': return `<path d="M0 -30V-14 M0 14V30" ${s}/><circle r="14" ${s}/><path d="${p.wave === 'square' ? 'M-8 4V-4H0V4H8V-4' : p.wave === 'triangle' ? 'M-9 3L-4.5 -4 0 3 4.5 -4 9 3' : 'M-9 0C-6 -9 -3 -9 0 0S6 9 9 0'}" ${s} stroke-width="1.5"/>${txt(-9, -17, '+', 10)}`;
+      case 'spdt': { const b = !!p.on; return `${lead(-30, -12)}<circle cx="-12" r="2.5" ${s}/><circle cx="12" cy="-10" r="2.5" ${s}/><circle cx="12" cy="10" r="2.5" ${s}/><path d="M12 -10H30 M12 10H30" ${s}/><path d="${b ? 'M-10 1L11 9' : 'M-10 -1L11 -9'}" ${s}/>${lib ? '' : txt(20, -14, 'A', 7) + txt(20, 20, 'B', 7)}`; }
       case 'npn': return `${lead(-30, -6)}<circle cx="2" cy="0" r="17" ${s} stroke-width="1.5"/><path d="M-6 -11V11 M-6 -5L10 -15V-30 M-6 5L10 15V30" ${s}/><path d="M10 15l-7 -1 3 -5z" fill="${col}" stroke="none"/>`;
       case 'battery': return `<path d="M0 -30V-5 M0 5V30 M-14 -5H14 M-7 5H7" ${s}/><path d="M-7 5H7" ${s} stroke-width="4"/>${txt(-14, -12, '+', 12)}`;
       case 'vcc': return `<path d="M0 10V-6 M-10 -6H10" ${s}/>${lib ? '' : txt(0, -11, `${p.value} V`, 10)}`;
@@ -481,7 +493,7 @@ export class Electronics {
       const pp = partPins(p);
       const ys = pp.map((q) => rotP(q, p.rot || 0)[1]), xs = pp.map((q) => rotP(q, p.rot || 0)[0]);
       const vertical = (p.rot || 0) % 2 === 1;
-      const flat = !vertical && !['npn', 'nmos', 'battery', 'vcc', 'ground', 'ic', 'header', 'timer', 'relay', 'scope'].includes(p.type);
+      const flat = !vertical && !['npn', 'nmos', 'pnp', 'pmos', 'siggen', 'opamp', 'bridge', 'battery', 'vcc', 'ground', 'ic', 'header', 'timer', 'relay', 'scope'].includes(p.type);
       // label placement: above for horizontal parts, to the right for vertical ones
       const boxed = p.type === 'ic' || p.type === 'timer' || p.type === 'relay';
       const lx = flat ? p.x : p.x + (boxed ? 0 : Math.max(...xs, 0) + 18), ly = flat ? p.y - (real ? 24 : 20) : boxed ? p.y + Math.min(...ys) - (p.type === 'ic' ? 22 : 34) : p.y - 4;
@@ -495,7 +507,7 @@ export class Electronics {
       if (real && (on || bad.has(p.id))) out.push(`<rect x="${p.x + hb[0] - 3}" y="${p.y + hb[1] - 3}" width="${hb[2] - hb[0] + 6}" height="${hb[3] - hb[1] + 6}" rx="6" fill="none" stroke="${on ? T.sel : T.err}" stroke-width="1.6" stroke-dasharray="${on ? '0' : '4 3'}" pointer-events="none"/>`);
       if (p.type === 'scope') out.push(scopeScreen(p.x - 20, p.y - 124, sim?.hist?.get(p.id), Math.max(0.001, +p.span || 2), { T }));
       if (!def.noName) {
-        const val = p.type === 'led' ? `${p.value} LED` : p.type === 'switch' ? (p.on ? 'closed' : 'open') : p.type === 'battery' ? (BATTERIES[p.cell]?.label || `${p.value} V`) : p.type === 'resistor' && (+p.watts || 0.25) !== 0.25 ? `${p.value} Ω ${p.watts} W` : p.type === 'ecap' || p.type === 'capacitor' ? `${p.value}F ${p.vmax || PARTS[p.type].extra.vmax} V` : def.unit && p.value !== '' ? `${p.value}${/[a-zA-Zµ]$/.test(p.value) && def.unit !== 'V' ? '' : ' '}${def.unit}` : p.value;
+        const val = p.type === 'led' ? `${p.value} LED` : p.type === 'switch' ? (p.on ? 'closed' : 'open') : p.type === 'spdt' ? `to ${p.on ? 'B' : 'A'}` : p.type === 'ldr' ? `${p.value}Ω · ${fmtLux(p.lux ?? 100)}` : p.type === 'ntc' ? `${p.value}Ω · ${p.temp ?? 25} °C` : p.type === 'siggen' ? `${WAVES[p.wave] || 'Sine'} ${fmtSI(+p.freq || 0, 'Hz')} ±${p.amp ?? 5} V` : p.type === 'battery' ? (BATTERIES[p.cell]?.label || `${p.value} V`) : p.type === 'resistor' && (+p.watts || 0.25) !== 0.25 ? `${p.value} Ω ${p.watts} W` : p.type === 'ecap' || p.type === 'capacitor' ? `${p.value}F ${p.vmax || PARTS[p.type].extra.vmax} V` : def.unit && p.value !== '' ? `${p.value}${/[a-zA-Zµ]$/.test(p.value) && def.unit !== 'V' ? '' : ' '}${def.unit}` : p.value;
         out.push(t(lx, ly + (flat ? 0 : -6), p.name, 10.5, T.fg, 600));
         if (p.type !== 'vcc' && p.type !== 'scope' && !boxed) out.push(t(lx, ly + (flat ? (real ? 46 : 40) : 7), val, 9.5, T.fg2));
       }
@@ -508,7 +520,10 @@ export class Electronics {
         else if (p.type === 'motor') s = `${fmtSI(Math.abs(r.i), 'A')} · ${Math.round(Math.abs(r.rpm))} rpm`;
         else if (p.type === 'capacitor' || p.type === 'ecap') s = fmtSI(r.v, 'V');
         else if (p.type === 'npn') s = r.i < 1e-6 ? 'off' : `Ic ${fmtSI(r.i, 'A')}${r.sat ? ' · sat' : ''}`;
-        else if (p.type === 'nmos') s = r.i < 1e-5 ? 'off' : `Id ${fmtSI(r.i, 'A')}`;
+        else if (p.type === 'nmos' || p.type === 'pmos') s = r.i < 1e-5 ? 'off' : `Id ${fmtSI(r.i, 'A')}`;
+        else if (p.type === 'pnp') s = r.i < 1e-6 ? 'off' : `Ic ${fmtSI(r.i, 'A')}${r.sat ? ' · sat' : ''}`;
+        else if (['ldr', 'ntc', 'fuse', 'spdt'].includes(p.type)) s = r.blown ? 'blown · click to replace' : Math.abs(r.i) < 1e-6 ? '0 A' : fmtSI(Math.abs(r.i), 'A');
+        else if (p.type === 'reg' || p.type === 'opamp' || p.type === 'bridge' || p.type === 'siggen') s = `${fmtSI(Math.abs(r.v) < 1e-6 ? 0 : r.v, 'V')}${r.sat ? ` · ${r.sat}` : r.mode && r.mode !== 'reg' ? ` · ${{ drop: 'dropout', lim: 'overload', off: 'off' }[r.mode]}` : ''}`;
         if (s) {
           const meter = (p.type === 'voltmeter' || p.type === 'ammeter') && !real;
           const mx = flat ? p.x : lx, my = flat ? p.y + (meter ? -32 : 28) : ly + 20;
@@ -540,6 +555,12 @@ export class Electronics {
   syncSim() {
     const sig = JSON.stringify(this.circ);
     if (!this.live || sig !== this._sig) { const old = this.live; this.live = new LiveSim(this.circ); if (old) this.live.adopt(old.st); this._sig = sig; this._simCache = null; }
+  }
+  replaceFuse(id) {
+    if (!this.live) return;
+    this.live.st.fuse.delete(id); this.live.st.fheat.delete(id); this.live.st.x = null; this._simCache = null;
+    this.app.toast?.('Fuse replaced — if the fault is still there it will blow again');
+    this.render(); this.renderProps();
   }
   simResult() {
     this.syncSim();
@@ -578,6 +599,14 @@ export class Electronics {
       case 'npn': rows.push(['Collector current', fmtSI(r.i, 'A')], ['Base current', fmtSI(r.ib, 'A')], ['V BE', fmtSI(r.vbe, 'V')], ['V CE', fmtSI(r.v, 'V')], ['Dissipation', fmtSI(Math.abs(r.p), 'W')], ['State', r.sat ? 'saturated (switched on)' : r.i > 1e-5 ? 'active (amplifying)' : 'off']); break;
       case 'nmos': rows.push(['Drain current', fmtSI(r.i, 'A')], ['V GS', fmtSI(r.vgs, 'V')], ['V DS', fmtSI(r.v, 'V')], ['Dissipation', fmtSI(Math.abs(r.p), 'W')], ['State', r.on ? 'on' : r.i > 1e-4 ? 'partly on' : 'off']); break;
       case 'timer': rows.push(['Output', r.out ? 'high' : 'low'], ['Supply', fmtSI(r.vcc, 'V')]); break;
+      case 'pnp': rows.push(['Collector current', fmtSI(r.i, 'A')], ['Base current', fmtSI(r.ib, 'A')], ['V EB', fmtSI(r.vbe, 'V')], ['V EC', fmtSI(r.v, 'V')], ['Dissipation', fmtSI(Math.abs(r.p), 'W')], ['State', r.sat ? 'saturated (switched on)' : r.i > 1e-5 ? 'active (amplifying)' : 'off']); break;
+      case 'pmos': rows.push(['Drain current', fmtSI(r.i, 'A')], ['V SG', fmtSI(r.vgs, 'V')], ['V SD', fmtSI(r.v, 'V')], ['Dissipation', fmtSI(Math.abs(r.p), 'W')], ['State', r.on ? 'on' : r.i > 1e-4 ? 'partly on' : 'off']); break;
+      case 'reg': rows.push(['Input', fmtSI(r.vin, 'V')], ['Output', fmtSI(r.v, 'V')], ['Load current', fmtSI(r.i, 'A')], ['Heat in the regulator', fmtSI(Math.abs(r.p), 'W')], ['State', { reg: 'regulating', drop: `dropout — needs ${(r.spec.v + r.spec.drop).toFixed(1)} V in`, lim: 'current-limiting (overload)', off: 'off' }[r.mode]]); break;
+      case 'opamp': rows.push(['IN+', fmtSI(r.vp, 'V')], ['IN−', fmtSI(r.vm, 'V')], ['Output', fmtSI(r.v, 'V')], ['Output current', fmtSI(r.i, 'A')], ['Supply', fmtSI(r.sup, 'V')], ['State', r.sat ? `saturated ${r.sat} (output at the rail)` : 'linear']); break;
+      case 'bridge': rows.push(['DC out (+ to −)', fmtSI(r.v, 'V')], ['Current out', fmtSI(r.i, 'A')], ['Loss in the diodes', fmtSI(Math.abs(r.p), 'W')]); break;
+      case 'siggen': rows.push(['Output now', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Waveform', `${WAVES[p.wave] || 'Sine'}, ${fmtSI(+p.freq || 0, 'Hz')}, ±${p.amp ?? 5} V${+p.offset ? ` about ${p.offset} V` : ''}`]); break;
+      case 'fuse': rows.push(['Current', fmtSI(Math.abs(r.i), 'A')], ['Rating', fmtSI(r.rating, 'A')], ['State', r.blown ? `blown (${fmtSI(r.blownAt, 'A')})` : Math.abs(r.i) > r.rating ? 'overloaded — will blow' : 'OK']); break;
+      case 'spdt': rows.push(['Position', `COM → ${p.on ? 'B' : 'A'}`], ['Current', fmtSI(Math.abs(r.i || 0), 'A')]); break;
       case 'motor': rows.push(['Voltage', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Speed', `${Math.round(Math.abs(r.rpm))} rpm`], ['Power in', fmtSI(Math.abs(r.p), 'W')]); break;
       case 'lamp': rows.push(['Voltage', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Power', fmtSI(Math.abs(r.p), 'W')], ['Filament', `${Math.round((r.theta || 0) * 100)} % of rated heat`]); break;
       case 'relay': rows.push(['Coil voltage', fmtSI(r.v, 'V')], ['Coil current', fmtSI(r.i, 'A')], ['Contacts', r.on ? 'energised — COM ↔ NO' : 'released — COM ↔ NC']); break;
@@ -588,6 +617,8 @@ export class Electronics {
       }
       default: rows.push(['Voltage across', fmtSI(r.v, 'V')], ['Current', fmtSI(r.i, 'A')], ['Power', fmtSI(Math.abs(r.p), 'W')]);
     }
+    if (p.type === 'ldr') rows.push(['Light', fmtLux(p.lux ?? 100)], ['Resistance now', fmtSI(ldrR(p), 'Ω')]);
+    if (p.type === 'ntc') rows.push(['Temperature', `${p.temp ?? 25} °C`], ['Resistance now', fmtSI(ntcR(p), 'Ω')]);
     if (p.type === 'resistor') rows.push(['Ohm\'s law', `${fmtSI(Math.abs(r.v), 'V')} ÷ ${fmtSI(parseSI(p.value), 'Ω')}`]);
     if (p.type === 'led') rows.push(['Brightness', r.i < 1e-4 ? 'off' : r.i < 0.002 ? 'dim' : r.i < 0.012 ? 'normal' : 'bright']);
     return rows;
@@ -690,6 +721,30 @@ export class Electronics {
           if (p.type === 'led') P.append(field('Colour', p.value, (v) => { p.value = v; }, { options: Object.keys(LED_COL).map((k) => [k, `${k === 'uv' ? 'UV' : k[0].toUpperCase() + k.slice(1)} (V F ≈ ${LED_COL[k][1]} V, 20 mA)`]) }));
           else if (mods) P.append(field('Part', p.value, (v) => { p.value = v; }, { options: Object.entries(mods).map(([k, m]) => [k, `${k}${m.desc ? ` — ${m.desc}` : ''}${m.icmax ? ` — ${fmtSI(m.icmax, 'A')}, β≈${m.beta}` : ''}${m.idmax ? ` — ${m.idmax} A, V th ${m.vth} V` : ''}${m.bv ? ` — ${m.bv} V, ${m.pmax} W` : ''}`]), rerender: true }));
           else if (p.type === 'switch') P.append(field('Closed', !!p.on, (v) => { p.on = v; }, { check: true }));
+          else if (p.type === 'spdt') P.append(field('Position', p.on ? 'b' : 'a', (v) => { p.on = v === 'b'; }, { options: [['a', 'COM → A'], ['b', 'COM → B']] }), el('p', { class: 'note', text: 'Click it while the simulation runs to flip it.' }));
+          else if (p.type === 'reg') P.append(field('Part', p.value, (v) => { p.value = v; }, { options: Object.entries(REGS).map(([k, m]) => [k, `${k} — ${m.desc}, needs ${(m.v + m.drop).toFixed(1)} V in`]), rerender: true }), el('p', { class: 'note', text: 'Linear regulator: input current ≈ output current, so the difference (V in − V out) × I is heat. Fit 0.33 µF on the input and 0.1 µF on the output close to the pins on a real board.' }));
+          else if (p.type === 'opamp') P.append(field('Part', p.value, (v) => { p.value = v; }, { options: Object.entries(OPAMPS).map(([k, m]) => [k, `${k} — ${m.desc}`]), rerender: true }), el('p', { class: 'note', text: 'Non-inverting gain = 1 + R feedback ÷ R to ground; inverting = −R feedback ÷ R in. The output cannot go past its supply rails.' }));
+          else if (p.type === 'bridge') P.append(field('Part', p.value, (v) => { p.value = v; }, { options: Object.entries(BRIDGES).map(([k, m]) => [k, `${k} — ${m.desc}`]) }));
+          else if (p.type === 'fuse') {
+            P.append(field('Rating', p.value, (v) => { p.value = v; }, { options: ['100m', '250m', '500m', '1', '2', '3.15', '5', '10'].map((k) => [k, `${fmtSI(parseSI(k), 'A')} quick-blow`]) }));
+            if (this.live?.st.fuse.has(p.id)) { const b = el('button', { text: 'Replace fuse' }); b.addEventListener('click', () => this.replaceFuse(p.id)); P.append(el('div', { class: 'el-actions' }, b)); }
+          } else if (p.type === 'siggen') {
+            P.append(field('Waveform', p.wave || 'sine', (v) => { p.wave = v; }, { options: Object.entries(WAVES) }));
+            P.append(field('Frequency', p.freq ?? 1, (v) => { p.freq = Math.max(0.01, Math.min(1000, parseSI(v) || 1)); }, { unit: 'Hz (0.01–1000)' }));
+            P.append(field('Amplitude', p.amp ?? 5, (v) => { p.amp = Math.max(0, Math.min(100, +v || 0)); }, { unit: 'V peak' }));
+            P.append(field('DC offset', p.offset ?? 0, (v) => { p.offset = +v || 0; }, { unit: 'V' }));
+            P.append(el('p', { class: 'note', text: 'Bench signal generator (1 Ω output). Slow signals (under ~5 Hz) are easiest to watch live; add a Scope to see the waveform.' }));
+          } else if (p.type === 'ldr' || p.type === 'ntc') {
+            P.append(field(p.type === 'ldr' ? 'Resistance at 10 lux' : 'Resistance at 25 °C', p.value, (v) => { p.value = v; }, { unit: 'Ω', ph: '10k' }));
+            if (p.type === 'ldr') {
+              P.append(field('Light level', p.lux ?? 100, (v) => { p.lux = +v; }, { options: LUX.map(([k, l]) => [k, l]) }));
+              P.append(el('p', { class: 'note', text: 'Photoresistor: brighter light, lower resistance (about 1 MΩ in the dark). Put it in a divider with a fixed resistor and feed the middle to a transistor or op-amp.' }));
+            } else {
+              P.append(field('Temperature', p.temp ?? 25, (v) => { p.temp = Math.max(-55, Math.min(150, +v || 0)); }, { unit: '°C' }));
+              P.append(field('B constant', p.beta ?? 3950, (v) => { p.beta = Math.max(1000, Math.min(6000, +v || 3950)); }, { unit: 'K' }));
+              P.append(el('p', { class: 'note', text: 'NTC thermistor: resistance falls as it warms (R = R25 · e^(B(1/T − 1/298 K))).' }));
+            }
+          }
           else if (p.type === 'battery') {
             P.append(field('Cell', p.cell || 'pp3', (v) => { p.cell = v; const b = BATTERIES[v]; if (b.v != null) p.value = String(b.v); }, { options: Object.entries(BATTERIES).map(([k, b]) => [k, `${b.label}${isFinite(b.rint) && b.rint > 0.01 ? ` — ${b.rint} Ω internal` : ''}`]), rerender: true }));
             if ((p.cell || 'pp3') === 'bench') P.append(field('Voltage', p.value, (v) => { p.value = v; }, { unit: 'V' }));
@@ -698,7 +753,7 @@ export class Electronics {
           else if (p.type === 'motor') P.append(field('Rated voltage', p.value, (v) => { p.value = v; }, { options: [['3V', '3 V (130 size)'], ['6V', '6 V (130 size)'], ['12V', '12 V (130 size)']] }));
           else if (p.type === 'timer') P.append(el('p', { class: 'note', text: 'NE555 (bipolar): 4.5–16 V supply; output drops ≈1.7 V when high; threshold at ⅔ V CC, trigger at ⅓ V CC. Astable: f ≈ 1.44 / ((R1 + 2·R2)·C).' }));
           else if (p.type === 'scope') P.append(field('Time span', p.span ?? 2, (v) => { p.span = Math.max(0.001, +v || 2); }, { unit: 's per screen' }));
-          else if (!['ground', 'button', 'voltmeter', 'ammeter'].includes(p.type)) {
+          else if (!['ground', 'button', 'voltmeter', 'ammeter', 'spdt', 'reg', 'opamp', 'bridge', 'fuse', 'siggen', 'ldr', 'ntc'].includes(p.type)) {
             P.append(field(p.type === 'ic' || p.type === 'header' ? 'Part' : 'Value', p.value, (v) => { p.value = v; }, { unit: def.unit, ph: def.value }));
             const v = parseSI(p.value);
             if (['resistor', 'pot'].includes(p.type) && v > 0) { const e = nearestE(v); if (Math.abs(e / v - 1) > 0.005) P.append(el('p', { class: 'note', text: `Nearest standard (E12) value: ${fmtSI(e, 'Ω').replace('.00 ', ' ')}` })); }
@@ -1044,7 +1099,8 @@ export class Electronics {
       if (this.sim && h?.kind === 'part') {
         const p = this.circ.parts.find((x) => x.id === h.id);
         if (p?.type === 'button') { this.pressed.add(p.id); this._simCache = null; this.render(); this.renderProps(); this.drag = { kind: 'button', id: p.id }; this.svg.setPointerCapture(e.pointerId); return; }
-        if (p?.type === 'switch' && e.altKey === false && this.sel.has(p.id) === false && !e.shiftKey) { this.drag = { kind: 'maybeToggle', id: p.id, sx: e.clientX, sy: e.clientY, w, start: w }; this.svg.setPointerCapture(e.pointerId); return; }
+        if (p?.type === 'fuse' && this.live?.st.fuse.has(p.id) && !e.shiftKey) { this.replaceFuse(p.id); return; }
+        if ((p?.type === 'switch' || p?.type === 'spdt') && e.altKey === false && this.sel.has(p.id) === false && !e.shiftKey) { this.drag = { kind: 'maybeToggle', id: p.id, sx: e.clientX, sy: e.clientY, w, start: w }; this.svg.setPointerCapture(e.pointerId); return; }
       }
     }
     // select / move
@@ -1137,7 +1193,7 @@ export class Electronics {
     const h = this.hit(e); if (!h) return;
     if (this.tab === 'circuit' && h.kind === 'part') {
       const p = this.circ.parts.find((x) => x.id === h.id);
-      if (!p || ['ground', 'switch', 'button', 'led', 'voltmeter', 'ammeter'].includes(p.type)) return;
+      if (!p || ['ground', 'switch', 'spdt', 'button', 'led', 'voltmeter', 'ammeter'].includes(p.type)) return;
       this.sel = new Set([p.id]); this.renderProps();
       const inp = this.props.querySelector('input[type=text]:not([value="' + CSS.escape(p.name) + '"])') || this.props.querySelectorAll('input[type=text]')[1];
       inp?.focus(); inp?.select();

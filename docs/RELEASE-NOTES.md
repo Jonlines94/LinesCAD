@@ -1,5 +1,35 @@
 # Release notes
 
+## 0.21.18 — ten new circuit parts
+
+Electronics → Circuit has ten new parts, all simulated live, with a schematic symbol, a realistic
+look, settings and readings in the properties panel, datasheet-style warnings and SPICE export:
+
+- **PNP transistor** (2N3906, BC557, TIP125 Darlington): high-side switching; warns on collector
+  current, dissipation and "only partly on".
+- **P-channel MOSFET** (BS250, IRLML6402, IRF9540N): pull the gate below the source to switch a load
+  on the positive side; body diode included; warns about a floating gate (add a pull-up).
+- **Bridge rectifier** (DB107, W04): pins ~ ~ + −. Feed it from the signal generator and add a
+  reservoir capacitor to see AC turned into DC (peak minus two diode drops). Warns on reverse
+  voltage, surge current and average current.
+- **Voltage regulator** (LM7805 / 7809 / 7812 and an LM1117-3.3 low-dropout): IN, GND, OUT. It
+  regulates, drops out when the input is too low (and says how much it needs), current-limits on
+  an overload, draws its quiescent current, and warns when it turns too much power into heat.
+- **Op-amp** (LM358, TL072): − + inputs, output, V+ and V−. It behaves as a linear amplifier whose
+  output stops at its supply rails, so gain stages and comparators (e.g. a light switch with the
+  LDR) work as expected. Readings show IN+, IN−, output and whether it is saturated.
+- **Light sensor (LDR)**: pick the light level (dark → sunshine); resistance falls as the light rises.
+- **Thermistor (NTC)**: 10 kΩ, B3950 by default; set the temperature and watch the resistance change.
+- **Fuse** (100 mA – 10 A quick-blow): carries its rating; an overload heats it and blows it after a
+  realistic delay (a 5× overload takes a few milliseconds). A blown fuse stays open: find the fault,
+  then click the fuse (or "Replace fuse") to put a new one in.
+- **Signal generator**: sine, square or triangle; frequency 0.01 Hz – 1 kHz, amplitude and DC offset.
+  Add a Scope to watch the waveform.
+- **Changeover switch (SPDT)**: COM goes to A or B; click it while the simulation runs to flip it.
+
+Figures are typical values for these common parts, not measurements; check the datasheet of the part
+you buy.
+
 ## 0.21.17 — backing recess no longer pushes the pocket down
 
 - The backing recess and the hex pocket are now both measured **from the surface**. A 9 mm pocket

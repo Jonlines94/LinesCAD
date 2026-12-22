@@ -51,8 +51,11 @@ panel to resize it (double-click the edge to reset).
   LEO satellite dish (Starlink-type) or a 4G/5G backup: set each line Main or Backup, mark one
   Down to test failover on a dual-WAN router, and read the "Future-proof" items in Check
   (backup line, CGNAT and remote access, Cat6a, multi-gig, UPS). Figures are typical estimates.
-- **Circuits**: breadboard-style or schematic; live simulation of LEDs, transistors, 555 timers,
-  relays, motors, with datasheet-limit warnings.
+- **Circuits**: breadboard-style or schematic; live simulation of LEDs, transistors (NPN / PNP,
+  N- and P-channel MOSFETs), 555 timers, op-amps, voltage regulators, bridge rectifiers, relays,
+  motors, fuses that blow (click a blown fuse to replace it), light sensors and thermistors you set
+  the light / temperature of, a signal generator, and on/off and changeover switches you click while
+  the simulation runs; with datasheet-limit warnings.
 - **Power & control panels**: supplies up to 1000 V (mains, generators, solar PV with inverters
   and batteries), protection (MCB, RCD, RCBO, MCCB, fuses, motor breakers, overload relays),
   control (contactors, relays, timers, push buttons, E-stops), loads and meters. Live simulation

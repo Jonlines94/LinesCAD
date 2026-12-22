@@ -38,6 +38,13 @@ export const MODELS = {
     '2N2222': { beta: 200, icmax: 0.6, pmax: 0.5, vceo: 40, n: 1 }, 'BC547': { beta: 290, icmax: 0.1, pmax: 0.5, vceo: 45, n: 1 },
     '2N3904': { beta: 150, icmax: 0.2, pmax: 0.625, vceo: 40, n: 1 }, 'TIP120': { beta: 1000, icmax: 5, pmax: 2, vceo: 60, n: 2, darlington: true },
   },
+  pnp: {
+    '2N3906': { beta: 180, icmax: 0.2, pmax: 0.625, vceo: 40, n: 1 }, 'BC557': { beta: 290, icmax: 0.1, pmax: 0.5, vceo: 45, n: 1 },
+    'TIP125': { beta: 1000, icmax: 5, pmax: 2, vceo: 60, n: 2, darlington: true },
+  },
+  pmos: {
+    'BS250': { vth: 2, k: 0.1, idmax: 0.23, pmax: 0.83, vds: 45 }, 'IRLML6402': { vth: 0.8, k: 6, idmax: 3.7, pmax: 1.3, vds: 20 }, 'IRF9540N': { vth: 3, k: 3, idmax: 23, pmax: 2.4, vds: 100 },
+  },
   nmos: {
     '2N7000': { vth: 2.1, k: 0.12, idmax: 0.2, pmax: 0.4, vds: 60 }, 'IRLZ44N': { vth: 1.6, k: 12, idmax: 47, pmax: 2.4, vds: 55 }, 'IRF540N': { vth: 3.5, k: 3, idmax: 33, pmax: 2.4, vds: 100 },
   },
@@ -48,6 +55,18 @@ export const BATTERIES = {
   cr2032: { label: '3 V CR2032 coin', v: 3, rint: 15, mah: 220 }, liion: { label: '3.7 V Li-ion 18650', v: 3.7, rint: 0.05, mah: 3000 },
   sla: { label: '12 V lead-acid', v: 12, rint: 0.02, mah: 7000 }, bench: { label: 'Bench supply (ideal)', v: null, rint: 0.001, mah: Infinity },
 };
+// typical figures from the common datasheets (check the one for the part you buy)
+export const REGS = {
+  LM7805: { v: 5, drop: 2, iq: 0.005, ilim: 2.2, vmax: 35, desc: '5 V, 1.5 A' }, LM7809: { v: 9, drop: 2, iq: 0.005, ilim: 2.2, vmax: 35, desc: '9 V, 1.5 A' },
+  LM7812: { v: 12, drop: 2, iq: 0.005, ilim: 2.2, vmax: 35, desc: '12 V, 1.5 A' }, 'LM1117-3.3': { v: 3.3, drop: 1.1, iq: 0.005, ilim: 1.2, vmax: 15, desc: '3.3 V, 800 mA low-dropout' },
+};
+export const OPAMPS = {
+  LM358: { gain: 1e5, hi: 1.5, lo: 0.02, rq: 7000, ro: 50, vmax: 32, desc: 'single-supply, output down to 0 V' },
+  TL072: { gain: 2e5, hi: 1.5, lo: 1.5, rq: 10000, ro: 50, vmax: 36, desc: 'JFET input, ± supplies' },
+};
+export const BRIDGES = { DB107: { diode: '1N4007', imax: 1, ifsm: 30, vr: 1000, desc: '1 A, 1000 V' }, W04: { diode: '1N4001', imax: 1.5, ifsm: 50, vr: 400, desc: '1.5 A, 400 V' } };
+export const WAVES = { sine: 'Sine', square: 'Square', triangle: 'Triangle' };
+export const LUX = [[0.1, 'Dark (0.1 lx)'], [1, 'Night light (1 lx)'], [10, 'Dim room (10 lx)'], [100, 'Living room (100 lx)'], [500, 'Office desk (500 lx)'], [10000, 'Daylight (10 000 lx)'], [50000, 'Sunshine (50 000 lx)']];
 const RELAYS = { '5V': { vr: 5, rc: 70 }, '12V': { vr: 12, rc: 400 }, '24V': { vr: 24, rc: 1600 } };
 
 export const PARTS = {
@@ -62,6 +81,16 @@ export const PARTS = {
   npn: { label: 'NPN transistor', cat: 'Semiconductor', prefix: 'Q', unit: '', value: '2N2222', pins: [[-30, 0, 'B'], [10, -30, 'C'], [10, 30, 'E']], models: 'npn' },
   nmos: { label: 'N-channel MOSFET', cat: 'Semiconductor', prefix: 'Q', unit: '', value: 'IRLZ44N', pins: [[-30, 0, 'G'], [10, -30, 'D'], [10, 30, 'S']], models: 'nmos' },
   timer: { label: '555 timer', cat: 'Semiconductor', prefix: 'U', unit: '', value: 'NE555', pins: [[-50, -30, 'GND'], [-50, -10, 'TRIG'], [-50, 10, 'OUT'], [-50, 30, 'RESET'], [50, 30, 'CTRL'], [50, 10, 'THR'], [50, -10, 'DIS'], [50, -30, 'VCC']] },
+  pnp: { label: 'PNP transistor', cat: 'Semiconductor', prefix: 'Q', unit: '', value: '2N3906', pins: [[-30, 0, 'B'], [10, -30, 'E'], [10, 30, 'C']], models: 'pnp' },
+  pmos: { label: 'P-channel MOSFET', cat: 'Semiconductor', prefix: 'Q', unit: '', value: 'IRLML6402', pins: [[-30, 0, 'G'], [10, -30, 'S'], [10, 30, 'D']], models: 'pmos' },
+  bridge: { label: 'Bridge rectifier', cat: 'Semiconductor', prefix: 'BR', unit: '', value: 'DB107', pins: [[-30, 0, '~'], [30, 0, '~'], [0, -30, '+'], [0, 30, '−']] },
+  reg: { label: 'Voltage regulator', cat: 'Semiconductor', prefix: 'U', unit: '', value: 'LM7805', pins: [[-30, 0, 'IN'], [30, 0, 'OUT'], [0, 30, 'GND']] },
+  opamp: { label: 'Op-amp', cat: 'Semiconductor', prefix: 'U', unit: '', value: 'LM358', pins: [[-30, -10, '−'], [-30, 10, '+'], [30, 0, 'OUT'], [0, -30, 'V+'], [0, 30, 'V−']] },
+  ldr: { label: 'Light sensor (LDR)', cat: 'Sensors', prefix: 'LDR', unit: 'Ω', value: '10k', pins: [[-30, 0, '1'], [30, 0, '2']], extra: { lux: 100 } },
+  ntc: { label: 'Thermistor (NTC)', cat: 'Sensors', prefix: 'TH', unit: 'Ω', value: '10k', pins: [[-30, 0, '1'], [30, 0, '2']], extra: { temp: 25, beta: 3950 } },
+  fuse: { label: 'Fuse', cat: 'Passive', prefix: 'F', unit: 'A', value: '500m', pins: [[-30, 0, '1'], [30, 0, '2']] },
+  siggen: { label: 'Signal generator', cat: 'Sources', prefix: 'SG', unit: '', value: '', pins: [[0, -30, '+'], [0, 30, '−']], extra: { wave: 'sine', freq: 1, amp: 5, offset: 0 } },
+  spdt: { label: 'Changeover switch (SPDT)', cat: 'Controls', prefix: 'SW', unit: '', value: 'SPDT', pins: [[-30, 0, 'COM'], [30, -10, 'A'], [30, 10, 'B']], extra: { on: false } },
   battery: { label: 'Battery', cat: 'Sources', prefix: 'B', unit: 'V', value: '9', pins: [[0, -30, '+'], [0, 30, '−']], extra: { cell: 'pp3' } },
   vcc: { label: 'Supply rail (+V)', cat: 'Sources', prefix: 'VCC', unit: 'V', value: '5', pins: [[0, 10, '+']] },
   ground: { label: 'Ground (0 V)', cat: 'Sources', prefix: 'GND', unit: '', value: '', pins: [[0, 0, '0']], noName: true },
@@ -78,7 +107,7 @@ export const PARTS = {
   header: { label: 'Connector', cat: 'Other', prefix: 'J', unit: '', value: '', pins: null, extra: { n: 2 } },
 };
 // parts whose state changes with time (the live simulation keeps stepping while any are present)
-const DYNAMIC = new Set(['capacitor', 'ecap', 'inductor', 'timer', 'motor', 'lamp', 'relay', 'scope']);
+const DYNAMIC = new Set(['capacitor', 'ecap', 'inductor', 'timer', 'motor', 'lamp', 'relay', 'scope', 'siggen']);
 
 export function partPins(p) {
   const def = PARTS[p.type] || PARTS.resistor;
@@ -162,6 +191,18 @@ function diodeIV(m, V, st) {
 }
 function lampSpec(p) { const m = String(p.value).match(/([\d.]+)\s*V\s*([\d.]+)\s*W/i); if (m) { const V = +m[1], W = +m[2]; return { V, W, Rh: V * V / W }; } const R = parseSI(p.value) || 24; return { V: 12, W: 144 / R, Rh: R }; }
 function motorSpec(p) { const v = parseSI(String(p.value).replace(/V$/i, '')) || 6, s = v / 6; return { R: 2.7 * s, k: 0.00605 * s, Tf: 4e-4, b: 2.2e-7, J: 2e-6, vr: v }; }
+// LDR: resistance at 10 lux = value, falls as light rises (γ ≈ 0.7), about 1 MΩ in the dark
+export function ldrR(p) { const R10 = parseSI(p.value) > 0 ? parseSI(p.value) : 1e4, lux = Math.max(0.01, +(p.lux ?? 100)); return Math.max(50, Math.min(1e6, R10 * Math.pow(lux / 10, -0.7))); }
+// NTC: R = R25 · e^(B (1/T − 1/298.15))
+export function ntcR(p) { const R25 = parseSI(p.value) > 0 ? parseSI(p.value) : 1e4, B = +(p.beta ?? 3950) || 3950, T = Math.max(-55, Math.min(150, +(p.temp ?? 25))) + 273.15; return R25 * Math.exp(B * (1 / T - 1 / 298.15)); }
+export function fuseSpec(p) { const In = parseSI(String(p.value).replace(/A$/i, '')) > 0 ? parseSI(String(p.value).replace(/A$/i, '')) : 0.5; return { In, r: 0.15 / In }; }
+export function wave(p, t) {
+  const A = +(p.amp ?? 5) || 0, o = +(p.offset ?? 0) || 0, f = Math.max(0, +(p.freq ?? 1) || 0), ph = (f * t) % 1;
+  if (p.wave === 'square') return o + (ph < 0.5 ? A : -A);
+  if (p.wave === 'triangle') return o + A * (ph < 0.25 ? 4 * ph : ph < 0.75 ? 2 - 4 * ph : 4 * ph - 4);
+  return o + A * Math.sin(2 * Math.PI * ph);
+}
+const regSpec = (p) => REGS[p.value] || REGS.LM7805, opSpec = (p) => OPAMPS[p.value] || OPAMPS.LM358, brSpec = (p) => BRIDGES[p.value] || BRIDGES.DB107;
 function relaySpec(p) { return RELAYS[p.value] || RELAYS['5V']; }
 function batterySpec(p) { const b = BATTERIES[p.cell] || BATTERIES.bench; return { ...b, v: isFinite(parseSI(p.value)) ? parseSI(p.value) : b.v ?? 0 }; }
 
@@ -200,6 +241,16 @@ export function compile(c) {
     const val = parseSI(p.value);
     switch (p.type) {
       case 'resistor': els.push({ t: 'R', p, a: k[0], b: k[1], r: () => Math.max(1e-3, isFinite(val) ? val : 1e3) }); break;
+      case 'ldr': els.push({ t: 'R', p, a: k[0], b: k[1], r: () => ldrR(p) }); break;
+      case 'ntc': els.push({ t: 'R', p, a: k[0], b: k[1], r: () => ntcR(p) }); break;
+      case 'fuse': { const f = fuseSpec(p); els.push({ t: 'R', p, a: k[0], b: k[1], r: (st) => (st.fuse.get(p.id) ? 1e9 : f.r), part: 'fuse', f }); break; }
+      case 'spdt': els.push({ t: 'S', p, a: k[0], b: k[1], on: () => !p.on, part: 'a' }, { t: 'S', p, a: k[0], b: k[2], on: () => !!p.on, part: 'b' }); break;
+      case 'siggen': els.push({ t: 'V', p, a: k[0], b: k[1], v: (st, dt) => wave(p, st.t + (dt || 0)), rs: 1, j: nv++ }); break;
+      case 'pnp': els.push({ t: 'Q', p, B: k[0], E: k[1], C: k[2], pol: -1, m: MODELS.pnp[p.value] || MODELS.pnp['2N3906'], vbe: 0, vbc: 0 }); break;
+      case 'pmos': { const m = MODELS.pmos[p.value] || MODELS.pmos.IRLML6402; els.push({ t: 'M', p, G: k[0], S: k[1], D: k[2], pol: -1, m, vgs: 0, vds: 0 }, { t: 'D', p, a: k[2], b: k[1], m: MODELS.diode['1N4001'], st: {}, part: 'body' }); break; }
+      case 'bridge': { const b = brSpec(p), m = MODELS.diode[b.diode]; els.push({ t: 'D', p, a: k[0], b: k[2], m, st: {}, part: 'br1' }, { t: 'D', p, a: k[1], b: k[2], m, st: {}, part: 'br2' }, { t: 'D', p, a: k[3], b: k[0], m, st: {}, part: 'br3' }, { t: 'D', p, a: k[3], b: k[1], m, st: {}, part: 'br4' }); break; }
+      case 'reg': { const s = regSpec(p); els.push({ t: 'R', p, a: k[0], b: k[2], r: () => (s.v + s.drop) / s.iq, part: 'iq' }, { t: 'REG', p, I: k[0], O: k[1], G: k[2], s, mode: 'reg' }); break; }
+      case 'opamp': { const s = opSpec(p); els.push({ t: 'R', p, a: k[3], b: k[4], r: () => s.rq, part: 'iq' }, { t: 'OPA', p, M: k[0], P: k[1], O: k[2], VP: k[3], VN: k[4], s, src: -1, mode: 'lin' }); break; }
       case 'pot': { const R = Math.max(1e-3, isFinite(val) ? val : 1e4); els.push({ t: 'R', p, a: k[0], b: k[2], r: () => Math.max(0.5, R * Math.min(1, Math.max(0, +(p.pos ?? 0.5)))), part: 'a' }, { t: 'R', p, a: k[2], b: k[1], r: () => Math.max(0.5, R * (1 - Math.min(1, Math.max(0, +(p.pos ?? 0.5))))), part: 'b' }); break; }
       case 'capacitor': case 'ecap': els.push({ t: 'C', p, a: k[0], b: k[1], C: isFinite(val) && val > 0 ? val : 1e-7 }); break;
       case 'inductor': els.push({ t: 'L', p, a: k[0], b: k[1], L: isFinite(val) && val > 0 ? val : 1e-2, dcr: Math.max(1e-3, +(p.dcr ?? 0.5)) }); break;
@@ -230,7 +281,32 @@ export function compile(c) {
   return { ok: true, n, nv, els, ref, idx, alias, nd, pins, dyn, parts: c.parts };
 }
 
-export function newState() { return { t: 0, x: null, vC: new Map(), iL: new Map(), w: new Map(), ang: new Map(), theta: new Map(), relay: new Map(), latch: new Map(), hist: new Map(), pressed: new Set() }; }
+export function newState() { return { t: 0, x: null, vC: new Map(), iL: new Map(), w: new Map(), ang: new Map(), theta: new Map(), relay: new Map(), latch: new Map(), hist: new Map(), fuse: new Map(), fheat: new Map(), pressed: new Set() }; }
+// regulator: which way it is working — regulating, in dropout, current-limited or off. From 'off' or
+// 'lim' it always tries regulating first (going straight from one to the other never settles).
+function regMode(e, v, cur = e.mode) {
+  const vin = v(e.I) - v(e.G), vo = v(e.O) - v(e.G), T = Math.min(e.s.v, vin - e.s.drop), i = 10 * (T - vo);
+  const on = e.s.v <= vin - e.s.drop ? 'reg' : 'drop';
+  if (cur === 'off') return i > 0 ? on : 'off';
+  if (cur === 'lim') return i < e.s.ilim ? on : 'lim';
+  return i < 0 ? 'off' : i > e.s.ilim ? 'lim' : on;
+}
+// op-amp: linear (mid-rail + gain·(IN+ − IN−)) until the output would pass a rail, then pinned to that rail.
+// Returns the target as a linear function of node voltages: T = Σ d·v + c.
+function opRails(e, v) { return { hi: v(e.VP) - e.s.hi, lo: v(e.VN) + e.s.lo }; }
+function opMode(e, v, cur = e.mode) {
+  const { hi, lo } = opRails(e, v), lin = (hi + lo) / 2 + e.s.gain * (v(e.P) - v(e.M));
+  if (hi <= lo) return 'lo';
+  if (cur === 'hi') return lin < hi - 1e-9 ? 'lin' : 'hi';
+  if (cur === 'lo') return lin > lo + 1e-9 ? 'lin' : 'lo';
+  return lin > hi ? 'hi' : lin < lo ? 'lo' : 'lin';
+}
+function opTarget(e, v) {
+  const g = e.s.gain, { hi, lo } = opRails(e, v);
+  if (e.mode === 'hi') return { T: hi, ks: [[e.VP, 1]], c: -e.s.hi };
+  if (e.mode === 'lo') return { T: lo, ks: [[e.VN, 1]], c: e.s.lo };
+  return { T: (hi + lo) / 2 + g * (v(e.P) - v(e.M)), ks: [[e.VP, 0.5], [e.VN, 0.5], [e.P, g], [e.M, -g]], c: (e.s.lo - e.s.hi) / 2 };
+}
 
 // one Newton solve: dt = null → DC operating point (C open, L short, state from st)
 export function solveStep(cp, st, dt) {
@@ -252,14 +328,15 @@ export function solveStep(cp, st, dt) {
         case 'L': if (dt) { const g = 1 / (e.dcr + e.L / dt), ip = st.iL.get(e.p.id) || 0; G(e.a, e.b, g); Ieq(e.a, e.b, ip * (e.L / dt) * g); } else G(e.a, e.b, 1 / e.dcr); break;
         case 'LAMP': { const th = st.theta.get(e.p.id) ?? 0, R = e.s.Rh * (0.1 + 0.9 * th); G(e.a, e.b, 1 / R); break; }
         case 'MOT': { const w = st.w.get(e.p.id) || 0, g = 1 / e.s.R; G(e.a, e.b, g); Ieq(e.a, e.b, -g * e.s.k * w); break; }
-        case 'V': { const r = n + e.j; if (e.a >= 0) { A[e.a][r] += 1; A[r][e.a] += 1; } if (e.b >= 0) { A[e.b][r] -= 1; A[r][e.b] -= 1; } A[r][r] -= e.rs; b[r] = e.v; break; }
+        case 'V': { const r = n + e.j; if (e.a >= 0) { A[e.a][r] += 1; A[r][e.a] += 1; } if (e.b >= 0) { A[e.b][r] -= 1; A[r][e.b] -= 1; } A[r][r] -= e.rs; b[r] = typeof e.v === 'function' ? e.v(st, dt) : e.v; break; }
         case 'D': { const V = v(e.a) - v(e.b), { i, g } = diodeIV(e.m, V, e.st); G(e.a, e.b, g); Ieq(e.a, e.b, i - g * V); break; }
         case 'Q': {
           const m = e.m, nVt = m.n * VT, Is = 1e-14, bf = m.beta, br = 1;
           const ebe = expL(e.vbe / nVt), ebc = expL(e.vbc / nVt);
           const If = Is * (ebe - 1), Ir = Is * (ebc - 1), gf = Is * ebe / nVt, gr = Is * ebc / nVt;
           const Ic = If - Ir * (1 + 1 / br), Ib = If / bf + Ir / br;
-          const st2 = (row, i0, dbe, dbc) => { if (row < 0) return; if (e.B >= 0) A[row][e.B] += dbe + dbc; if (e.E >= 0) A[row][e.E] -= dbe; if (e.C >= 0) A[row][e.C] -= dbc; b[row] -= i0 - dbe * e.vbe - dbc * e.vbc; };
+          const pol = e.pol || 1; // PNP: the same equations on reversed voltages and currents
+          const st2 = (row, i0, dbe, dbc) => { if (row < 0) return; if (e.B >= 0) A[row][e.B] += dbe + dbc; if (e.E >= 0) A[row][e.E] -= dbe; if (e.C >= 0) A[row][e.C] -= dbc; b[row] -= pol * i0 - dbe * pol * e.vbe - dbc * pol * e.vbc; };
           st2(e.C, Ic, gf, -gr * (1 + 1 / br)); st2(e.B, Ib, gf / bf, gr / br); st2(e.E, -(Ic + Ib), -(gf + gf / bf), -(-gr * (1 + 1 / br) + gr / br));
           G(e.B, e.E, gmin); G(e.B, e.C, gmin); G(e.C, e.E, gmin);
           break;
@@ -268,9 +345,31 @@ export function solveStep(cp, st, dt) {
           const { id, gm, gds } = mosId(e.m, e.vgs, e.vds);
           // current D→S = id + gm·(vgs−vgs0) + gds·(vds−vds0)
           const i0 = id - gm * e.vgs - gds * e.vds;
-          const row = (r, s) => { if (r < 0) return; if (e.G >= 0) A[r][e.G] += s * gm; if (e.S >= 0) A[r][e.S] -= s * (gm + gds); if (e.D >= 0) A[r][e.D] += s * gds; b[r] -= s * i0; };
+          const row = (r, s) => { if (r < 0) return; if (e.G >= 0) A[r][e.G] += s * gm; if (e.S >= 0) A[r][e.S] -= s * (gm + gds); if (e.D >= 0) A[r][e.D] += s * gds; b[r] -= s * (e.pol || 1) * i0; };
           row(e.D, 1); row(e.S, -1);
           G(e.D, e.S, 1e-9); G(e.G, e.S, 1e-12);
+          break;
+        }
+        case 'REG': {
+          const s = e.s, Go = 10;
+          if (e.mode === 'reg') { // I(IN→OUT) = Go·(V − (vO − vG))
+            if (e.I >= 0) { if (e.O >= 0) A[e.I][e.O] -= Go; if (e.G >= 0) A[e.I][e.G] += Go; b[e.I] -= Go * s.v; }
+            if (e.O >= 0) { A[e.O][e.O] += Go; if (e.G >= 0) A[e.O][e.G] -= Go; b[e.O] += Go * s.v; }
+          } else if (e.mode === 'drop') { G(e.I, e.O, Go); Ieq(e.I, e.O, -Go * s.drop); }
+          else if (e.mode === 'lim') { G(e.I, e.O, 1e-9); Ieq(e.I, e.O, s.ilim); }
+          else G(e.I, e.O, 1e-9);
+          break;
+        }
+        case 'OPA': {
+          const o = opTarget(e, v), Go = 1 / e.s.ro, i = Go * (o.T - v(e.O));
+          e.src = i >= 0 ? e.VP : e.VN; // sourcing from V+, sinking into V−
+          const ks = o.ks, c0 = o.c;
+          for (const [r, sg] of [[e.src, 1], [e.O, -1]]) {
+            if (r < 0) continue;
+            for (const [k, d] of ks) if (k >= 0) A[r][k] += sg * Go * d;
+            if (e.O >= 0) A[r][e.O] -= sg * Go;
+            b[r] -= sg * Go * c0;
+          }
           break;
         }
         case 'T555': {
@@ -286,20 +385,23 @@ export function solveStep(cp, st, dt) {
     const xn = solveLinear(A.map((r) => Array.from(r)), Array.from(b));
     if (!xn) return { ok: false, error: 'The circuit could not be solved — is there a loop of ideal supplies or a supply shorted by a switch?' };
     let dmax = 0; for (let i = 0; i < N; i++) dmax = Math.max(dmax, Math.abs(xn[i] - x[i]));
-    // damping: no node may jump more than 2 V per iteration once we are close
     x = xn;
     conv = dmax < 1e-7 && it > 0;
     for (const e of cp.els) {
       if (e.t === 'Q') {
-        const nVt = e.m.n * VT, nbe = v(e.B) - v(e.E), nbc = v(e.B) - v(e.C);
+        const nVt = e.m.n * VT, pol = e.pol || 1, nbe = pol * (v(e.B) - v(e.E)), nbc = pol * (v(e.B) - v(e.C));
         const lbe = pnjlim(nbe, e.vbe, nVt), lbc = pnjlim(nbc, e.vbc, nVt);
         if (Math.abs(lbe - nbe) > 1e-9 || Math.abs(lbc - nbc) > 1e-9 || Math.abs(lbe - e.vbe) > 1e-7 || Math.abs(lbc - e.vbc) > 1e-7) conv = false;
         e.vbe = lbe; e.vbc = lbc;
       } else if (e.t === 'M') {
-        const ngs = v(e.G) - v(e.S), nds = v(e.D) - v(e.S);
+        const pol = e.pol || 1, ngs = pol * (v(e.G) - v(e.S)), nds = pol * (v(e.D) - v(e.S));
         const lgs = e.vgs + Math.max(-1, Math.min(1, ngs - e.vgs)), lds = e.vds + Math.max(-4, Math.min(4, nds - e.vds));
         if (Math.abs(lgs - e.vgs) > 1e-8 || Math.abs(lds - e.vds) > 1e-8) conv = false;
         e.vgs = lgs; e.vds = lds;
+      } else if (e.t === 'REG') { const m = regMode(e, v); if (m !== e.mode) { conv = false; e.mode = m; } }
+      else if (e.t === 'OPA') {
+        const m = opMode(e, v); if (m !== e.mode) { conv = false; e.mode = m; }
+        const i = (opTarget(e, v).T - v(e.O)) / e.s.ro; if ((i >= 0 ? e.VP : e.VN) !== e.src && Math.abs(i) > 1e-6) conv = false;
       }
     }
   }
@@ -341,6 +443,11 @@ function advance(cp, st, dt) {
       const th = st.theta.get(id) ?? 0, R = e.s.Rh * (0.1 + 0.9 * th), V = v(e.a) - v(e.b), P = V * V / R;
       const target = Math.min(1.6, Math.pow(P / e.s.W, 0.6)); // filament heats toward the power share
       st.theta.set(id, th + (target - th) * Math.min(1, dt / 0.06));
+    } else if (e.t === 'R' && e.part === 'fuse' && !st.fuse.get(id)) {
+      // fuse element heats with (I/In)² above 1.5 × rating: 2 × In blows in ≈ 0.6 s, 10 × In in ≈ 10 ms
+      const I = Math.abs(v(e.a) - v(e.b)) / e.f.r, h = (st.fheat.get(id) || 0) + dt * Math.max(0, (I / e.f.In) ** 2 - 2.25) - dt * 0.05;
+      st.fheat.set(id, Math.max(0, h));
+      if (h > 1) st.fuse.set(id, I);
     } else if (e.t === 'T555') {
       const g = v(e.g), cv = v(e.cv) - g, trig = v(e.tr) - g, thr = v(e.thr) - g, rst = v(e.rst) - g;
       let q = !!st.latch.get(id);
@@ -359,9 +466,11 @@ function advance(cp, st, dt) {
     st.hist.set(p.id, h);
   }
 }
-function updateRelays(cp, st) {
+function updateRelays(cp, st, dc = false) {
   const x = st.x, v = (i) => (i < 0 ? 0 : x[i]);
   let changed = false;
+  // steady state: a fuse carrying more than 1.5 × its rating blows (it would, given time)
+  if (dc) for (const e of cp.els) if (e.part === 'fuse' && !st.fuse.get(e.p.id)) { const I = Math.abs(v(e.a) - v(e.b)) / e.f.r; if (I > 1.5 * e.f.In) { st.fuse.set(e.p.id, I); changed = true; } }
   for (const e of cp.els) if (e.t === 'R' && e.part === 'coil') {
     const s = relaySpec(e.p), V = Math.abs(v(e.a) - v(e.b)), on = !!st.relay.get(e.p.id);
     const nxt = on ? V > 0.1 * s.vr : V >= 0.75 * s.vr; // pull-in 75 %, drop-out 10 % of the rated coil voltage
@@ -375,7 +484,7 @@ export function operatingPoint(c, pressed = new Set()) {
   const cp = compile(c); if (!cp.ok) return { ok: false, error: cp.error, V: new Map(), parts: new Map(), warnings: [] };
   const st = newState(); st.pressed = pressed;
   let r;
-  for (let k = 0; k < 6; k++) { r = solveStep(cp, st, null); if (!r.ok) break; if (!updateRelays(cp, st)) break; }
+  for (let k = 0; k < 8; k++) { r = solveStep(cp, st, null); if (!r.ok) break; if (!updateRelays(cp, st, true)) break; }
   if (!r.ok) return { ok: false, error: r.error, V: new Map(), parts: new Map(), warnings: [] };
   return results(cp, st, c);
 }
@@ -385,7 +494,7 @@ export class LiveSim {
   constructor(c) { this.c = c; this.cp = compile(c); this.st = newState(); }
   get dynamic() { return this.cp.ok && this.cp.dyn; }
   // keep the physical state (charge, current, speed, latches, scope history) across an edit
-  adopt(o) { const st = this.st; for (const k of ['vC', 'iL', 'w', 'ang', 'theta', 'relay', 'latch', 'hist']) st[k] = o[k]; st.t = o.t; st.x = null; }
+  adopt(o) { const st = this.st; for (const k of ['vC', 'iL', 'w', 'ang', 'theta', 'relay', 'latch', 'hist', 'fuse', 'fheat']) if (o[k]) st[k] = o[k]; st.t = o.t; st.x = null; }
   run(seconds, pressed) {
     const cp = this.cp; if (!cp.ok) return { ok: false, error: cp.error, V: new Map(), parts: new Map(), warnings: [] };
     this.st.pressed = pressed || new Set();
@@ -396,12 +505,13 @@ export class LiveSim {
       return results(cp, this.st, this.c);
     }
     if (!cp.dyn) {
-      let r; for (let k = 0; k < 6; k++) { r = solveStep(cp, this.st, null); if (!r.ok) break; if (!updateRelays(cp, this.st)) break; }
+      let r; for (let k = 0; k < 8; k++) { r = solveStep(cp, this.st, null); if (!r.ok) break; if (!updateRelays(cp, this.st, true)) break; }
       if (!r.ok) return { ok: false, error: r.error, V: new Map(), parts: new Map(), warnings: [] };
       return results(cp, this.st, this.c);
     }
     // time step: at most 0.5 ms and at least 60 steps per frame-chunk, with a cap on work per call
-    const steps = Math.min(400, Math.max(8, Math.ceil(seconds / 5e-4)));
+    const fmax = Math.max(0, ...this.c.parts.filter((q) => q.type === 'siggen').map((q) => +q.freq || 0)); // ≥ 40 steps per generator cycle
+    const steps = Math.min(fmax > 0 ? 1600 : 400, Math.max(8, Math.ceil(seconds / 5e-4), Math.ceil(seconds * fmax * 40)));
     const dt = seconds / steps;
     for (let i = 0; i < steps; i++) {
       const r = solveStep(cp, this.st, dt);
@@ -429,25 +539,46 @@ function results(cp, st, c) {
         const vv = v(e.a) - v(e.b), i = vv / e.r(st);
         if (e.p.type === 'pot') { const r = res.get(id) || { p: 0 }; add(id, { p: r.p + vv * i, ...(e.part === 'a' ? { i } : {}), v: v(cp.pins.get(id).map((k) => (cp.nd(k) === cp.ref ? -1 : cp.idx.get(cp.nd(k))))[0]) - v(cp.pins.get(id).map((k) => (cp.nd(k) === cp.ref ? -1 : cp.idx.get(cp.nd(k))))[1]) }); }
         else if (e.part === 'coil') add(id, { i, v: vv, p: vv * i, on: !!st.relay.get(id) });
+        else if (e.part === 'fuse') add(id, { i, v: vv, p: vv * i, blown: st.fuse.has(id), blownAt: st.fuse.get(id), rating: e.f.In });
+        else if (e.part === 'iq' && (e.p.type === 'reg' || e.p.type === 'opamp')) add(id, { iq: i });
         else if (!e.part) add(id, { i, v: vv, p: vv * i });
         else if (e.p.type === 'timer' && e.part === 'iq') add(id, { iq: i });
         break;
       }
-      case 'S': { const vv = v(e.a) - v(e.b), i = vv * (e.on(st) ? 20 : 1e-11); if (!e.part) add(id, { i, v: vv, p: vv * i }); else add(id, { [e.part + 'I']: i }); break; }
+      case 'S': { const vv = v(e.a) - v(e.b), i = vv * (e.on(st) ? 20 : 1e-11); if (!e.part) add(id, { i, v: vv, p: vv * i }); else if (e.p.type === 'spdt') { if (e.on(st)) add(id, { i, v: vv, p: vv * i, to: e.part.toUpperCase() }); } else add(id, { [e.part + 'I']: i }); break; }
       case 'C': { const vv = v(e.a) - v(e.b); add(id, { v: vv, i: st.t ? (vv - (st.vCprev?.get(id) ?? vv)) : 0, p: 0 }); break; }
       case 'L': { const vv = v(e.a) - v(e.b); add(id, { v: vv, i: st.iL.get(id) ?? vv / e.dcr, p: 0 }); break; }
       case 'LAMP': { const th = st.theta.get(id) ?? 0, R = e.s.Rh * (0.1 + 0.9 * th), vv = v(e.a) - v(e.b), i = vv / R; add(id, { v: vv, i, p: vv * i, glow: Math.min(1, Math.pow(Math.max(0, th), 2.2)), theta: th, rated: e.s }); break; }
       case 'MOT': { const w = st.w.get(id) || 0, vv = v(e.a) - v(e.b), i = (vv - e.s.k * w) / e.s.R; add(id, { v: vv, i, p: vv * i, ang: (st.ang.get(id) || 0) * 180 / Math.PI, rpm: w * 60 / (2 * Math.PI), stall: Math.abs(w) < 1 && Math.abs(i) > 0.05 }); break; }
       case 'V': { const i = -x[n + e.j], vv = v(e.a) - v(e.b); add(id, { i, v: vv, p: vv * i }); break; }
-      case 'D': { const vv = v(e.a) - v(e.b), { i } = diodeIV(e.m, vv, { vd: e.st.vd }); if (e.part === 'body') add(id, { ibody: i }); else add(id, { i, v: vv, p: vv * i }); break; }
+      case 'D': {
+        const vv = v(e.a) - v(e.b), { i } = diodeIV(e.m, vv, { vd: e.st.vd });
+        if (e.part === 'body') add(id, { ibody: i });
+        else if (e.part?.startsWith('br')) { // bridge: DC out, current out of +, worst diode current / reverse voltage
+          const P = cp.pins.get(id).map((k) => (cp.nd(k) === cp.ref ? -1 : cp.idx.get(cp.nd(k)))), o = res.get(id) || { p: 0, i: 0, dmax: 0, vrev: 0 };
+          add(id, { v: v(P[2]) - v(P[3]), i: o.i + (e.part === 'br1' || e.part === 'br2' ? i : 0), p: o.p + vv * i, dmax: Math.max(o.dmax, i), vrev: Math.max(o.vrev, -vv) });
+        } else add(id, { i, v: vv, p: vv * i });
+        break;
+      }
       case 'Q': {
-        const Is = 1e-14, nVt = e.m.n * VT, vbe = v(e.B) - v(e.E), vbc = v(e.B) - v(e.C);
+        const pol = e.pol || 1, Is = 1e-14, nVt = e.m.n * VT, vbe = pol * (v(e.B) - v(e.E)), vbc = pol * (v(e.B) - v(e.C));
         const If = Is * (expL(vbe / nVt) - 1), Ir = Is * (expL(vbc / nVt) - 1);
-        const ic = If - 2 * Ir, ib = If / e.m.beta + Ir, vce = v(e.C) - v(e.E);
+        const ic = If - 2 * Ir, ib = If / e.m.beta + Ir, vce = pol * (v(e.C) - v(e.E)); // PNP: V EB, V EC, currents out of C
         add(id, { i: ic, ib, vbe, v: vce, p: ic * vce + ib * vbe, sat: vce < 0.3 && ic > 1e-4 });
         break;
       }
-      case 'M': { const vgs = v(e.G) - v(e.S), vds = v(e.D) - v(e.S), { id: idd } = mosId(e.m, vgs, vds); add(id, { i: idd, v: vds, vgs, p: idd * vds, on: vgs > e.m.vth + 1 }); break; }
+      case 'M': { const pol = e.pol || 1, vgs = pol * (v(e.G) - v(e.S)), vds = pol * (v(e.D) - v(e.S)), { id: idd } = mosId(e.m, vgs, vds); add(id, { i: idd, v: vds, vgs, p: idd * vds, on: vgs > e.m.vth + 1 }); break; }
+      case 'REG': {
+        const vin = v(e.I) - v(e.G), vo = v(e.O) - v(e.G), mode = e.mode;
+        const i = mode === 'reg' ? 10 * (e.s.v - vo) : mode === 'drop' ? 10 * (vin - e.s.drop - vo) : mode === 'lim' ? e.s.ilim : 0;
+        add(id, { vin, v: vo, i, p: (vin - vo) * i, mode, spec: e.s });
+        break;
+      }
+      case 'OPA': {
+        const o = opTarget(e, v), vo = v(e.O), i = (o.T - vo) / e.s.ro;
+        add(id, { vp: v(e.P), vm: v(e.M), v: vo, i, sup: v(e.VP) - v(e.VN), sat: e.mode === 'hi' ? 'high' : e.mode === 'lo' ? 'low' : '', p: Math.abs(i) * Math.abs((i >= 0 ? v(e.VP) : v(e.VN)) - vo), spec: e.s });
+        break;
+      }
       case 'T555': add(id, { out: !!st.latch.get(id) && v(e.rst) - v(e.g) > 0.7, vcc: v(e.vcc) - v(e.g), i: 0 }); break;
       default: break;
     }
@@ -510,25 +641,49 @@ function warnings(c, cp, res, st) {
         if (p.type === 'ecap' && r.v < -1) W('err', `${p.name} (electrolytic) is connected backwards: ${fmtSI(r.v, 'V')} — it can bulge or burst`, [p.id]);
         break;
       }
-      case 'npn': {
-        const m = MODELS.npn[p.value] || MODELS.npn['2N2222'];
+      case 'npn': case 'pnp': {
+        const m = MODELS[p.type][p.value] || (p.type === 'pnp' ? MODELS.pnp['2N3906'] : MODELS.npn['2N2222']);
         if (r.i > m.icmax) W('err', `${p.name} (${p.value}): collector current ${fmtSI(r.i, 'A')} is over its ${fmtSI(m.icmax, 'A')} limit`, [p.id]);
         if (P > m.pmax) W('err', `${p.name} (${p.value}) dissipates ${fmtSI(P, 'W')} — over ${m.pmax} W; it overheats${r.sat ? '' : ' (not fully switched on — lower the base resistor)'}`, [p.id]);
-        if (r.v > m.vceo) W('err', `${p.name}: ${fmtSI(r.v, 'V')} across collector–emitter — rated ${m.vceo} V`, [p.id]);
+        if (r.v > m.vceo) W('err', `${p.name}: ${fmtSI(r.v, 'V')} across ${p.type === 'pnp' ? 'emitter–collector' : 'collector–emitter'} — rated ${m.vceo} V`, [p.id]);
         if (r.ib > 0.05 && !m.darlington) W('err', `${p.name}: base current ${fmtSI(r.ib, 'A')} — the base needs a series resistor`, [p.id]);
         if (r.i > 0.005 && !r.sat && r.ib > 0 && P > m.pmax * 0.3) W('warn', `${p.name} is only partly on (V CE ${fmtSI(r.v, 'V')}) — as a switch it should saturate; use a smaller base resistor`, [p.id]);
         break;
       }
-      case 'nmos': {
-        const m = MODELS.nmos[p.value] || MODELS.nmos['2N7000'];
+      case 'nmos': case 'pmos': {
+        const m = MODELS[p.type][p.value] || (p.type === 'pmos' ? MODELS.pmos.IRLML6402 : MODELS.nmos['2N7000']), pm = p.type === 'pmos';
         if (r.i > m.idmax) W('err', `${p.name} (${p.value}): drain current ${fmtSI(r.i, 'A')} over its ${m.idmax} A limit`, [p.id]);
         if (P > m.pmax) W('err', `${p.name} (${p.value}) dissipates ${fmtSI(P, 'W')} — needs a heatsink or more gate voltage`, [p.id]);
         if (Math.abs(r.vgs) > 20) W('err', `${p.name}: gate–source ${fmtSI(r.vgs, 'V')} exceeds ±20 V — the gate oxide breaks down`, [p.id]);
         if (r.v > m.vds) W('err', `${p.name}: ${fmtSI(r.v, 'V')} drain–source — rated ${m.vds} V`, [p.id]);
         const [g] = across(p, 0, 2);
         const onGate = (nodeParts.get(g) || []).filter((x) => x.p !== p);
-        if (!onGate.length || onGate.every((x) => ['switch', 'button'].includes(x.p.type))) W('warn', `${p.name}: the gate is floating when nothing drives it — add a 10 kΩ pull-down from gate to source`, [p.id]);
-        if (r.i > 0.05 && r.vgs < m.vth + 2) W('warn', `${p.name} is barely on (V GS ${fmtSI(r.vgs, 'V')}, threshold ${m.vth} V) — use a logic-level MOSFET or drive the gate higher`, [p.id]);
+        if (!onGate.length || onGate.every((x) => ['switch', 'button', 'spdt'].includes(x.p.type))) W('warn', `${p.name}: the gate is floating when nothing drives it — add a 10 kΩ ${pm ? 'pull-up from gate to source' : 'pull-down from gate to source'}`, [p.id]);
+        if (r.i > 0.05 && r.vgs < m.vth + 2) W('warn', `${p.name} is barely on (V ${pm ? 'SG' : 'GS'} ${fmtSI(r.vgs, 'V')}, threshold ${m.vth} V) — use a logic-level MOSFET or drive the gate ${pm ? 'lower' : 'higher'}`, [p.id]);
+        break;
+      }
+      case 'fuse': if (r.blown) W('err', `${p.name} has blown: ${fmtSI(r.blownAt, 'A')} through a ${fmtSI(r.rating, 'A')} fuse — find the fault, then Replace fuse`, [p.id]); else if (I > r.rating) W('warn', `${p.name} carries ${fmtSI(I, 'A')}, over its ${fmtSI(r.rating, 'A')} rating — it will blow`, [p.id]); break;
+      case 'reg': {
+        const sp = r.spec;
+        if (r.vin > sp.vmax) W('err', `${p.name} (${p.value}): ${fmtSI(r.vin, 'V')} in — the maximum input is ${sp.vmax} V`, [p.id]);
+        if (r.mode === 'lim') W('err', `${p.name} (${p.value}) is overloaded — it is current-limiting at about ${sp.ilim} A and the output has dropped`, [p.id]);
+        else if (r.mode === 'drop' && r.vin > 0.5) W('warn', `${p.name} (${p.value}) needs at least ${(sp.v + sp.drop).toFixed(1)} V in to give ${sp.v} V — it only has ${fmtSI(r.vin, 'V')}`, [p.id]);
+        if (r.p > 1.5) W('err', `${p.name} turns ${fmtSI(r.p, 'W')} into heat — it needs a heatsink (or use a switching regulator)`, [p.id]);
+        else if (r.p > 0.8) W('warn', `${p.name} turns ${fmtSI(r.p, 'W')} into heat — it will get too hot to touch without a heatsink`, [p.id]);
+        break;
+      }
+      case 'opamp': {
+        const sp = r.spec;
+        if (r.sup > sp.vmax) W('err', `${p.name} (${p.value}): ${fmtSI(r.sup, 'V')} across the supply pins — the maximum is ${sp.vmax} V`, [p.id]);
+        else if (r.sup < 3 && st.t >= 0) W('warn', `${p.name} (${p.value}) has only ${fmtSI(r.sup, 'V')} of supply — connect V+ and V−`, [p.id]);
+        break;
+      }
+      case 'bridge': {
+        const sp = BRIDGES[p.value] || BRIDGES.DB107;
+        // a reservoir capacitor charging gives short peaks well above the average rating; only the surge rating (IFSM) is a hard limit
+        if (r.dmax > sp.ifsm) W('err', `${p.name} (${p.value}): ${fmtSI(r.dmax, 'A')} surge through a diode — the surge rating is ${sp.ifsm} A`, [p.id]);
+        else if (Math.abs(r.i) > sp.imax && (st.t === 0 || st.t > 0.5)) W('warn', `${p.name} (${p.value}) delivers ${fmtSI(Math.abs(r.i), 'A')} — rated ${sp.imax} A average; use a bigger bridge`, [p.id]);
+        if (r.vrev > sp.vr) W('err', `${p.name} (${p.value}): ${fmtSI(r.vrev, 'V')} reverse — rated ${sp.vr} V`, [p.id]);
         break;
       }
       case 'timer': if (r.vcc != null && (r.vcc < 4.5 || r.vcc > 16) && st.t > 0) W('warn', `${p.name} (NE555) supply is ${fmtSI(r.vcc, 'V')} — it needs 4.5–16 V`, [p.id]); break;
@@ -557,7 +712,7 @@ export function circuitIssues(c) {
     if (p.type === 'ground' || p.type === 'ic' || p.type === 'header') continue;
     const pp = pinPos(p), names = partPins(p);
     const open = pp.map((q, i) => ((deg.get(key(...q)) || 0) < 2 ? names[i][2] : null)).filter(Boolean)
-      .filter((nm) => !(p.type === 'relay' && (nm === 'NC' || nm === 'NO')) && !(p.type === 'timer' && nm === 'CTRL') && !(p.type === 'pot' && nm !== 'W' && false));
+      .filter((nm) => !(p.type === 'relay' && (nm === 'NC' || nm === 'NO')) && !(p.type === 'spdt' && (nm === 'A' || nm === 'B')) && !(p.type === 'timer' && nm === 'CTRL') && !(p.type === 'pot' && nm !== 'W' && false));
     if (open.length) out.push({ level: 'warn', msg: `${p.name}: pin${open.length > 1 ? 's' : ''} ${open.join(', ')} not connected`, ids: [p.id] });
     if (p.type === 'timer' && pp[3] && (deg.get(key(...pp[3])) || 0) < 2) out.push({ level: 'warn', msg: `${p.name}: tie RESET (pin 4) to VCC or the 555 may not run`, ids: [p.id] });
   }
@@ -581,6 +736,18 @@ export function spiceNetlist(c, title) {
     const q = pinPos(p).map(N), nm = String(p.name || p.id).replace(/\s+/g, '_');
     switch (p.type) {
       case 'resistor': lines.push(`R${nm} ${q[0]} ${q[1]} ${p.value}`); break;
+      case 'ldr': lines.push(`R${nm} ${q[0]} ${q[1]} ${ldrR(p).toPrecision(4)} ; LDR at ${p.lux ?? 100} lux`); break;
+      case 'ntc': lines.push(`R${nm} ${q[0]} ${q[1]} ${ntcR(p).toPrecision(4)} ; NTC at ${p.temp ?? 25} °C`); break;
+      case 'fuse': lines.push(`R${nm} ${q[0]} ${q[1]} ${fuseSpec(p).r.toPrecision(3)} ; ${p.value}A fuse`); break;
+      case 'spdt': lines.push(`R${nm}a ${q[0]} ${q[1]} ${p.on ? '100G' : '50m'}`, `R${nm}b ${q[0]} ${q[2]} ${p.on ? '50m' : '100G'}`); break;
+      case 'siggen': {
+        const A = +(p.amp ?? 5), o = +(p.offset ?? 0), f = +(p.freq ?? 1);
+        lines.push(p.wave === 'square' ? `V${nm} ${q[0]} ${nm}_o PULSE(${o - A} ${o + A} 0 1u 1u ${1 / f / 2} ${1 / f})` : p.wave === 'triangle' ? `V${nm} ${q[0]} ${nm}_o PULSE(${o - A} ${o + A} 0 ${1 / f / 2} ${1 / f / 2} 0 ${1 / f})` : `V${nm} ${q[0]} ${nm}_o SIN(${o} ${A} ${f})`, `R${nm}_o ${nm}_o ${q[1]} 1`);
+        dyn = true; break;
+      }
+      case 'bridge': { const b = BRIDGES[p.value] || BRIDGES.DB107, m = MODELS.diode[b.diode]; lines.push(`D${nm}1 ${q[0]} ${q[2]} D${b.diode}`, `D${nm}2 ${q[1]} ${q[2]} D${b.diode}`, `D${nm}3 ${q[3]} ${q[0]} D${b.diode}`, `D${nm}4 ${q[3]} ${q[1]} D${b.diode}`); models.add(`.model D${b.diode} D(Is=${m.Is} N=${m.n} Rs=${m.Rs} BV=${m.vr})`); break; }
+      case 'reg': lines.push(`* ${nm}: ${p.value} regulator IN=${q[0]} OUT=${q[1]} GND=${q[2]} — use your simulator's ${p.value} model`); break;
+      case 'opamp': lines.push(`* ${nm}: ${p.value} op-amp IN-=${q[0]} IN+=${q[1]} OUT=${q[2]} V+=${q[3]} V-=${q[4]} — use your simulator's ${p.value} model`); break;
       case 'buzzer': lines.push(`R${nm} ${q[0]} ${q[1]} ${(parseSI(String(p.value).replace(/V$/i, '')) || 5) / 0.025}`); break;
       case 'lamp': lines.push(`R${nm} ${q[0]} ${q[1]} ${lampSpec(p).Rh.toFixed(2)} ; hot resistance`); break;
       case 'motor': lines.push(`R${nm} ${q[0]} ${q[1]} ${motorSpec(p).R.toFixed(2)} ; armature (stalled)`); break;
@@ -591,6 +758,8 @@ export function spiceNetlist(c, title) {
       case 'zener': { const m = MODELS.zener[p.value] || MODELS.zener['5V1']; lines.push(`D${nm} ${q[0]} ${q[1]} DZ${p.value}`); models.add(`.model DZ${p.value} D(Is=${m.Is} N=${m.n} Rs=${m.Rs} BV=${m.bv} IBV=5m)`); break; }
       case 'led': { const m = diodeModel(p); lines.push(`D${nm} ${q[0]} ${q[1]} LED_${p.value}`); models.add(`.model LED_${p.value} D(Is=${m.Is.toExponential(3)} N=${m.n} Rs=${m.Rs})`); break; }
       case 'npn': { const m = MODELS.npn[p.value] || MODELS.npn['2N2222']; lines.push(`Q${nm} ${q[1]} ${q[0]} ${q[2]} Q${p.value}`); models.add(`.model Q${p.value} NPN(Is=1e-14 Bf=${m.beta} Br=1${m.n !== 1 ? ` Nf=${m.n}` : ''})`); break; }
+      case 'pnp': { const m = MODELS.pnp[p.value] || MODELS.pnp['2N3906']; lines.push(`Q${nm} ${q[2]} ${q[0]} ${q[1]} Q${p.value}`); models.add(`.model Q${p.value} PNP(Is=1e-14 Bf=${m.beta} Br=1${m.n !== 1 ? ` Nf=${m.n}` : ''})`); break; }
+      case 'pmos': { const m = MODELS.pmos[p.value] || MODELS.pmos.IRLML6402; lines.push(`M${nm} ${q[2]} ${q[0]} ${q[1]} ${q[1]} M${p.value}`); models.add(`.model M${p.value} PMOS(Vto=-${m.vth} Kp=${m.k} Lambda=0.01)`); break; }
       case 'nmos': { const m = MODELS.nmos[p.value] || MODELS.nmos['2N7000']; lines.push(`M${nm} ${q[1]} ${q[0]} ${q[2]} ${q[2]} M${p.value}`); models.add(`.model M${p.value} NMOS(Vto=${m.vth} Kp=${m.k} Lambda=0.01)`); break; }
       case 'battery': { const s = batterySpec(p); lines.push(`V${nm} ${q[0]} ${nm}_int DC ${s.v}`, `R${nm}_int ${nm}_int ${q[1]} ${s.rint}`); break; }
       case 'vcc': lines.push(`V${nm} ${q[0]} 0 DC ${parseSI(p.value)}`); break;
