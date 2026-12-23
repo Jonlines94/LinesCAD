@@ -1,8 +1,8 @@
 {
-  "version": "0.21.19",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.19-portable.exe",
-  "sha256": "312bb2b7ee722667760884bf049135b0f88da531e41884f6705dd04d29749da5",
-  "size": 115818442,
+  "version": "0.21.20",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.20-portable.exe",
+  "sha256": "439a60f0719408b5e58a5dd05ad9d0cedf06011d3bbbb571668211a73395e15d",
+  "size": 115817427,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Parts moved onto another part now join into one solid (with a Keep separate option); Move no longer snaps to points hidden behind the part."
+  "notes": "Shapes you draw and pull join every part they touch; touching parts left separate get a \"Join them\" offer."
 }
