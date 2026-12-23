@@ -1,8 +1,8 @@
 {
-  "version": "0.21.18",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.18-portable.exe",
-  "sha256": "4ee58493c16f36a6e9ad710969a23d1367ba47cb112d0163a870f604c739b2e9",
-  "size": 115817133,
+  "version": "0.21.19",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.19-portable.exe",
+  "sha256": "312bb2b7ee722667760884bf049135b0f88da531e41884f6705dd04d29749da5",
+  "size": 115818442,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Ten new circuit parts: PNP transistor, P-channel MOSFET, bridge rectifier, voltage regulator, op-amp, light sensor, thermistor, fuse, signal generator and changeover switch."
+  "notes": "Parts moved onto another part now join into one solid (with a Keep separate option); Move no longer snaps to points hidden behind the part."
 }
