@@ -159,6 +159,7 @@ function featureFields(f) {
       { k: 'angle', label: 'Rotate about the axis', type: 'num', unit: '°', show: () => Array.isArray(f.axis), help: `Axis ${(f.axis || []).map((v) => fmt(v, 3)).join(', ')} through ${(f.pivot || [0, 0, 0]).map((v) => fmt(v, 2)).join(', ')}` },
       { k: 'scale', label: 'Scale', type: 'num', unit: '%', min: 0.001, help: (f.pivot ? `About ${f.pivot.map((v) => fmt(v, 2)).join(', ')}.` : 'About the origin.') + ' Order: rotate, scale, then move.' },
       { k: 'copies', label: 'Copies', type: 'num', int: true, min: 0, max: 200, help: (Array.isArray(f.bodies) ? `Parts ${f.bodies.map((i) => i + 1).join(', ')} (picked in the view). ` : '') + '0 moves the parts. 1 or more keeps them and adds that many copies, each one step further (an array).' },
+      { k: 'join', label: 'Join to parts it touches', type: 'check', show: () => !(Number(f.copies) > 0), help: 'A moved part that ends up touching or overlapping another becomes one solid with it. Untick to keep it a separate part.' },
     ];
     case 'loft': return [
       { k: 'sketches', label: 'Profiles (in history order)', type: 'sketches', help: 'Tick two or more sketches on different planes, e.g. offset XY planes. The first closed region of each is used.' },
@@ -1817,8 +1818,9 @@ class App {
   hidePanel() { const p = $('#panel'); p.hidden = true; p.innerHTML = ''; this.vp.resize(); $('#viewbtns').innerHTML = ''; this.renderViewButtons(); }
   setHint(t) { const h = $('#hint'); h.textContent = t || ''; h.hidden = !t; }
   setCoords(uv, measure) { $('#st-msg').className = ''; $('#st-msg').textContent = `u ${fmt(uv[0])}  v ${fmt(uv[1])}${measure ? '  ·  ' + measure : ''}`; }
-  toast(msg, kind = 'info', ms = 3500) {
+  toast(msg, kind = 'info', ms = 3500, action = null) {
     const t = el('div', { class: 'toast ' + kind, text: msg });
+    if (action) { const b = el('button', { class: 'toast-act', text: action.label }); b.addEventListener('click', () => { t.remove(); action.fn(); }); t.append(b); }
     $('#toasts').append(t);
     setTimeout(() => t.classList.add('out'), ms);
     setTimeout(() => t.remove(), ms + 500);

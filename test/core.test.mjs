@@ -717,6 +717,26 @@ await test("sketch regions: lines split areas; extrude or push/pull one area (fr
   assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6, "dangling line: " + vol(r.body));
 });
 
+await test("a part moved onto another joins it (Move tool); not touching or without join it stays separate", async () => {
+  const s0 = { id: "s0", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 0, cy: 0, w: 120, h: 60, r: 6 }] };
+  const e0 = { id: "e0", type: "extrude", sketch: "s0", distance: 10, op: "join" };
+  const cyl = { id: "c", type: "primitive", shape: "cylinder", dia: 12, h: 30, position: [100, 10, 0], op: "join" };
+  const n = (b) => (b.solids ? b.solids.length : 1);
+  let r = B.rebuild({ features: [s0, e0, cyl] }, { cache: false });
+  assert.equal(n(r.body), 2, "the cylinder starts as its own part");
+  const v = vol(r.body);
+  r = B.rebuild({ features: [s0, e0, cyl, { id: "m", type: "move", bodies: [1], dx: -140, dz: 10, join: true }] }, { cache: false });
+  assert.equal(n(r.body), 1, "moved onto the top: one solid");
+  assert.equal(r.results.m.info.joined, 1);
+  assert.ok(Math.abs(vol(r.body) - v) < 1e-3, "no material lost or added");
+  r = B.rebuild({ features: [s0, e0, cyl, { id: "m", type: "move", bodies: [1], dx: -140, dz: 5, join: true }] }, { cache: false });
+  assert.equal(n(r.body), 1, "pushed half into the block: one solid");
+  r = B.rebuild({ features: [s0, e0, cyl, { id: "m", type: "move", bodies: [1], dx: -140, dz: 12, join: true }] }, { cache: false });
+  assert.equal(n(r.body), 2, "2 mm above the top: still separate");
+  r = B.rebuild({ features: [s0, e0, cyl, { id: "m", type: "move", bodies: [1], dx: -140, dz: 10 }] }, { cache: false });
+  assert.equal(n(r.body), 2, "Keep separate (no join flag): two parts");
+});
+
 await test("components: a new component on top stays separate; join, explode, per-component join/cut", async () => {
   const box = { id: "b", type: "primitive", shape: "box", w: 40, d: 30, h: 10, position: [0, 0, 0], op: "join" };
   const top = { type: "face", ref: { p: [0, 0, 10], n: [0, 0, 1] } };

@@ -1687,6 +1687,7 @@ export function createBuilder(R, { oc } = {}) {
       const copy = body.clone().mirror(new Plane([0, 0, 0], sp.x, sp.n));
       body = body.fuse(copy);
     } else if (f.type === 'move') {
+      st.moveInfo = undefined;
       if (!body) throw new Error('No body to move');
       const all = solidsOf(body);
       // which components: `bodies` [i, …] (tools), else `body` (dialog: index or 'all')
@@ -1716,7 +1717,38 @@ export function createBuilder(R, { oc } = {}) {
         body = compound(out);
       } else {
         const S = new Set(sel);
-        body = compound(all.map((x, i) => (S.has(i) ? step(x.clone()) : x)));
+        const moved = all.map((x, i) => (S.has(i) ? step(x.clone()) : x));
+        body = null; // built at the end: making the compound may use up the solids
+        // `join` (Move / Rotate / Scale tools): a moved part that now touches or overlaps another part
+        // becomes one with it, as a Join would — a cylinder moved onto a block is one solid, not two
+        if (f.join && moved.length > 1) {
+          const box = moved.map((x) => { try { return x.boundingBox.bounds; } catch { return null; } });
+          const near = (i, j) => !box[i] || !box[j] || [0, 1, 2].every((k) => box[i][0][k] <= box[j][1][k] + 1e-6 && box[j][0][k] <= box[i][1][k] + 1e-6);
+          const touch = (a, b) => { try { return R.measureDistanceBetween(a, b) < 1e-6; } catch { return false; } };
+          const up = moved.map((_, i) => i), find = (i) => (up[i] === i ? i : (up[i] = find(up[i])));
+          let pairs = 0;
+          for (const i of S) for (let j = 0; j < moved.length; j++) {
+            if (j === i || (S.has(j) && j < i) || find(i) === find(j) || !near(i, j) || !touch(moved[i], moved[j])) continue;
+            up[find(i)] = find(j); pairs++;
+          }
+          if (pairs) {
+            const groups = new Map(); moved.forEach((_, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(i); });
+            // the joined part takes the place of the first part in its group that stayed put
+            const out = []; let joined = 0;
+            moved.forEach((x, i) => {
+              const g = groups.get(find(i));
+              if (g.length === 1) { out.push(x); return; }
+              const lead = g.find((k) => !S.has(k)) ?? g[0];
+              if (i !== lead) return;
+              let m = moved[lead];
+              for (const k of g) if (k !== lead) { try { m = bool(m, moved[k], 'fuse'); } catch { warn.push('A moved part touches another but could not be joined to it'); } }
+              out.push(...solidsOf(m)); joined += g.length - 1;
+            });
+            body = compound(out);
+            st.moveInfo = { joined };
+          }
+        }
+        if (!body) body = compound(moved);
       }
     } else if (f.type === 'erase') {
       // SketchUp Eraser on a line lying inside a flat face: the faces on both sides heal into one
@@ -1959,7 +1991,7 @@ export function createBuilder(R, { oc } = {}) {
       throw new Error('Unknown feature type ' + f.type);
     }
     st.body = body;
-    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : f.type === 'primitive' ? st.primInfo : f.type === 'hole' ? st.holeInfo : undefined };
+    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : f.type === 'primitive' ? st.primInfo : f.type === 'hole' ? st.holeInfo : f.type === 'move' ? st.moveInfo : undefined };
   }
 
   // opts.cache (default true) reuses unchanged leading features from the previous rebuild.

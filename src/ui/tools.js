@@ -577,7 +577,7 @@ export function installTools(App) {
       const f = { id: newId('f'), type: 'move', name: this.nextName('move'), bodies: [...x.bodies], dx: r6(step.dx || 0), dy: r6(step.dy || 0), dz: r6(step.dz || 0) };
       if (step.angle) Object.assign(f, { pivot: step.pivot, axis: step.axis, angle: step.angle });
       if (step.scale) Object.assign(f, { pivot: step.pivot, scale: step.scale });
-      if (x.copy) f.copies = x.arr || 1;
+      if (x.copy) f.copies = x.arr || 1; else f.join = true;
       f.name = x.copy ? `${{ move: 'Copy', rotate: 'Rotate copy', scale: 'Scale copy' }[x.kind]} ${this.doc.features.filter((g) => g.type === 'move').length + 1}` : `${{ move: 'Move', rotate: 'Rotate', scale: 'Scale' }[x.kind]} ${this.doc.features.filter((g) => g.type === 'move').length + 1}`;
       this.insertFeature(f);
       this._xfPending = { bodies: x.bodies };
@@ -595,6 +595,17 @@ export function installTools(App) {
       const p = this._xfPending; this._xfPending = null;
       if (this.vp._motion && this.vp._motion.md === this.vp.meshData) this.vp.setBodyMotion(this.vp._motion.body, null);
       this.vp.setGhostCopies(null);
+      const last = this.doc.features[this.doc.features.length - 1], j = last?.type === 'move' && last.join ? this.results[last.id]?.info?.joined : 0;
+      if (p && j) {
+        // the moved part became one with what it now touches: indices changed, so select nothing
+        if (this.xf) this.xf.bodies = null;
+        this.bodySel = []; this.sel = { faces: [], edges: [] }; this.updateHighlight(); this.renderBodies?.(); this.updateSelHint();
+        this.toast(`Joined to the part it now touches${j > 1 ? ` (${j} joins)` : ''}`, 'info', 7000, { label: 'Keep separate', fn: () => {
+          const f = this.doc.features.find((g) => g.id === last.id); if (!f || !f.join) return;
+          delete f.join; this.commit(); this.toast('Kept as separate parts');
+        } });
+        return;
+      }
       if (p && this.xf && this.xf.bodies) this.selectParts(this.xf.bodies);
     },
     // typed value (measurements box)

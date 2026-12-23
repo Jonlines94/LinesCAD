@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.21.19 — moved parts join what they touch
+
+- A part made on its own (e.g. a cylinder created away from a block) and then moved onto another
+  part with Move, Rotate or Scale used to stay a separate component, so the two did not build as
+  one solid. Now the moved part is joined to any part it touches or overlaps, like a Join.
+- A message says it was joined, with a **Keep separate** button; the Move step's dialog has the same
+  choice ("Join to parts it touches"). Copies (Ctrl while moving, Ctrl+V) are never joined.
+- Moving onto a face: the cursor no longer snaps to centres and midpoints hidden behind the part
+  (a rounded block's bottom corner centres could pull the point down to the floor).
+- Models saved before this version are unchanged: select the parts in Components and press Join, or
+  do the move again.
+
 ## 0.21.18 — ten new circuit parts
 
 Electronics → Circuit has ten new parts, all simulated live, with a schematic symbol, a realistic

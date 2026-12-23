@@ -23,6 +23,7 @@ panel to resize it (double-click the edge to reset).
   shaft that size first), Pattern, Mirror, Split, Move / Rotate / Scale (Rotate: Auto / X / Y / Z
   buttons or arrow keys pick the axis; with a part selected, type an angle and press Enter).
 - Select parts with a double-click, a box or Ctrl+A; Delete removes them; Ctrl+C / Ctrl+V copies
+- Moving a part onto another (Move / Rotate / Scale) joins them into one solid as soon as they touch or overlap — a cylinder stood on a block becomes one part. Press "Keep separate" on the message (or untick "Join to parts it touches" in the Move step's dialog) to leave it as its own part. Parts that were already separate stay as they are: pick them in Components and press Join.
   and pastes (the copy follows the cursor — click to place it, or type x,y,z).
 - **Pipe** (Create → Pipe): straight pipe or elbow from outer and inner Ø; an elbow can be smooth
   or made of mitred segments like a sheet-metal duct elbow, with straight ends if wanted.

@@ -1,5 +1,16 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.19 Moved parts join what they touch
+
+- `npm test`: all suites pass (767 checks).
+- Core test "a part moved onto another joins it (Move tool)…": cylinder moved onto the top of a
+  rounded block → 1 solid, `info.joined` 1, volume unchanged; half sunk into it → 1 solid; 2 mm above
+  → 2 solids; without `join` → 2 solids.
+- Browser (Chromium, Playwright, real mouse): double-click the cylinder, M, click its base, click the
+  block top → one component, toast with Keep separate; Keep separate → two components, the Move step
+  without join; undo → joined again. No page errors.
+- `LinesCAD-0.21.19-portable.exe`: 115818442 bytes, SHA-256 `312bb2b7ee722667760884bf049135b0f88da531e41884f6705dd04d29749da5`; the packaged app contains the join-on-move code. **Not run on Windows.**
+
 ## 0.21.18 Ten new circuit parts
 
 - `npm test`: all suites pass. New electronics checks: 2N3906 high-side switch saturates (Ic 19.0 mA,

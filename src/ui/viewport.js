@@ -943,6 +943,17 @@ export class Viewport {
   // Tape-measure snapping: the best 3D point under the cursor.
   // Order: corner > marker / edge midpoint / circle centre (within 10 px) > point on an edge > exact point on a face >
   // point on a level plane (through `from`, else the ground Z=0). axis: {o, n} constrains to a line (axis lock).
+  // a snap point (centre, midpoint, guide point…) the part hides from view: the first surface on the
+  // line of sight to it is clearly nearer than the point. (A corner centre on the bottom face must not
+  // pull a Move aimed at the top face down to the floor.)
+  _hiddenPoint(p, sx, sy, r) {
+    if (!this.mesh) return false;
+    const rc = this._occRay || (this._occRay = new THREE.Raycaster());
+    rc.setFromCamera(this.cam.ndc({ clientX: r.left + sx, clientY: r.top + sy }), this.camera);
+    const along = new THREE.Vector3(...p).sub(rc.ray.origin).dot(rc.ray.direction);
+    const h = rc.intersectObject(this.mesh, false).find((x) => !this._clipped(x.point));
+    return !!h && h.distance < along - (this.cam.unitsPerPixel * 3 + 0.05);
+  }
   snapPoint(ev, { from = null, markers = [], axis = null, exclude = null, centres = [] } = {}) {
     this.ray.setFromCamera(this.cam.ndc(ev), this.camera);
     if (axis) {
@@ -957,7 +968,7 @@ export class Viewport {
     const r = this.dom.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
     let best = null, bd = 10;
-    const consider = (p, snap, extra) => { if (!p || this._clipped(new THREE.Vector3(...p))) return; const [sx, sy] = this.toScreen(p); const dd = Math.hypot(sx - mx, sy - my); if (dd < bd) { bd = dd; best = { point: p, snap, ...(extra || {}) }; } };
+    const consider = (p, snap, extra) => { if (!p || this._clipped(new THREE.Vector3(...p))) return; const [sx, sy] = this.toScreen(p); const dd = Math.hypot(sx - mx, sy - my); if (dd < bd && !this._hiddenPoint(p, sx, sy, r)) { bd = dd; best = { point: p, snap, ...(extra || {}) }; } };
     for (const m of markers) consider(m, 'marker');
     consider([0, 0, 0], 'origin');
     // circle centres woken up by hovering the circle (SketchUp): they snap from 24 px away
