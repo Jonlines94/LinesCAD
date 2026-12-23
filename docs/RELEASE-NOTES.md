@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.21.20 — drawn shapes join every part they touch
+
+- A shape drawn and pulled (Push/Pull, pulled sketch areas) was added only to the one part it
+  overlapped most. In a model where a cylinder was its own part (made separately, or saved before
+  0.21.19), a new shape touching both the cylinder and the block joined just one of them. New
+  material now joins every part it shares a face with, so everything it touches becomes one solid.
+- When parts share a face but are still separate (older files, a part created on its own), a message
+  offers **Join them** — once per change, not after Explode, Keep separate, a New component you just
+  made, or in an assembly with joints.
+
 ## 0.21.19 — moved parts join what they touch
 
 - A part made on its own (e.g. a cylinder created away from a block) and then moved onto another

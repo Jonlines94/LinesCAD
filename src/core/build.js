@@ -1012,7 +1012,11 @@ export function createBuilder(R, { oc } = {}) {
       if (!out.length) throw new Error(op === 'cut' ? 'The cut removes everything' : 'Nothing is left after the intersection');
       return compound(out);
     }
-    if (!own) {
+    // new material joins every component it touches — also for Push/Pull and pulled areas (`own`):
+    // a shape drawn across a block and a cylinder standing on it makes them one part, as the user
+    // expects. (Before 0.21.20 `own` added it only to the component it overlapped most, so a part
+    // made separately stayed separate even with new material bridging the two.)
+    {
       const hit = parts.map((p, i) => (touch(p) ? i : -1)).filter((i) => i >= 0);
       if (!hit.length) return compound([...parts, ...solidsOf(solid)]);
       let merged = solid;
@@ -1021,16 +1025,6 @@ export function createBuilder(R, { oc } = {}) {
       parts.forEach((p, i) => { if (i === hit[0]) out.push(...solidsOf(merged)); else if (!hit.includes(i)) out.push(p); });
       return compound(out);
     }
-    let best = -1, bv = -1;
-    parts.forEach((p, i) => {
-      if (!touch(p)) return;
-      let v = 0; try { v = R.measureVolume(p.intersect(solid)); } catch { /* */ }
-      if (v > bv) { bv = v; best = i; }
-    });
-    if (best < 0) return compound([...parts, ...solidsOf(solid)]);
-    const out = [...parts];
-    out.splice(best, 1, ...solidsOf(bool(parts[best], solid, 'fuse', keep)));
-    return compound(out);
   }
 
   // Join/cut that leaves the body unchanged (the new solid lies inside it / misses it): say so,
@@ -1176,6 +1170,26 @@ export function createBuilder(R, { oc } = {}) {
   }
 
   // Pairs of bodies whose volumes overlap (assembly check).
+  // separate components that share a face or overlap (not just a line / point): groups of
+  // component indices, so the UI can offer to join parts left separate by older files
+  function touchingParts(body, max = 30) {
+    const parts = body ? solidsOf(body) : [];
+    if (parts.length < 2 || parts.length > max) return [];
+    const box = parts.map((x) => { try { return x.boundingBox.bounds; } catch { return null; } });
+    const up = parts.map((_, i) => i), find = (i) => (up[i] === i ? i : (up[i] = find(up[i])));
+    for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+      if (!box[i] || !box[j]) continue;
+      const ov = [0, 1, 2].map((k) => Math.min(box[i][1][k], box[j][1][k]) - Math.max(box[i][0][k], box[j][0][k]));
+      if (ov.some((v) => v < -1e-6) || ov.filter((v) => v > 1e-3).length < 2) continue; // apart, or only an edge's worth
+      let d = 1; try { d = R.measureDistanceBetween(parts[i], parts[j]); } catch { continue; }
+      if (d > 1e-6) continue;
+      let one = false; try { one = solidsOf(parts[i].fuse(parts[j])).length === 1; } catch { /* */ }
+      if (one) up[find(i)] = find(j);
+    }
+    const g = new Map(); parts.forEach((_, i) => { const r = find(i); if (!g.has(r)) g.set(r, []); g.get(r).push(i); });
+    return [...g.values()].filter((x) => x.length > 1);
+  }
+
   function interference(body) {
     const solids = solidsOf(body);
     const out = [];
@@ -2325,7 +2339,7 @@ export function createBuilder(R, { oc } = {}) {
     return await pickBody(body, opts).blobSTEP().arrayBuffer();
   }
 
-  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal, solidsOf, interference, cylinderAt: (body, p) => { const c = findCylinder(body, p); return c && { r: c.r, loc: c.loc, dir: c.dir, v1: c.v1, v2: c.v2 }; } };
+  return { rebuild, prepare, clearCache, meshBody, exportSTL, export3MF, exportSTEP, sketchDrawing, faceNormal, solidsOf, interference, touchingParts, cylinderAt: (body, p) => { const c = findCylinder(body, p); return c && { r: c.r, loc: c.loc, dir: c.dir, v1: c.v1, v2: c.v2 }; } };
 }
 
 // ---------- minimal ZIP (store, no compression) ----------

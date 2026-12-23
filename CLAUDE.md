@@ -255,3 +255,7 @@ All npm packages are devDependencies on purpose: everything is bundled into `app
 - `xfAfterRebuild`: when the move joined, the selection is cleared and the toast offers **Keep separate** (`toast(msg, kind, ms, {label, fn})` → `.toast-act` button; deletes `f.join` and commits). Move dialog field `join` (hidden with copies).
 - `vp.snapPoint` skips snap points hidden behind the part (`_hiddenPoint`: the first mesh hit along the line of sight is nearer than the point) — the bottom corner centres of a rounded block used to win over the top face.
 
+### v0.21.20 — drawn shapes join every part they touch
+- `combine(…, own)` no longer adds 'auto' material (Push/Pull, pulled areas) only to the component it overlaps most: like an explicit Join it fuses with every component it touches. That left a separately made cylinder unjoined when a new shape bridged it and the block.
+- `B.touchingParts(body)` (≤ 30 parts; bbox overlap in ≥ 2 axes, distance 0, fuse gives one solid) → groups; the worker puts it on `mesh.touching`. `app.offerJoinTouching(mesh)` (from `applyRebuild`) toasts "… touch but are separate parts · Join them" (adds a `combine` of the first group) once per state (`_touchSig`); skipped with joints, after explode, after a move without join, after an op 'new' feature made this session (`_loadedIds` from `loadDoc`).
+

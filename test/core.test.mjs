@@ -717,6 +717,23 @@ await test("sketch regions: lines split areas; extrude or push/pull one area (fr
   assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6, "dangling line: " + vol(r.body));
 });
 
+await test("new material joins every part it touches; touchingParts finds separate parts that share a face", async () => {
+  const blk = [{ id: "s0", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 0, cy: 0, w: 120, h: 60 }] },
+    { id: "e0", type: "extrude", sketch: "s0", distance: 10, op: "join" },
+    { id: "c", type: "primitive", shape: "cylinder", dia: 20, h: 30, position: [0, 0, 10], op: "new" }];
+  const n = (b) => (b.solids ? b.solids.length : 1);
+  const sk = (shapes) => ({ id: "s1", type: "sketch", plane: { type: "std", name: "XY", offset: 10 }, shapes });
+  let r = B.rebuild({ features: blk }, { cache: false });
+  assert.equal(n(r.body), 2, "an older file: the cylinder is its own part");
+  assert.deepEqual(B.touchingParts(r.body), [[0, 1]]);
+  r = B.rebuild({ features: [...blk, sk([{ id: "q", kind: "rect", cx: 15, cy: 0, w: 20, h: 20 }]), { id: "x", type: "extrude", sketch: "s1", regions: [[20, 0]], distance: 5, op: "auto" }] }, { cache: false });
+  assert.equal(n(r.body), 1, "a shape pulled across block and cylinder makes one part");
+  r = B.rebuild({ features: [...blk, sk([{ id: "q", kind: "rect", cx: 20, cy: 0, w: 20, h: 20 }]), { id: "x", type: "extrude", sketch: "s1", regions: [[25, 0]], distance: 5, op: "auto" }] }, { cache: false });
+  assert.equal(n(r.body), 1, "a shape against the cylinder's side on the block joins both");
+  r = B.rebuild({ features: [...blk.slice(0, 2), { ...blk[2], position: [0, 0, 12] }] }, { cache: false });
+  assert.deepEqual(B.touchingParts(r.body), [], "2 mm apart: nothing to offer");
+});
+
 await test("a part moved onto another joins it (Move tool); not touching or without join it stays separate", async () => {
   const s0 = { id: "s0", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 0, cy: 0, w: 120, h: 60, r: 6 }] };
   const e0 = { id: "e0", type: "extrude", sketch: "s0", distance: 10, op: "join" };

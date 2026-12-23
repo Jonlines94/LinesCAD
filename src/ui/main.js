@@ -535,6 +535,7 @@ class App {
     this.updateManipulator();
     if (this.pp && this.pp.pending) this.ppAfterRebuild();
     if (this._xfPending) this.xfAfterRebuild();
+    if (m.mesh) this.offerJoinTouching(m.mesh);
     // status bar
     if (md && !m.empty) {
       const b = md.bounds, sz = [0, 1, 2].map((k) => b[1][k] - b[0][k]);
@@ -1237,6 +1238,27 @@ class App {
     this.insertFeature(f); this.bodySel = []; this.commit();
     this.toast(pick.length ? `Joined ${pick.length} components` : 'Joined all components');
   }
+  // parts that share a face but are separate components (older files, a part created on its own):
+  // offer once per state to join them. Not after the user chose separate parts on purpose.
+  offerJoinTouching(mesh) {
+    const groups = mesh?.touching || [];
+    if (!groups.length || this.mode === 'sketch' || this.mode === 'dialog') return;
+    const fs = this.doc.features, last = fs[fs.length - 1];
+    if (fs.some((f) => f.type === 'joint' && !f.suppressed)) return; // an assembly: parts are separate on purpose
+    if (last && (last.type === 'explode' || (last.op === 'new' && !this._loadedIds?.has(last.id)) || (last.type === 'move' && !last.join && !(Number(last.copies) > 0)))) return;
+    const sig = JSON.stringify(groups) + Math.round(mesh.volume || 0);
+    if (this._touchSig === sig) return;
+    this._touchSig = sig;
+    const names = this.doc.bodyNames || [], g = groups[0];
+    const list = g.map((i) => names[i] || `Component ${i + 1}`);
+    this.toast(`${list.slice(0, -1).join(', ')} and ${list[list.length - 1]} touch but are separate parts`, 'info', 12000, { label: 'Join them', fn: () => {
+      if (this.mode !== 'model' && this.leaveTools) this.leaveTools();
+      if (this.mode !== 'model') { this.toast('Finish the sketch or dialog first, then press Join in Components'); return; }
+      const f = { id: newId('f'), type: 'combine', name: this.nextName('combine'), bodies: g.map((i) => i + 1).join(', ') };
+      this.insertFeature(f); this.bodySel = []; this.commit();
+      this.toast(`Joined ${g.length} parts into one`);
+    } });
+  }
   explodeComponent(i) {
     if (this.mode !== 'model') return;
     if (i == null) i = (this.bodySel || []).length === 1 ? this.bodySel[0] : ((this.vp.meshData?.bodies?.length || 0) === 1 ? 0 : null);
@@ -1875,6 +1897,7 @@ class App {
     this.doc = { ...doc, features: Array.isArray(doc.features) ? doc.features : [], rollback: doc.rollback ?? null, params: Array.isArray(doc.params) ? doc.params : [], blobs: doc.blobs && typeof doc.blobs === 'object' ? doc.blobs : {}, appearance: doc.appearance || {}, ...(doc.annotations ? { annotations: doc.annotations } : {}), ...(doc.electronics ? { electronics: doc.electronics } : {}) };
     ensureProject(this.doc);
     this.hist = [JSON.stringify(this.doc)]; this.hIdx = 0; this.savedJSON = this.hist[0];
+    this._loadedIds = new Set(this.doc.features.map((f) => f.id)); this._touchSig = null;
     this.filePath = path; this._exampleName = null; this.treeSel = null; this.versions = []; this.results = {}; this.sketchData = {};
     this.clearSel(); this._fitNext = true;
     this.hideWelcome();

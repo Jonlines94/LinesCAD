@@ -53,6 +53,7 @@ async function rebuildMsg(msg) {
   else if (body) {
     try {
       mesh = B.meshBody(body);
+      try { mesh.touching = B.touchingParts(body); } catch { mesh.touching = []; }
       transfer.push(mesh.vertices.buffer, mesh.normals.buffer, mesh.triangles.buffer, mesh.lines.buffer);
     } catch (e) {
       mesh = null;

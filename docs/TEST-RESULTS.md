@@ -1,5 +1,16 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.20 Drawn shapes join every part they touch
+
+- `npm test`: all suites pass (768 checks). New core test: block + separate cylinder → `touchingParts`
+  [[0, 1]]; a rectangle pulled across both, or against the cylinder's side on the block → 1 solid;
+  2 mm apart → nothing offered.
+- Browser (Chromium, Playwright, real mouse / keyboard): an older-style file (cylinder its own part on a
+  block) → "touch but are separate parts · Join them" on load; Join them → 1 component, undo → 2;
+  R on the block top running into the cylinder, P 8 → 1 component. Move-onto-block + Keep separate
+  (0.21.19) unchanged. No page errors.
+- `LinesCAD-0.21.20-portable.exe`: 115817427 bytes, SHA-256 `439a60f0719408b5e58a5dd05ad9d0cedf06011d3bbbb571668211a73395e15d`; the packaged app contains the new join code. **Not run on Windows.**
+
 ## 0.21.19 Moved parts join what they touch
 
 - `npm test`: all suites pass (767 checks).
