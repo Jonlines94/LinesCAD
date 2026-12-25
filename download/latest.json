@@ -1,8 +1,8 @@
 {
-  "version": "0.21.20",
-  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.20-portable.exe",
-  "sha256": "439a60f0719408b5e58a5dd05ad9d0cedf06011d3bbbb571668211a73395e15d",
-  "size": 115817427,
+  "version": "0.21.21",
+  "url": "https://github.com/Jonlines94/LinesCAD/raw/main/download/LinesCAD-0.21.21-portable.exe",
+  "sha256": "6212c135353d8982b2366083b860e5793ae2a1de2f5612972a9daf219b76417f",
+  "size": 115820428,
   "page": "https://github.com/Jonlines94/LinesCAD/tree/main/download",
-  "notes": "Shapes you draw and pull join every part they touch; touching parts left separate get a \"Join them\" offer."
+  "notes": "STL / 3MF import: several bodies in one file come in as separate parts, hollows are kept, small gaps are patched."
 }
