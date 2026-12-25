@@ -254,7 +254,7 @@ function featureFields(f) {
       ];
     }
     case 'import': return [
-      { k: 'op', label: 'Operation', type: 'seg', options: OPS, help: 'The imported solid is combined with the body. Use Move to place it.' },
+      { k: 'op', label: 'Operation', type: 'seg', options: OPS, help: 'The imported solid is combined with the body. Use Move to place it. Separate bodies in the mesh come in as separate parts; small gaps are patched.' },
     ];
     case 'combine': return [
       { k: 'bodies', label: 'Components', type: 'text', help: 'Component numbers to join, e.g. 1, 2 (empty = all). Explode separates them again.' },
@@ -1544,6 +1544,7 @@ class App {
       if (bits.length) s.textContent = `${bits.join(' · ')} — ${s.textContent}`;
     }
     if (f?.type === 'joint' && r?.ok !== false && r?.info) s.textContent = `${{ rigid: 'Rigid', revolute: 'Revolute', slider: 'Slider' }[r.info.kind]} joint: body ${r.info.moving + 1} on body ${r.info.fixed + 1} — ${s.textContent}`;
+    if (f?.type === 'import' && r?.ok !== false && r?.info) { const i = r.info, bits = [`${i.parts} part${i.parts === 1 ? '' : 's'}`]; if (i.hollows) bits.push(`${i.hollows} hollow${i.hollows === 1 ? '' : 's'} inside kept`); if (i.patched) bits.push(`${i.patched} gap${i.patched === 1 ? '' : 's'} in the mesh patched`); if (i.skipped) bits.push(`${i.skipped} broken piece${i.skipped === 1 ? '' : 's'} left out`); s.textContent = `Imported: ${bits.join(' · ')} — ${s.textContent}`; }
     if (f?.type === 'thread' && r?.ok !== false && r?.info) { const z = r.info.resized; s.textContent = `${r.info.internal ? 'Internal' : 'External'} ${r.info.name}, ${fmt(r.info.length, 2)} mm long${z ? ` · ${r.info.internal ? 'hole filled' : 'shaft turned'} from Ø${fmt(z.from, 2)} to Ø${fmt(z.to, 2)} for this size` : ''}${r.info.runout ? ' · runs out through the open end' + (r.info.runout > 1 ? 's' : '') : ''} — ${s.textContent}`; }
     if (f?.type === 'countersink' && r?.ok !== false && r?.info) {
       const one = (z) => `${z.size === 'custom' ? 'custom' : z.size}: Ø ${fmt(z.csDia, 2)} × ${z.angle}°, ${fmt(z.depth, 2)} mm deep (hole Ø ${fmt(z.hole, 2)}${z.tilt > 0.05 ? `, ${fmt(z.tilt, 1)}° to the face` : ''})`;

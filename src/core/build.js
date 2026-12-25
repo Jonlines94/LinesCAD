@@ -1448,7 +1448,7 @@ export function createBuilder(R, { oc } = {}) {
         const blob = new Blob([bytes]);
         let shape = b.format === 'stl' ? stlToSolid(bytes) : b.format === '3mf' ? await threeMFToShape(bytes) : await R.importSTEP(blob);
         if (!shape) throw new Error('No shape found in file');
-        imports.set(f.blob, { shape });
+        imports.set(f.blob, { shape, info: b.format === 'stl' || b.format === '3mf' ? lastMeshInfo : null });
       } catch (e) {
         imports.set(f.blob, { error: 'Could not import ' + (b.name || 'file') + ': ' + wrap(e) });
       }
@@ -2001,11 +2001,12 @@ export function createBuilder(R, { oc } = {}) {
       if (!imp) throw new Error('Imported data is missing');
       if (imp.error) throw new Error(imp.error);
       body = combine(body, imp.shape.clone(), f.op || 'join');
+      st.importInfo = imp.info || undefined;
     } else {
       throw new Error('Unknown feature type ' + f.type);
     }
     st.body = body;
-    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : f.type === 'primitive' ? st.primInfo : f.type === 'hole' ? st.holeInfo : f.type === 'move' ? st.moveInfo : undefined };
+    return { ok: true, warning: warn.join('; ') || undefined, info: f.type === 'countersink' ? st.cskInfo : f.type === 'thread' ? st.threadInfo : f.type === 'joint' ? st.jointInfo : f.type === 'primitive' ? st.primInfo : f.type === 'hole' ? st.holeInfo : f.type === 'move' ? st.moveInfo : f.type === 'import' ? st.importInfo : undefined };
   }
 
   // opts.cache (default true) reuses unchanged leading features from the previous rebuild.
@@ -2091,23 +2092,96 @@ export function createBuilder(R, { oc } = {}) {
     const { parts } = await parse3MF(bytes);
     const total = parts.reduce((s, x) => s + x.tris.length / 9, 0);
     if (total > MESH_LIMIT) throw new Error(`The model has ${total.toLocaleString()} triangles; the limit for conversion to solids is ${MESH_LIMIT.toLocaleString()}`);
-    const solids = parts.map((x, i) => trisToSolid(x.tris, '3MF' + (parts.length > 1 ? ` part ${i + 1}${x.name ? ' (' + x.name + ')' : ''}` : '')));
+    const sum = { parts: 0, hollows: 0, patched: 0, skipped: 0 };
+    const solids = parts.flatMap((x, i) => { const sh = trisToSolid(x.tris, '3MF' + (parts.length > 1 ? ` part ${i + 1}${x.name ? ' (' + x.name + ')' : ''}` : '')); for (const k in sum) sum[k] += lastMeshInfo[k]; return solidsOf(sh); });
+    lastMeshInfo = sum;
     return solids.length === 1 ? solids[0] : R.makeCompound(solids);
+  }
+  // Mesh → solid(s). Real-world STL / 3MF files often hold several closed bodies in one mesh,
+  // hollows (a closed shell inside another), and small gaps. So: weld vertices, split the triangles
+  // into connected pieces, patch each piece's open boundary loops with a fan, make one solid per
+  // piece, cut pieces that sit inside another out of it (hollows), and return one solid or a
+  // compound of separate parts. `lastMeshInfo` tells the import what was done.
+  let lastMeshInfo = null;
+  function meshPieces(tris) {
+    const n = tris.length / 9;
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < tris.length; k += 3) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], tris[k + a]); hi[a] = Math.max(hi[a], tris[k + a]); }
+    const q = Math.max(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1e-7, 1e-6);
+    const ids = new Map(), P = [];
+    const vid = (k) => { const key = Math.round(tris[k] / q) + ',' + Math.round(tris[k + 1] / q) + ',' + Math.round(tris[k + 2] / q); let v = ids.get(key); if (v == null) { v = P.length; ids.set(key, v); P.push([tris[k], tris[k + 1], tris[k + 2]]); } return v; };
+    const T = [];
+    for (let t = 0; t < n; t++) {
+      const a = vid(t * 9), b = vid(t * 9 + 3), c = vid(t * 9 + 6);
+      if (a === b || b === c || a === c) continue;
+      if (V.len(V.cross(V.sub(P[b], P[a]), V.sub(P[c], P[a]))) < 1e-12) continue; // degenerate
+      T.push([a, b, c]);
+    }
+    // connected pieces over shared edges
+    const up = T.map((_, i) => i), find = (i) => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+    const edgeOwner = new Map();
+    T.forEach((t, i) => { for (let e = 0; e < 3; e++) { const u = t[e], v = t[(e + 1) % 3], k = u < v ? u + ',' + v : v + ',' + u; const o = edgeOwner.get(k); if (o == null) edgeOwner.set(k, i); else up[find(i)] = find(o); } });
+    const groups = new Map(); T.forEach((t, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(t); });
+    let patched = 0;
+    const pieces = [...groups.values()].filter((g) => g.length >= 4).map((g) => {
+      // boundary = directed edges whose reverse is missing; chain them into loops and fan-fill each
+      const dir = new Map(), cnt = new Map();
+      for (const t of g) for (let e = 0; e < 3; e++) { const u = t[e], v = t[(e + 1) % 3]; dir.set(u + ',' + v, (dir.get(u + ',' + v) || 0) + 1); const k = u < v ? u + ',' + v : v + ',' + u; cnt.set(k, (cnt.get(k) || 0) + 1); }
+      const next = new Map();
+      for (const t of g) for (let e = 0; e < 3; e++) { const u = t[e], v = t[(e + 1) % 3], k = u < v ? u + ',' + v : v + ',' + u; if (cnt.get(k) === 1) next.set(v, u); } // fill runs v→u
+      const tri = g.map((t) => t.map((v) => P[v]));
+      const seen = new Set();
+      for (const s0 of next.keys()) {
+        if (seen.has(s0)) continue;
+        const loop = []; let v = s0, ok = false;
+        for (let guard = 0; guard <= next.size; guard++) { if (seen.has(v)) { ok = v === s0; break; } seen.add(v); loop.push(v); v = next.get(v); if (v == null) break; }
+        if (!ok || loop.length < 3) continue;
+        const c = [0, 1, 2].map((a) => loop.reduce((sum, w) => sum + P[w][a], 0) / loop.length);
+        for (let m = 0; m < loop.length; m++) tri.push([P[loop[m]], P[loop[(m + 1) % loop.length]], c]);
+        patched++;
+      }
+      return tri;
+    });
+    return { pieces, patched };
+  }
+  function signedVolume(tri) { let v = 0; for (const [a, b, c] of tri) v += V.dot(a, V.cross(b, c)) / 6; return v; }
+  function pointInMesh(p, tri) { // ray along +X (slightly skewed), count crossings
+    const d = V.norm([1, 0.000123, 0.000457]); let hits = 0;
+    for (const [a, b, c] of tri) {
+      const e1 = V.sub(b, a), e2 = V.sub(c, a), h = V.cross(d, e2), det = V.dot(e1, h);
+      if (Math.abs(det) < 1e-15) continue;
+      const f = 1 / det, s = V.sub(p, a), u = f * V.dot(s, h); if (u < 0 || u > 1) continue;
+      const qv = V.cross(s, e1), w = f * V.dot(d, qv); if (w < 0 || u + w > 1) continue;
+      if (f * V.dot(e2, qv) > 1e-9) hits++;
+    }
+    return hits % 2 === 1;
   }
   function trisToSolid(tris, what) {
     const n = tris.length / 9;
     if (!n) throw new Error(`The ${what} file has no triangles`);
     if (n > MESH_LIMIT) throw new Error(`The mesh has ${n.toLocaleString()} triangles; the limit for conversion to a solid is ${MESH_LIMIT.toLocaleString()}`);
-    const faces = [];
-    for (let t = 0; t < n; t++) {
-      const a = [tris[t * 9], tris[t * 9 + 1], tris[t * 9 + 2]], b = [tris[t * 9 + 3], tris[t * 9 + 4], tris[t * 9 + 5]], c = [tris[t * 9 + 6], tris[t * 9 + 7], tris[t * 9 + 8]];
-      if (V.len(V.cross(V.sub(b, a), V.sub(c, a))) < 1e-12) continue; // degenerate
-      faces.push(R.makePolygon([a, b, c]));
+    const { pieces, patched } = meshPieces(tris);
+    const made = [], failed = [];
+    for (const tri of pieces) {
+      const faces = tri.map((t) => R.makePolygon(t));
+      let solid = null;
+      try { solid = R.makeSolid(faces); } catch { failed.push(tri.length); continue; }
+      let v = 0; try { v = R.measureVolume(solid); } catch { /* */ }
+      if (!(Math.abs(v) > 1e-9)) { failed.push(tri.length); continue; }
+      made.push({ solid, tri, vol: Math.abs(signedVolume(tri)) || Math.abs(v) });
     }
-    let solid;
-    try { solid = R.makeSolid(faces); } catch { throw new Error(`The ${what} mesh is not closed (watertight), so it cannot become a solid`); }
-    try { const s2 = solid.simplify(); if (s2) solid = s2; } catch { /* keep triangles */ }
-    return solid;
+    if (!made.length) throw new Error(`The ${what} mesh has holes or overlapping triangles that could not be repaired, so it cannot become a solid — try repairing it in your slicer (e.g. "Fix model") and import it again`);
+    // hollows: a piece inside a bigger one is cut out of it
+    made.sort((a, b) => b.vol - a.vol);
+    const out = [], voids = [];
+    for (const m of made) {
+      const host = out.find((o) => pointInMesh(V.mul(V.add(V.add(m.tri[0][0], m.tri[0][1]), m.tri[0][2]), 1 / 3), o.tri));
+      if (host) { try { host.solid = host.solid.cut(m.solid); voids.push(m); continue; } catch { /* keep as its own part */ } }
+      out.push(m);
+    }
+    const solids = out.map((o) => { try { const s2 = o.solid.simplify(); return s2 || o.solid; } catch { return o.solid; } });
+    lastMeshInfo = { parts: solids.length, hollows: voids.length, patched, skipped: failed.length };
+    return solids.length === 1 ? solids[0] : R.makeCompound(solids);
   }
 
   // ---------- meshing for display ----------

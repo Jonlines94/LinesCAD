@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.21.21 — STL / 3MF imports that hold several bodies, hollows or gaps
+
+- An STL with two separate closed bodies in it (e.g. two plates exported together) was refused as
+  "not closed (watertight)", although the mesh was perfectly closed. Each separate body in a mesh
+  now comes in as its own part (Components panel), so you can edit, move, join or delete them.
+- A closed shell inside another (a hollow) is cut out of the outer body instead of failing.
+- Small holes in an open mesh are patched (each open loop is filled), and pieces that still can't
+  become solid are left out instead of failing the whole import.
+- Vertices that are a hair apart are welded first, and the import dialog says what it did
+  ("Imported: 2 parts · 1 gap in the mesh patched").
+
 ## 0.21.20 — drawn shapes join every part they touch
 
 - A shape drawn and pulled (Push/Pull, pulled sketch areas) was added only to the one part it

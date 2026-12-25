@@ -717,6 +717,31 @@ await test("sketch regions: lines split areas; extrude or push/pull one area (fr
   assert.ok(Math.abs(vol(r.body) - 4000) < 1e-6, "dangling line: " + vol(r.body));
 });
 
+await test("mesh import: several bodies, hollows and small gaps (STL)", async () => {
+  // binary STL from triangles
+  const stl = (tris) => { const b = Buffer.alloc(84 + 50 * tris.length); b.writeUInt32LE(tris.length, 80); tris.forEach((t, i) => t.flat().forEach((v, k) => b.writeFloatLE(v, 84 + 50 * i + 12 + 4 * k))); return b; };
+  // closed cube, outward winding (inward if flip)
+  const cube = (o, s, flip = false, skipTop = false) => {
+    const P = (x, y, z) => [o[0] + x * s, o[1] + y * s, o[2] + z * s];
+    const q = [[P(0,0,0),P(0,1,0),P(1,1,0),P(1,0,0)], [P(0,0,1),P(1,0,1),P(1,1,1),P(0,1,1)], [P(0,0,0),P(1,0,0),P(1,0,1),P(0,0,1)], [P(0,1,0),P(0,1,1),P(1,1,1),P(1,1,0)], [P(0,0,0),P(0,0,1),P(0,1,1),P(0,1,0)], [P(1,0,0),P(1,1,0),P(1,1,1),P(1,0,1)]];
+    const out = [];
+    q.forEach(([a, b, c, d], i) => { if (skipTop && i === 1) return; const t = [[a, b, c], [a, c, d]]; out.push(...(flip ? t.map(([x, y, z]) => [x, z, y]) : t)); });
+    return out;
+  };
+  const imp = async (tris) => { const doc = { features: [{ id: "i", type: "import", blob: "b" + Math.random(), op: "join" }], blobs: {} }; doc.blobs[doc.features[0].blob] = { format: "stl", name: "t.stl", data: stl(tris).toString("base64") }; await B.prepare(doc); return B.rebuild(doc, { cache: false }); };
+  const n = (b) => (b.solids ? b.solids.length : 1);
+  let r = await imp([...cube([0, 0, 0], 10), ...cube([20, 0, 0], 10)]);
+  assert.ok(r.results.i.ok, r.results.i.error);
+  assert.equal(n(r.body), 2, "two closed bodies in one STL → two parts"); assert.equal(r.results.i.info.parts, 2);
+  assert.ok(Math.abs(vol(r.body) - 2000) < 1e-3);
+  r = await imp([...cube([0, 0, 0], 10), ...cube([3, 3, 3], 4, true)]);
+  assert.equal(n(r.body), 1, "a shell inside another is a hollow, not a part"); assert.equal(r.results.i.info.hollows, 1);
+  assert.ok(Math.abs(vol(r.body) - (1000 - 64)) < 1e-3, "hollow volume taken out: " + vol(r.body));
+  r = await imp(cube([0, 0, 0], 10, false, true));
+  assert.ok(r.results.i.ok, "an open box (top missing) is patched: " + r.results.i.error); assert.equal(r.results.i.info.patched, 1);
+  assert.ok(Math.abs(vol(r.body) - 1000) < 1e-3);
+});
+
 await test("new material joins every part it touches; touchingParts finds separate parts that share a face", async () => {
   const blk = [{ id: "s0", type: "sketch", plane: { type: "std", name: "XY", offset: 0 }, shapes: [{ id: "r", kind: "rect", cx: 0, cy: 0, w: 120, h: 60 }] },
     { id: "e0", type: "extrude", sketch: "s0", distance: 10, op: "join" },

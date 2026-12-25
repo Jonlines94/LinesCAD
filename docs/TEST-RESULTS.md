@@ -1,5 +1,15 @@
 # Test results — 0.21.2 (2026-12-08)
 
+## 0.21.21 STL / 3MF imports with several bodies, hollows or gaps
+
+- `npm test`: all suites pass (769 checks). New core test: two cubes in one STL → 2 parts, 2000 mm³;
+  a cube with an inner reversed cube → 1 part, hollow, 936 mm³; a box with its top missing → patched,
+  1000 mm³.
+- The user's Body1.stl (7228 triangles, two closed plates): imports as 2 parts, 214,766 + 175,865 mm³
+  (matches the mesh's own signed volumes), screw holes intact, faces merged. Browser (Chromium,
+  Playwright): import dialog shows "Imported: 2 parts", Components lists both. No page errors.
+- `LinesCAD-0.21.21-portable.exe`: 115820428 bytes, SHA-256 `6212c135353d8982b2366083b860e5793ae2a1de2f5612972a9daf219b76417f`; the packaged app contains the new mesh import. **Not run on Windows.**
+
 ## 0.21.20 Drawn shapes join every part they touch
 
 - `npm test`: all suites pass (768 checks). New core test: block + separate cylinder → `touchingParts`

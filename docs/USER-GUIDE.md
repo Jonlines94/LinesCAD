@@ -95,3 +95,5 @@ panel to resize it (double-click the edge to reset).
 Tiers: Explorer (0 XP), Apprentice (400), Builder (1500), Specialist (3500), Professional (7000).
 Tracks: 3D design & printing, Homelab Academy, network installer jobs, Panel Academy. *Show me
 how* reveals the steps (costs a little XP). Progress stays on this computer.
+
+- Importing STL / 3MF: each separate body in the mesh becomes its own part (Components); a shell inside another becomes a hollow; small holes in the mesh are patched. The import dialog says what was done.
